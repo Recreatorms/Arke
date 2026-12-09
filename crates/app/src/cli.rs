@@ -201,9 +201,6 @@ mod arg_tests {
         parse_args_from(args.iter().map(std::ffi::OsString::from))
     }
 
-    /// A folder whose name has a lone surrogate (valid on NTFS, not valid Unicode) no longer
-    /// panics at startup: the flags are still read, the folder keeps its exact name.
-    #[cfg(windows)]
     #[test]
     #[allow(non_snake_case)]
     fn TestParseArchiveAssociation() {
@@ -215,6 +212,9 @@ mod arg_tests {
         assert!(!args.new_window);
     }
 
+    /// A folder whose name has a lone surrogate (valid on NTFS, not valid Unicode) no longer
+    /// panics at startup: the flags are still read, the folder keeps its exact name.
+    #[cfg(windows)]
     #[test]
     fn a_folder_name_that_isnt_unicode_doesnt_stop_startup() {
         let mut wide: Vec<u16> = r"C:\a".encode_utf16().collect();
