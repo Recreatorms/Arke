@@ -1115,17 +1115,24 @@ impl Workspace {
 /// layer, text above it. The tab or folder changes at once; the highlight travels to it
 /// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
 pub(super) fn here_layer() -> AnyElement {
+    highlight_layer(here_look())
+}
+
+fn place_layer() -> AnyElement {
+    highlight_layer(place_look())
+}
+
+fn highlight_layer(look: crate::motion::Look) -> AnyElement {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .rounded(theme::r_8())
-        .bg(theme::here_fill())
-        // The outline goes inside: a shadow outside is cut off where a tile or a row touches the
-        // edge of the scrolling sidebar (#220).
+        .rounded(look.radius)
+        .bg(look.fill)
+        // The outline goes inside so it stays visible at the edge of a scrollport.
         .border_1()
-        .border_color(theme::line())
+        .border_color(look.line.unwrap_or_else(theme::clear))
         .into_any_element()
 }
 
@@ -1146,6 +1153,14 @@ fn here_look() -> crate::motion::Look {
         fill: theme::here_fill(),
         line: Some(theme::line()),
         radius: theme::r_8(),
+    }
+}
+
+/// Favorites and tree locations share a slightly brighter background in the dark theme.
+fn place_look() -> crate::motion::Look {
+    crate::motion::Look {
+        fill: theme::sidebar_place_fill(),
+        ..here_look()
     }
 }
 

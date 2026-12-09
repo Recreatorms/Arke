@@ -1338,7 +1338,7 @@ impl Workspace {
             .pr(theme::s_8())
             .children(Self::page_lead(cx))
             .when(!Self::tabs_in_title(cx), |d| {
-                d.children(Self::compact_header_controls(
+                d.children(Self::header_sidebar_controls(
                     false,
                     cx.entity().downgrade(),
                     cx,

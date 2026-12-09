@@ -1066,7 +1066,7 @@ impl SettingsPanel {
             .when(theme::sidebar_gone(), |d| {
                 d.child(Workspace::window_lead_of(self.workspace.clone()))
             })
-            .children(Workspace::compact_header_controls(false,self.workspace.clone(),cx)).children(middle)
+            .children(Workspace::header_sidebar_controls(false,self.workspace.clone(),cx)).children(middle)
             .child(crate::explorer::caption_buttons(window))
     }
 

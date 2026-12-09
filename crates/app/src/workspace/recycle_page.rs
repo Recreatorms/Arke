@@ -250,7 +250,7 @@ impl Workspace {
                 .gap(theme::s_2())
                 .pr(theme::s_8())
                 .children(Self::page_lead(cx))
-                .children(Self::compact_header_controls(
+                .children(Self::header_sidebar_controls(
                     false,
                     cx.entity().downgrade(),
                     cx,

@@ -392,17 +392,10 @@ impl Sidebar {
                 .pr(self.row_padding())
                 .rounded(theme::r_8())
                 .cursor_pointer()
-                // Current location: neutral wash, drawn by the row once its highlight has
-                // travelled here (#605).
                 .when(here, |d| {
                     let glide = &self.places_glide;
-                    if favorite_root {
-                        d.when(!glide.moving(), |d| d.child(super::here_layer()))
-                            .child(glide.mark(super::here_look()))
-                    } else {
-                        d.when(!glide.moving(), |d| d.bg(theme::selection()))
-                            .child(glide.mark(row_look()))
-                    }
+                    d.when(!glide.moving(), |d| d.child(super::place_layer()))
+                        .child(glide.mark(super::place_look()))
                 })
                 .when(!here, |d| {
                     d.hover(|s| s.bg(theme::wash()))
@@ -1331,15 +1324,6 @@ fn tree_label(label: String, space: Option<DriveSpace>, favorite_root: bool) -> 
                         .bg(theme::usage_fill(space.used)),
                 ),
         )
-}
-
-/// How the current folder's row looks in the tree: the neutral selection.
-fn row_look() -> crate::motion::Look {
-    crate::motion::Look {
-        fill: theme::selection(),
-        line: None,
-        radius: theme::r_8(),
-    }
 }
 
 #[cfg(test)]

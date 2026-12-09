@@ -1579,7 +1579,7 @@ impl Workspace {
             .filter(|p| self.shows(&p.owner))?;
         let top_bar = div()
             .when(!Self::tabs_in_title(cx), |d| {
-                d.children(Self::compact_header_controls(
+                d.children(Self::header_sidebar_controls(
                     false,
                     cx.entity().downgrade(),
                     cx,

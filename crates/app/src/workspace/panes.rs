@@ -188,7 +188,7 @@ impl Workspace {
                     .tooltip(super::tooltip(path))
             });
             let lead = Self::page_lead(cx)
-                .or_else(|| Self::compact_header_controls(true, cx.entity().downgrade(), cx));
+                .or_else(|| Self::header_sidebar_controls(true, cx.entity().downgrade(), cx));
             if lead.is_some() || folder.is_some() {
                 div()
                     .flex()

@@ -415,7 +415,7 @@ impl Workspace {
         let content = if Self::tabs_in_title(cx) {
             let props = &self.sidebar.read(cx).props;
             let pane_nav = !props.page_shown() || props.home_open || props.computer_open || props.favorites_open;
-            let controls = Self::compact_header_controls(pane_nav, cx.entity().downgrade(), cx);
+            let controls = Self::header_sidebar_controls(pane_nav, cx.entity().downgrade(), cx);
             let strip = self.render_title_tabs(window, cx);
             div()
                 .flex()
