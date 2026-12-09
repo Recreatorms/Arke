@@ -333,7 +333,8 @@ impl Sidebar {
                 .flex_none()
                 .size(theme::icon())
                 .mr(theme::s_8() * progress)
-                .child(crate::brand::sidebar_mark())
+                // The colored mark's ink sits left of the center of the image box.
+                .child(div().relative().left(theme::scaled_px(1.)).child(crate::brand::sidebar_mark()))
         };
         let view = self.props.view.clone()?;
         let (can_back, can_forward, can_refresh) = view.read(cx).nav_state();

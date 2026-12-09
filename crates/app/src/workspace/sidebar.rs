@@ -1108,7 +1108,7 @@ impl Workspace {
 /// wash when the frame is the paper already, #576). Background and border are drawn on this
 /// layer, text above it. The tab or folder changes at once; the highlight travels to it
 /// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
-fn here_layer() -> AnyElement {
+pub(super) fn here_layer() -> AnyElement {
     div()
         .absolute()
         .top_0()
@@ -1121,6 +1121,17 @@ fn here_layer() -> AnyElement {
         .border_1()
         .border_color(theme::line())
         .into_any_element()
+}
+
+/// Draws a hover outline without changing row dimensions or icon alignment.
+pub(super) fn nav_hover_outline(group: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(theme::r_8())
+        .border_1()
+        .border_color(theme::clear())
+        .group_hover(group, |s| s.border_color(theme::line()))
 }
 
 /// How [`here_layer`] looks, for its highlight travelling between tiles and tabs.

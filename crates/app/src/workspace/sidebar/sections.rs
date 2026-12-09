@@ -107,6 +107,12 @@ impl Sidebar {
             .items_center()
             .rounded(theme::r_8())
             .cursor_pointer()
+            .when(section == SidebarSection::ThisPc && self.props.computer_open, |d| {
+                d.child(super::here_layer())
+            })
+            .when(!(section == SidebarSection::ThisPc && self.props.computer_open), |d| {
+                d.hover(|s| s.bg(theme::wash())).child(super::nav_hover_outline(id))
+            })
             // The chevron follows the title, so the heading's buttons keep the right edge and
             // line up across sections whether or not the chevron shows.
             .child(
@@ -141,7 +147,6 @@ impl Sidebar {
                 )
             })
             .when(section == SidebarSection::ThisPc, |d| d.on_mouse_down(MouseButton::Middle, self.on_window(|ws, e: &MouseDownEvent, window, cx| ws.open_page_in_background(super::super::pages::PageKind::ThisPc, e.modifiers.control, window, cx))))
-            .when(section == SidebarSection::ThisPc && self.props.computer_open, |d| d.bg(theme::selection()))
             .on_click(self.on_window(move |ws, e: &ClickEvent, window, cx| {
                 if section == SidebarSection::ThisPc {
                     if !ws.ctrl_clicked_page(super::super::pages::PageKind::ThisPc, e.modifiers(), window, cx) {
