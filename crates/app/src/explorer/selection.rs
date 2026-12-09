@@ -635,6 +635,9 @@ impl Explorer {
     pub(super) fn open_file(&self, path: PathBuf, cx: &mut App) {
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
+        if crate::archive_browser::open(&path, &self.services.fs, &self.services.shell, cx) {
+            return;
+        }
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         let shortcut = path
@@ -671,8 +674,10 @@ impl Explorer {
         }
         let is_shortcut =
             |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-        let (shortcuts, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_shortcut);
-        for path in shortcuts {
+        let (individual, files): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|p| is_shortcut(p) || crate::archive_browser::kind(p).is_some());
+        for path in individual {
             self.open_file(path, cx);
         }
         if files.len() < 2 {

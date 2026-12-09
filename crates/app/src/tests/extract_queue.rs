@@ -293,3 +293,16 @@ fn a_finished_extraction_counts_every_file(cx: &mut TestAppContext) {
     assert_eq!(detail, FILES as u64);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[gpui::test]
+fn opening_zip_from_the_file_menu_opens_an_arke_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    make_zip(&dir.path().join("sample.ZIP"), "src/example.txt", "hello");
+    let (view, cx) = open(cx, dir.path(), &["sample.ZIP"]);
+    let before = cx.update(|_, app| app.windows().len());
+    menu_on(&view, cx, &["sample.ZIP"]);
+    run_command(&view, cx, MenuCommand::Open);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, app| app.windows().len()), before + 1);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}

@@ -541,7 +541,7 @@ pub(super) fn load(
             if remote {
                 return PreviewData::Nothing;
             }
-            return archive_preview(arke_core::archive::list_path(
+            return archive_preview(arke_core::archive::browse_path(
                 archive,
                 path,
                 ARCHIVE_ITEMS,
@@ -555,7 +555,7 @@ pub(super) fn load(
         // A zip that spans disks isn't readable from this one file: read it from the disk.
         return archive_preview(match listing {
             Err(arke_core::archive::ArchiveError::NotZip { .. }) if !remote => {
-                arke_core::archive::list_path(archive, path, ARCHIVE_ITEMS, &decode)
+                arke_core::archive::browse_path(archive, path, ARCHIVE_ITEMS, &decode)
             }
             listing => listing,
         });

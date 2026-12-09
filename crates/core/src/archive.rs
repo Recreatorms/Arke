@@ -1035,6 +1035,25 @@ fn display_name(raw: &[u8], decode_legacy: &dyn Fn(&[u8]) -> String) -> String {
     name.replace('\\', "/").trim_end_matches('/').to_owned()
 }
 
+/// Reads an archive in-process for interactive browsing, including split volumes.
+pub fn browse_path(
+    kind: ArchiveKind,
+    path: &Path,
+    max: usize,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+) -> Result<ArchiveListing, ArchiveError> {
+    if kind.needs_path() {
+        #[cfg(windows)]
+        if let Some(api) = libarchive::api() {
+            return libarchive::list(api, kind, path, max, decode_legacy);
+        }
+        return Err(ArchiveError::SystemReaderMissing {
+            format: kind.label(),
+        });
+    }
+    list_path(kind, path, max, decode_legacy)
+}
+
 /// Lists an archive file of any kind without extracting it; see [`list`].
 pub fn list_path(
     kind: ArchiveKind,
