@@ -276,7 +276,7 @@ impl Workspace {
                         .mb(theme::paper_gap())
                         .rounded(theme::r_paper())
                         .bg(theme::paper())
-                        .shadow(theme::elev_2())
+                        .shadow(theme::workspace_paper_shadow())
                         .overflow_hidden()
                         .children(search_row)
                         .child(div().flex().flex_1().min_h_0().child(page.view.clone())),

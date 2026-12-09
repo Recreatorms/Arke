@@ -1799,6 +1799,16 @@ pub fn elev_2() -> Vec<BoxShadow> {
         vec![hairline(line()), drop]
     }
 }
+
+/// The main workspace paper casts a broad, faint shadow over the sidebar and title area.
+pub fn workspace_paper_shadow() -> Vec<BoxShadow> {
+    if is_dark() {
+        vec![drop_shadow(alpha(p().veil, 0.12), 12., 72.)]
+    } else {
+        elev_2()
+    }
+}
+
 /// Tooltips: lighter than menus. No dark outline (on a small label it reads as a black ring), a
 /// faint edge and a short, soft shadow, so the tip floats without weighing on what it explains.
 /// The light theme's edge is the lightest of the floating ones (12%, sigma 1.5).

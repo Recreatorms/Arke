@@ -320,7 +320,7 @@ impl Render for Explorer {
                     .mb(theme::paper_gap())
                     .rounded(theme::r_paper())
                     .bg(theme::paper())
-                    .shadow(theme::elev_2())
+                    .shadow(theme::workspace_paper_shadow())
                     .children(backdrop_layer())
                     // Split view: the active side's paper is faintly tinted too, under its rows,
                     // beside its accent edge (D779).
