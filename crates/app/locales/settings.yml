@@ -4491,6 +4491,15 @@ settings.archive_associations_error:
 settings.archive_policy:
   en: Open archives in Arke for all users
   ru: "Открывать архивы в Arke для всех пользователей"
+settings.external_archive_open:
+  en: Open archives from other apps in
+  ru: "Открывать архивы из других приложений"
+settings.external_archive_tab:
+  en: A new tab
+  ru: "В новой вкладке"
+settings.external_archive_window:
+  en: A new window
+  ru: "В новом окне"
 settings.archive_policy_desc:
   en: With administrator approval, installs a shared archive handler and sets computer policy. Applies at sign-in to Windows.
   ru: "С подтверждением администратора устанавливает общий обработчик архивов и включает политику компьютера. Применяется при входе в Windows."

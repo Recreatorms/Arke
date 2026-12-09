@@ -29,6 +29,28 @@ pub(crate) fn root(path: &Path) -> PathBuf {
     path.join(COMPONENT)
 }
 
+/// Legacy shell registrations hand us a physical path as if it were a folder.
+pub(crate) fn shell_target(path: &Path) -> Option<PathBuf> {
+    (kind(path).is_some() && std::fs::metadata(path).is_ok_and(|meta| meta.is_file()))
+        .then(|| root(path))
+}
+
+#[cfg(test)]
+#[test]
+#[allow(non_snake_case)]
+fn TestShellTarget() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("archive.7z");
+    let folder = temp.path().join("folder.zip");
+    let missing = temp.path().join("missing.tar");
+    std::fs::write(&file, []).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    assert_eq!(shell_target(&file), Some(root(&file)));
+    assert_eq!(shell_target(&folder), None);
+    assert_eq!(shell_target(&missing), None);
+    assert_eq!(shell_target(&root(&file)), None);
+}
+
 pub(crate) fn folder_target(path: PathBuf, is_dir: bool) -> Option<PathBuf> {
     if is_dir {
         Some(path)

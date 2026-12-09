@@ -11,7 +11,29 @@ use rust_i18n::t;
 use super::rows::{card, choice, needs, sub_row, sub_row_with, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::settings::StartLocation;
+use crate::settings::{ExternalArchiveOpen, StartLocation};
+
+pub(super) fn external_archive_options() -> [(ExternalArchiveOpen, Cow<'static, str>); 2] {
+    [
+        (ExternalArchiveOpen::Tab, t!("settings.external_archive_tab")),
+        (ExternalArchiveOpen::Window, t!("settings.external_archive_window")),
+    ]
+}
+
+pub(super) fn external_archive_open(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Window,
+        t!("settings.external_archive_open"),
+        None,
+        choice(
+            "external-archive-open",
+            &external_archive_options(),
+            p.s.external_archive_open,
+            |st, value| st.external_archive_open = value,
+            p.ui,
+        ),
+    )
+}
 
 #[derive(Default)]
 pub(super) struct ArchiveAssociationStatus {

@@ -1213,6 +1213,18 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["zip", "7z", "rar", "tar", "all users", "policy"])
     .windows(),
     Row::new(
+        (P::Integration, G::WindowsShell, 37),
+        "external-archive-open",
+        "settings.external_archive_open",
+        startup::external_archive_open,
+    )
+    .words(&["zip", "archive", "tab", "window"])
+    .windows()
+    .holds(plain!(external_archive_open, |s| label_of(
+        &startup::external_archive_options(),
+        &s.external_archive_open
+    ))),
+    Row::new(
         (P::Integration, G::WindowsShell, 20),
         "win-e",
         "settings.win_e",

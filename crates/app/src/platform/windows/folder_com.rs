@@ -323,10 +323,16 @@ fn open(Asked { name, id }: Asked) {
             crate::platform::windows::open_in_explorer(name);
             return;
         }
-        Route::Arke(Target::Folder(path)) => (Some(path), None),
+        Route::Arke(Target::Folder(path)) => (
+            Some(crate::archive_browser::shell_target(&path).unwrap_or(path)),
+            None,
+        ),
     };
     // "Show in folder" looks the folder's window up next: the stand-in collects what it selects.
-    if let Some(folder) = path.clone().filter(|p| p.is_absolute()) {
+    if let Some(folder) = path
+        .clone()
+        .filter(|p| p.is_absolute() && crate::archive_browser::Location::parse(p).is_none())
+    {
         let _ = crate::platform::windows::openinfolder::start(folder, |folder, items| {
             let count = items.len();
             let outcome =

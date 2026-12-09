@@ -278,6 +278,12 @@ pub fn run() -> std::process::ExitCode {
     if args.bench == Some(BenchArg::List) {
         return bench_list::run(args.path.as_deref(), args.bench_out.as_deref());
     }
+    if !args.admin_folder
+        && args.bench.is_none()
+        && let Some(location) = args.path.as_deref().and_then(archive_browser::shell_target)
+    {
+        args.path = Some(location);
+    }
     app_main(args);
     std::process::ExitCode::SUCCESS
 }

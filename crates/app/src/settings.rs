@@ -205,6 +205,15 @@ pub(crate) enum TabStripPlace {
     TitleBar,
 }
 
+/// Where archives passed to Arke by another application open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ExternalArchiveOpen {
+    #[default]
+    Tab,
+    Window,
+}
+
 /// Layouts shared by folders and This PC. Old drive-view names keep their serialized form.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1050,6 +1059,7 @@ pub(crate) struct Settings {
     /// in the window used last instead of a window of their own. "Open in new window" still opens
     /// one. Before 0.7 `open_external_in_tab` (see [`Settings::migrate_single_window`]).
     pub(crate) single_window: bool,
+    pub(crate) external_archive_open: ExternalArchiveOpen,
     /// What back and forward move through.
     pub(crate) nav_scope: NavScope,
     /// A two-finger swipe left or right on a precision touchpad goes back or forward (#70).
@@ -1310,6 +1320,7 @@ impl Default for Settings {
             open_folders_in_arke: false,
             win_e_opens_arke: false,
             single_window: true,
+            external_archive_open: ExternalArchiveOpen::Tab,
             nav_scope: NavScope::AcrossTabs,
             swipe_nav: true,
             fast_recycle: true,
