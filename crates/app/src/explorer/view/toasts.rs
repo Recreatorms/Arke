@@ -403,6 +403,7 @@ impl Explorer {
             let action: Option<(_, Listener)> = self.error_action.as_ref().map(|a| {
                 let label = match a {
                     ErrorAction::Retry(_) | ErrorAction::RetryOp(_) => t!("toast.retry"),
+                    ErrorAction::OpenAdmin(_) => t!("computer.open_admin"),
                     ErrorAction::Login(_) => t!("toast.login"),
                     ErrorAction::OpenDefault(_) => t!("toast.open_default"),
                 };

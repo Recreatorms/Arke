@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use arke_core::{Entry, NavKind, SearchHit, Selection};
+use arke_core::{Entry, SearchHit, Selection};
 use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
 use super::{
@@ -621,7 +621,7 @@ impl Explorer {
             return;
         }
         if is_dir {
-            self.navigate(path, NavKind::New, cx);
+            self.open_requested_folder(path, cx);
         } else {
             self.open_file(path, cx);
         }

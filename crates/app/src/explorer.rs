@@ -338,6 +338,7 @@ pub(crate) enum ErrorAction {
     Retry(PathBuf),
     /// Log in to the share containing this location, then open it.
     Login(PathBuf),
+    OpenAdmin(PathBuf),
     /// Run this file operation again: the items of a failed one that are worth retrying (a
     /// program had them open, say).
     RetryOp(Box<crate::shell::FileOp>),
@@ -755,6 +756,7 @@ pub(crate) enum PageClosed {
 }
 
 struct PendingNav {
+    explicit_open: bool,
     generation: Gen,
     path: PathBuf,
     kind: NavKind,

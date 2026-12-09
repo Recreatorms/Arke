@@ -1107,7 +1107,11 @@ impl Explorer {
             |n| n.to_string_lossy().into_owned(),
         );
         let has_parent = arke_core::path::parent(&failed.path).is_some();
-        let login = matches!(self.error_action, Some(ErrorAction::Login(_)));
+        let retry_label = match self.error_action {
+            Some(ErrorAction::Login(_)) => t!("toast.login"),
+            Some(ErrorAction::OpenAdmin(_)) => t!("computer.open_admin"),
+            _ => t!("toast.retry"),
+        };
         div()
             .flex_1()
             .flex()
@@ -1162,11 +1166,7 @@ impl Explorer {
                     .child(outline_button(
                         "failed-retry",
                         Some(&self.failed_keys[0]),
-                        if login {
-                            t!("toast.login")
-                        } else {
-                            t!("toast.retry")
-                        },
+                        retry_label,
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.press_failed(0, window, cx);
                         }),

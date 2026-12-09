@@ -27,6 +27,7 @@ pub(crate) struct Args {
     pub(crate) bench: Option<BenchArg>,
     pub(crate) bench_out: Option<PathBuf>,
     pub(crate) resident: bool,
+    pub(crate) admin_folder: bool,
     pub(crate) quit: bool,
     /// Stay in the background without opening a window (used for autostart at Windows sign-in)
     pub(crate) background: bool,
@@ -65,6 +66,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
         bench: None,
         bench_out: None,
         resident: true,
+        admin_folder: false,
         quit: false,
         background: false,
         page: None,
@@ -85,6 +87,13 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
                 });
             }
             Some("--bench-out") => args.bench_out = it.next().map(PathBuf::from),
+            Some("--admin-folder") => {
+                args.admin_folder = true;
+                args.resident = false;
+                args.new_window = true;
+                args.path = it.next().map(PathBuf::from);
+                break;
+            }
             Some("--no-resident") => args.resident = false,
             Some("--quit") => args.quit = true,
             Some("--background") => args.background = true,
@@ -244,6 +253,15 @@ mod arg_tests {
         assert_eq!(parse(&["--search"]).search, None);
         assert_eq!(parse(&["--search", " "]).search, None);
         assert_eq!(parse(&[r"C:\work"]).search, None);
+    }
+
+    #[test]
+    fn protected_folder_starts_in_its_own_window() {
+        let path = r"C:\Program Files\Тест";
+        let args = parse(&["--admin-folder", path]);
+        assert_eq!(args.path, Some(PathBuf::from(path)));
+        assert!(args.admin_folder && args.new_window && !args.resident);
+        assert!(!parse(&[path]).admin_folder);
     }
 
     #[test]

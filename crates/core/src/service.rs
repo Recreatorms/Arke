@@ -473,7 +473,10 @@ impl Job {
             Err(err) => {
                 let (error, kind) = crate::net::describe(&err, network);
                 // A file (a path typed or pasted in full): the UI opens it instead.
-                if kind == FailKind::Other && server.is_none() && self.is_file(path) {
+                if matches!(kind, FailKind::Other | FailKind::AccessDenied)
+                    && server.is_none()
+                    && self.is_file(path)
+                {
                     self.found_file(path.to_path_buf());
                 } else {
                     self.fail(path.to_path_buf(), error, kind);

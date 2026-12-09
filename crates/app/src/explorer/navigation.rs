@@ -75,6 +75,15 @@ impl Explorer {
         self.navigate_selecting(path, kind, None, cx);
     }
 
+    /// Only direct opens may prompt automatically. Restoring a tab and refreshing keep a button.
+    pub(crate) fn open_requested_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let before = self.dir_service.current_gen();
+        self.navigate(path, NavKind::New, cx);
+        if let Some(pending) = self.pending.as_mut().filter(|p| p.generation != before) {
+            pending.explicit_open = true;
+        }
+    }
+
     pub(crate) fn navigate_selecting(
         &mut self,
         path: PathBuf,
@@ -236,6 +245,7 @@ impl Explorer {
         }
         self.probe_disc(&path, cx);
         self.pending = Some(PendingNav {
+            explicit_open: false,
             generation,
             path,
             kind,
@@ -316,6 +326,10 @@ impl Explorer {
             ErrorAction::Retry(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
             ErrorAction::OpenDefault(path) => self.open_file(path, cx),
+            ErrorAction::OpenAdmin(path) => {
+                self.error = shown;
+                self.launch_admin_folder(path, cx);
+            }
             ErrorAction::Login(path) => {
                 // Arke's own dialog (opened by Workspace) asks for credentials and reopens this tab
                 // on success. The message and button stay as they are, to be used again after a
@@ -329,6 +343,51 @@ impl Explorer {
             }
         }
         cx.notify();
+    }
+
+    pub(super) fn launch_admin_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        // Remove the action while Windows owns the prompt to prevent duplicate clicks.
+        self.error_action = None;
+        #[cfg(windows)]
+        {
+            let previous = self.error.clone();
+            let original_failure = self.failed.as_ref().map(|f| f.path.clone());
+            let token = self.retry_token;
+            let (tx, rx) = flume::bounded(1);
+            let folder = path.clone();
+            spawn_thread("open-admin-folder", move || {
+                let _ = tx.send(crate::platform::windows::open_admin_folder(&folder));
+            });
+            cx.spawn(async move |this, cx| {
+                let Ok(result) = rx.recv_async().await else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if this.retry_token != token
+                        || this.error != previous
+                        || this.failed.as_ref().map(|f| &f.path) != original_failure.as_ref()
+                    {
+                        return;
+                    }
+                    match result {
+                        Ok(()) => this.error = None,
+                        Err(err) => {
+                            if err.kind() != std::io::ErrorKind::Interrupted {
+                                this.error = Some(
+                                    t!("error.open_failed", name = path.display(), error = err)
+                                        .into_owned(),
+                                );
+                            }
+                            this.error_action = Some(ErrorAction::OpenAdmin(path));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(windows))]
+        let _ = (path, cx);
     }
 
     /// Opens again (refreshes if it's the same location, without adding a history entry).

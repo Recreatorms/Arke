@@ -626,7 +626,7 @@ impl Explorer {
         if self.path_bar.on_home() {
             cx.emit(ExplorerEvent::PathFromHome(target));
         } else {
-            self.navigate(target, NavKind::New, cx);
+            self.open_requested_folder(target, cx);
         }
     }
 

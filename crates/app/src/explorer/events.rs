@@ -64,7 +64,7 @@ impl Explorer {
                 );
                 cx.notify();
             }
-            AppEvent::OpenFolder(path) => self.navigate(path, NavKind::New, cx),
+            AppEvent::OpenFolder(path) => self.open_requested_folder(path, cx),
             AppEvent::ShortcutTarget { target, token } => {
                 // Not when another folder was opened while a slow server answered.
                 if self.retry_token == token {
@@ -450,6 +450,7 @@ impl Explorer {
     ) {
         self.refresh_failed();
         let failed_nav = self.pending.take();
+        let explicit_open = failed_nav.as_ref().is_some_and(|p| p.explicit_open);
         let restore = failed_nav
             .as_ref()
             .is_some_and(|p| p.kind != NavKind::Refresh);
@@ -477,7 +478,12 @@ impl Explorer {
         self.error_action = match kind {
             FailKind::Offline => Some(ErrorAction::Retry(path.clone())),
             FailKind::NeedsLogin => Some(ErrorAction::Login(path.clone())),
-            FailKind::Other => None,
+            FailKind::AccessDenied
+                if self.services.shell.can_elevate(std::slice::from_ref(&path)) =>
+            {
+                Some(ErrorAction::OpenAdmin(path.clone()))
+            }
+            FailKind::Other | FailKind::AccessDenied => None,
         };
         let offline = kind == FailKind::Offline;
         if offline && let Some(failed) = self.failed.as_mut() {
@@ -490,6 +496,9 @@ impl Explorer {
         // the generation changed).
         if restore && let Some(back) = self.current_path().map(Path::to_path_buf) {
             self.navigate(back, NavKind::Refresh, cx);
+        }
+        if explicit_open && matches!(self.error_action, Some(ErrorAction::OpenAdmin(_))) {
+            self.launch_admin_folder(path.clone(), cx);
         }
         // Server unreachable: reopen automatically when it comes back (e.g. VPN connects).
         if offline {

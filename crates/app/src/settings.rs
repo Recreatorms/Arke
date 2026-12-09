@@ -1635,6 +1635,36 @@ pub(crate) struct GlobalSettings(pub(crate) Entity<SettingsStore>);
 
 impl Global for GlobalSettings {}
 
+/// An administrative window inherits the appearance without writing another session or loading external tools.
+pub(crate) fn load_admin_appearance(store: &Entity<SettingsStore>, cx: &mut App) {
+    let Some(path) = default_path() else { return };
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let saved = cx
+            .background_executor()
+            .spawn(async move { load(&path) })
+            .await;
+        if let Some(saved) = saved {
+            store.update(cx, |store, cx| {
+                store.update(
+                    |s| {
+                        s.theme = saved.theme;
+                        s.dark_shade = saved.dark_shade;
+                        s.accent = saved.accent;
+                        s.tint = saved.tint;
+                        s.material = saved.material;
+                        s.ui_scale = saved.ui_scale;
+                        s.density = saved.density;
+                        s.language = saved.language;
+                    },
+                    cx,
+                )
+            });
+        }
+    })
+    .detach();
+}
+
 impl SettingsStore {
     /// Creates the global settings and reads the file in the background. With `path` `None` it is memory only (tests).
     pub(crate) fn init(path: Option<PathBuf>, cx: &mut App) -> Entity<Self> {

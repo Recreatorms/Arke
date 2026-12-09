@@ -35,6 +35,48 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{GUID, Interface, PCWSTR};
 
+/// Start an independent window for a local folder that the caller could not list.
+pub(crate) fn open_admin_folder(path: &Path) -> std::io::Result<()> {
+    use std::ffi::OsString;
+    use std::path::{Component, Prefix};
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    if !path.is_absolute()
+        || !matches!(path.components().next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        || path.as_os_str().to_string_lossy().contains('"')
+        || is_network_path(path)
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let exe = std::env::current_exe()?;
+    let file = wide(exe.as_os_str());
+    let mut args = OsString::from("--admin-folder ");
+    args.push(program_drop::arguments(&[path.to_owned()]));
+    let params = wide(args);
+    let verb = wide("runas");
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: all strings live until this synchronous launch returns.
+    let result = unsafe { ShellExecuteExW(&raw mut info) };
+    if com.is_ok() {
+        unsafe { CoUninitialize() };
+    }
+    match result {
+        Err(err) if err.code() == ERROR_CANCELLED.to_hresult() => {
+            Err(std::io::ErrorKind::Interrupted.into())
+        }
+        other => other.map_err(std::io::Error::other),
+    }
+}
+
 // The Windows code that needs nothing of the app lives in the arke-platform crate; the rest of
 // the app reaches it through here.
 pub(crate) use arke_platform::windows::{
