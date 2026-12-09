@@ -3,6 +3,7 @@
 //! `windows` module, re-exported here so the app names it as before.
 
 pub(crate) mod admin_listing;
+mod archive_drag;
 pub(crate) mod folder_com;
 pub(crate) mod folder_handler;
 pub(crate) mod machine_class;
@@ -1116,6 +1117,14 @@ impl Shell for WinShell {
             .map_err(ShellError::from)
     }
 
+    fn drag_out_archive(
+        &self,
+        archive: &Arc<crate::archive_browser::ArchiveDrag>,
+        image: Option<&crate::shell::DragImage>,
+        after_lost_press: bool,
+    ) -> Result<crate::shell::DragOutEnd, ShellError> {
+        archive_drag::drag(archive.clone(), image, after_lost_press)
+    }
     fn recycle_drag_ids(
         &self,
         items: &[crate::shell::RecycledItem],
