@@ -122,6 +122,9 @@ impl SharedSizes {
         });
         let owner = Arc::downgrade(&shared);
         spawn_thread("folder-size-cache", move || {
+            if let Some(shared) = owner.upgrade() {
+                shared.load();
+            }
             crate::platform::sys::lower_io_priority();
             while dirty.recv().is_ok() {
                 // A whole batch of scans (including their seeded descendants) is written together.
@@ -147,11 +150,15 @@ impl SharedSizes {
             // Use the same lock order (invalidated, known) as a watcher.
             let mut invalidated = store.invalidated.lock();
             let mut known = self.known.lock();
-            known.extend(
-                saved
-                    .into_iter()
-                    .filter(|(path, _)| !invalidated.contains(path)),
-            );
+            for (path, entry) in saved {
+                if known.len() >= CACHE_MAX {
+                    break;
+                }
+                if !invalidated.contains(&path) {
+                    // A live index lookup can finish while the persisted cache is loading.
+                    known.entry(path).or_insert(entry);
+                }
+            }
             invalidated.clear();
         });
     }
@@ -166,16 +173,16 @@ impl SharedSizes {
             return Ok(());
         }
         self.load();
-        let snapshot: HashMap<PathBuf, Known> = self
-            .known
-            .lock()
-            .iter()
+        let entries = self.known.lock().clone();
+        let snapshot = entries
+            .into_iter()
             .filter(|(path, entry)| {
                 path.to_str().is_some()
-                    && entry.modified.is_some()
+                    && entry
+                        .modified
+                        .is_some_and(|time| time >= SystemTime::UNIX_EPOCH)
                     && entry.reusable(entry.modified)
             })
-            .map(|(path, entry)| (path.clone(), *entry))
             .collect();
         write_sizes(&store.path, &snapshot)
     }
@@ -272,21 +279,52 @@ impl SharedSizes {
     /// [`WALKS_AT_ONCE`] slots, like the list's) and the totals found on the way are kept for the
     /// list. `None` if cancelled or the folder can't be read. Background thread.
     fn total_of(&self, fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<u64> {
-        self.load();
         // The folder's own time, as its parent lists it, which the cache compares.
-        let modified = fs.stat(path).ok().and_then(|e| e.modified);
-        if let Some(bytes) = self.reusable(path, modified) {
+        let modified = fs.stat(path).ok().and_then(|entry| entry.modified);
+        self.size_for(fs, path, modified, true, cancel, || None)
+    }
+
+    /// Cache hits bypass the index and the walk queue. A live index answer also bypasses
+    /// disk-cache loading, which matters when opening Arke on a busy drive.
+    fn size_for(
+        &self,
+        fs: &dyn Fs,
+        path: &Path,
+        modified: Option<SystemTime>,
+        reuse: bool,
+        cancel: &AtomicBool,
+        indexed: impl FnOnce() -> Option<u64>,
+    ) -> Option<u64> {
+        let cached = || reuse.then(|| self.reusable(path, modified)).flatten();
+        if let Some(bytes) = cached() {
             return Some(bytes);
         }
-        let slot = self.walk_slot(path, cancel)?;
-        if let Some(bytes) = self.reusable(path, modified) {
+        let indexed = indexed();
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if let Some(bytes) = indexed {
+            self.put(path.to_owned(), bytes, modified);
+            return Some(bytes);
+        }
+
+        if reuse {
+            self.load();
+            if let Some(bytes) = cached() {
+                return Some(bytes);
+            }
+        }
+        let _slot = self.walk_slot(path, cancel)?;
+        if let Some(bytes) = cached() {
             return Some(bytes);
         }
         let size = arke_core::dirsize::dir_size_tree(fs, path, SEED_DEPTH, cancel, &mut |sub| {
             self.put(sub.path, sub.size.bytes, sub.modified);
         })?;
-        self.put(path.to_path_buf(), size.bytes, modified);
-        drop(slot);
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.put(path.to_owned(), size.bytes, modified);
         Some(size.bytes)
     }
 }
@@ -815,7 +853,6 @@ impl Explorer {
         };
         spawn_thread("folder-sizes", move || {
             worker.started = true;
-            shared.load();
             // Not in tests: a lowest-priority thread can starve for many seconds while the whole
             // suite saturates the CPU, and the tests wait on it with a wall-clock deadline.
             #[cfg(not(test))]
@@ -823,15 +860,8 @@ impl Explorer {
             let queue = Arc::clone(&worker.queue);
             let path = &queue.dir;
             let cancel = &queue.cancel;
-            // The index answers the whole folder in one pass (subfolders it lacks are walked).
-            let indexed: HashMap<String, u64> = index
-                .and_then(|svc| svc.child_dir_sizes(path, cancel))
-                .map_or_default(|sizes| {
-                    sizes
-                        .into_iter()
-                        .map(|(name, size)| (name.to_lowercase(), size.bytes))
-                        .collect()
-                });
+            // Query this folder once, only when a queued entry has no cached size.
+            let indexed = std::cell::OnceCell::<HashMap<String, u64>>::new();
             loop {
                 let next = {
                     let mut guard = queue.todo.lock();
@@ -851,41 +881,26 @@ impl Explorer {
                 }
                 worker.current = Some(Arc::clone(&name));
                 let full = path.join(&*name);
-                if let Some(&bytes) = indexed.get(&name.to_lowercase()) {
-                    shared.put(full, bytes, modified);
-                    worker.current = None;
-                    worker.send(name, Some(bytes));
-                    continue;
-                }
-                let Some(slot) = shared.walk_slot(&full, cancel) else {
+                let bytes = shared.size_for(&*fs, &full, modified, queue.reuse, cancel, || {
+                    indexed
+                        .get_or_init(|| {
+                            index
+                                .as_ref()
+                                .and_then(|service| service.child_dir_sizes(path, cancel))
+                                .map_or_default(|sizes| {
+                                    sizes
+                                        .into_iter()
+                                        .map(|(name, size)| (name.to_lowercase(), size.bytes))
+                                        .collect()
+                                })
+                        })
+                        .get(&name.to_lowercase())
+                        .copied()
+                });
+                if cancel.load(Ordering::Relaxed) {
                     worker.finish();
                     return;
-                };
-                // Another tab may have just computed it.
-                let reused = queue
-                    .reuse
-                    .then(|| shared.reusable(&full, modified))
-                    .flatten();
-                let bytes = if reused.is_some() {
-                    reused
-                } else {
-                    let size = arke_core::dirsize::dir_size_tree(
-                        &*fs,
-                        &full,
-                        SEED_DEPTH,
-                        cancel,
-                        &mut |sub| shared.put(sub.path, sub.size.bytes, sub.modified),
-                    );
-                    if cancel.load(Ordering::Relaxed) {
-                        worker.finish();
-                        return;
-                    }
-                    if let Some(size) = size {
-                        shared.put(full, size.bytes, modified);
-                    }
-                    size.map(|s| s.bytes)
-                };
-                drop(slot);
+                }
                 worker.current = None;
                 worker.send(name, bytes);
             }
@@ -1041,6 +1056,31 @@ mod tests {
         assert!(!restored[&folder].reusable(None));
         std::fs::write(&disk, b"{corrupt").unwrap();
         assert!(read_sizes(&disk).is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn TestSizeFor() {
+        let cache = SharedSizes::default();
+        let fs = arke_core::fake::FakeFs::new();
+        let cancel = AtomicBool::new(false);
+        // Keep both scan slots occupied. Cache and index lookups must complete independently.
+        let _first = cache.walk_slot(Path::new("first"), &cancel).unwrap();
+        let _second = cache.walk_slot(Path::new("second"), &cancel).unwrap();
+        let path = Path::new("cached");
+        cache.put(path.to_owned(), 42, None);
+        assert_eq!(
+            cache.size_for(&*fs, path, None, true, &cancel, || panic!(
+                "index should not be queried"
+            )),
+            Some(42)
+        );
+        let indexed = Path::new("indexed");
+        assert_eq!(
+            cache.size_for(&*fs, indexed, None, true, &cancel, || Some(9)),
+            Some(9)
+        );
+        assert_eq!(fs.read_dir_calls(), 0);
     }
 
     #[test]
