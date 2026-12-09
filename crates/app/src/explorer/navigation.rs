@@ -11,7 +11,7 @@ use gpui::{Context, ScrollStrategy, SharedString, Window};
 
 use super::{
     AppEvent, ErrorAction, Explorer, ExplorerEvent, GoBack, GoForward, GoUp, HISTORY_MENU_MAX,
-    PageClosed, PendingNav, Refresh, ToggleExtensions, ToggleHidden, same_folder, spawn_thread,
+    PageClosed, PendingNav, Refresh, ToggleExtensions, same_folder, spawn_thread,
 };
 use crate::settings::SettingsStore;
 
@@ -792,17 +792,6 @@ impl Explorer {
             self.navigate(path, NavKind::Refresh, cx);
             self.tree_relist();
         }
-    }
-
-    /// Ctrl+H: changes the setting for all tabs (`on_settings_changed` relists).
-    pub(super) fn toggle_hidden(
-        &mut self,
-        _: &ToggleHidden,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let show = !self.display.show_hidden;
-        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_hidden = show, cx));
     }
 
     /// The "Show or hide file name extensions" command (#880): flips the setting the view

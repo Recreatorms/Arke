@@ -67,7 +67,7 @@ pub enum IoEvent {
         sorted_by: SortSpec,
         /// Final snapshot for this generation; later changes arrive as `Delta`.
         complete: bool,
-        /// Entries left out as hidden.
+        /// Entries the Show Hidden command would reveal.
         hidden_count: usize,
         /// How long listing and sorting took.
         timing: ListTiming,
@@ -562,7 +562,8 @@ impl Job {
             let Ok(entry) = item else { continue };
             markers |= crate::folder_shortcut::marker(&entry.name);
             if entry.concealed(opts.show_hidden) {
-                hidden_count += 1;
+                // Protected system files have a separate visibility setting.
+                hidden_count += usize::from(!opts.show_hidden && !entry.concealed(true));
                 continue;
             }
             entries.push(entry);
@@ -1396,6 +1397,34 @@ mod tests {
             e,
             IoEvent::ListFailed { generation: g, .. } if *g == generation
         )));
+    }
+
+    #[test]
+    fn hidden_count_matches_what_show_hidden_reveals() {
+        let fs = FakeFs::new();
+        let dir = PathBuf::from("files");
+        fs.insert_dir(
+            &dir,
+            vec![
+                Entry::new("regular.txt", EntryKind::File, 0, None, 0),
+                Entry::new("hidden.txt", EntryKind::File, 0, None, 0x2),
+                Entry::new("protected.sys", EntryKind::File, 0, None, 0x2 | 0x4),
+            ],
+        );
+        let (svc, events) = service(fs);
+        for (show_hidden, expected_count, expected_visible) in [(false, 1, 1), (true, 0, 2)] {
+            let generation = svc.navigate(
+                dir.clone(),
+                ListOptions {
+                    show_hidden,
+                    ..opts(false)
+                },
+            );
+            assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+                e, IoEvent::Listing { generation: g, complete: true, entries, hidden_count, .. }
+                    if *g == generation && *hidden_count == expected_count && entries.len() == expected_visible
+            )));
+        }
     }
 
     /// `\\server` lists the server's disk shares as folders; `$` shares count as hidden.

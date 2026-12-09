@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, DispatchPhase, ElementId, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, Window, canvas, deferred, div, prelude::*, px, svg,
+    MouseExitEvent, MouseMoveEvent, Window, canvas, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -35,9 +35,6 @@ pub(super) struct Peek {
     /// Opened for a favorite's rename box from the keyboard (Home's menu): the pointer doesn't
     /// close it, the rename's end does (#795).
     held: bool,
-    /// The open-over-the-content sidebar just closed and fades out (serial, for the animation id).
-    ghost: Option<u64>,
-    ghost_task: Option<gpui::Task<()>>,
 }
 
 impl Peek {
@@ -49,6 +46,7 @@ impl Peek {
     /// A hover change: a pending open or close from before it drops. Returns the change's
     /// ticket, which a pending open or close checks with [`Self::is_current`].
     const fn bump(&mut self) -> u64 {
+        self.closing = false;
         self.hover += 1;
         self.hover
     }
@@ -150,9 +148,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let peeking = self.sidebar.update(cx, |s, _| {
+        self.sidebar.update(cx, |s, cx| {
+            s.peek.bump();
             s.peek.held = false;
-            std::mem::take(&mut s.peek.open)
+            s.peek.open = false;
+            cx.notify();
         });
         let collapsing = !theme::sidebar_collapsed();
         // The keyboard in the sidebar would go with it: it moves to the folder (#795).
@@ -160,7 +160,7 @@ impl Workspace {
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(|st| st.sidebar_collapsed = collapsing, cx);
         });
-        self.slide_sidebar(collapsing, peeking, cx);
+        cx.notify();
         if had_keys {
             self.focus_active(window, cx);
         }
@@ -170,7 +170,8 @@ impl Workspace {
     /// there: Rename in Home's menu works with the sidebar collapsed too (#795). It stays open
     /// until [`Self::end_rename_peek`].
     pub(super) fn rename_peek(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.update(cx, |s, _| {
+        self.sidebar.update(cx, |s, cx| {
+            cx.notify();
             s.peek.bump();
             s.peek.open = true;
             s.peek.held = true;
@@ -184,35 +185,14 @@ impl Workspace {
             .sidebar
             .update(cx, |s, _| std::mem::take(&mut s.peek.held));
         if held && self.sidebar.read(cx).peek.open {
-            self.sidebar.update(cx, |s, _| {
+            self.sidebar.update(cx, |s, cx| {
+                cx.notify();
                 s.peek.bump();
                 s.peek.open = false;
             });
-            self.fade_out_peek(cx);
+
             cx.notify();
         }
-    }
-
-    /// The column takes its new width at once, so the panes beside it are laid out once, in their
-    /// final size, and nothing waits on the motion. Only the full sidebar moves: collapsing, it
-    /// slides back into the column of icons as it fades (drawn over the content, inert, for
-    /// `motion::EXIT`); expanding, it slides out from there (`motion::ease_out_soft` over
-    /// `motion::BASE`, styled in place, so it takes clicks throughout). Expanding the
-    /// sidebar that was already open over the content leaves it where it is. Instant with Windows
-    /// animations off.
-    fn slide_sidebar(&mut self, collapsing: bool, peeking: bool, cx: &mut Context<Self>) {
-        if collapsing {
-            self.fade_out_peek(cx);
-        } else if !peeking {
-            self.sidebar.update(cx, |s, _| s.expand_cue.fire());
-        }
-        cx.notify();
-    }
-
-    /// How far the full sidebar travels sliding into or out of the column of icons: from its own
-    /// right edge to the column's.
-    pub(super) fn drawer_travel() -> f32 {
-        f32::from(theme::sidebar_full_width() - theme::rail_w())
     }
 
     /// The button that collapses or expands the sidebar of window `ws`.
@@ -261,7 +241,10 @@ impl Workspace {
             cx.background_executor().timer(PEEK_OPEN).await;
             let _ = this.update(cx, |this, cx| {
                 if this.sidebar.read(cx).peek.is_current(ticket) && theme::sidebar_collapsed() {
-                    this.sidebar.update(cx, |s, _| s.peek.open = true);
+                    this.sidebar.update(cx, |s, cx| {
+                        s.peek.open = true;
+                        cx.notify();
+                    });
                     cx.notify();
                 }
             });
@@ -303,15 +286,20 @@ impl Workspace {
         if self.sidebar.read(cx).peek.closing {
             return;
         }
-        self.sidebar.update(cx, |s, _| s.peek.closing = true);
-        let ticket = self.sidebar.update(cx, |s, _| s.peek.bump());
+        let ticket = self.sidebar.update(cx, |s, _| {
+            let ticket = s.peek.bump();
+            s.peek.closing = true;
+            ticket
+        });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PEEK_CLOSE).await;
             let _ = this.update(cx, |this, cx| {
-                this.sidebar.update(cx, |s, _| s.peek.closing = false);
                 if this.sidebar.read(cx).peek.is_current(ticket) {
-                    this.sidebar.update(cx, |s, _| s.peek.open = false);
-                    this.fade_out_peek(cx);
+                    this.sidebar.update(cx, |s, cx| {
+                        s.peek.closing = false;
+                        s.peek.open = false;
+                        cx.notify();
+                    });
                     cx.notify();
                 }
             });
@@ -338,31 +326,6 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// The full sidebar went away (the pointer left the one open over the content, or Ctrl+B
-    /// collapsed it): draw it sliding back into the column of icons as it fades, for
-    /// `motion::EXIT`.
-    fn fade_out_peek(&mut self, cx: &mut Context<Self>) {
-        if !crate::motion::enabled() {
-            return;
-        }
-        let serial = self.sidebar.read(cx).peek.ghost.unwrap_or(0) + 1;
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(crate::motion::EXIT + Duration::from_millis(20))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.sidebar.read(cx).peek.ghost == Some(serial) {
-                    this.sidebar.update(cx, |s, _| s.peek.ghost = None);
-                    cx.notify();
-                }
-            });
-        });
-        self.sidebar.update(cx, |s, _| {
-            s.peek.ghost = Some(serial);
-            s.peek.ghost_task = Some(task);
-        });
-    }
-
     /// Right click on the column: turn opening on hover on or off.
     pub(super) fn set_sidebar_peek(on: bool, cx: &mut App) {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_peek = on, cx));
@@ -375,8 +338,43 @@ impl Sidebar {
     /// Vertical tabs: the sidebar top row has the Arke mark, then back, forward and refresh for the
     /// active pane (like Arc); the rest is window drag area. The mark sits on the sidebar's icon
     /// column; no name, since the taskbar and Alt+Tab already show it.
-    pub(super) fn render_brand_row(&self, cx: &App) -> Option<gpui::Div> {
+    pub(super) fn render_brand_row(&self, progress: f32, cx: &App) -> Option<gpui::Div> {
         use crate::explorer::{GoForward, Refresh, ghost_button, ghost_button_signal};
+        let logo = || {
+            div()
+                .id("arke-sidebar-mark")
+                .debug_selector(|| "arke-sidebar-mark".into())
+                .child(crate::brand::sidebar_mark())
+        };
+        if progress < 0.5 {
+            // The mark stays on its usual baseline and doubles as the compact expand button.
+            let label = t!("sidebar.expand").into_owned();
+            return Some(
+                div()
+                    .w(theme::rail_w())
+                    .h(theme::h_bar())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .pl(theme::s_12())
+                    .child(
+                        div()
+                            .id("sidebar-toggle")
+                            .debug_selector(|| "sidebar-toggle".into())
+                            .a11y_button(label.clone())
+                            .aria_keyshortcuts("Ctrl+B")
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .tooltip_below(format!("{label} (Ctrl+B)"))
+                            .child(logo())
+                            .on_click(self.on_window(|ws, _: &ClickEvent, window, cx| {
+                                ws.toggle_sidebar(&ToggleSidebar, window, cx);
+                            })),
+                    ),
+            );
+        }
         let view = self.props.view.clone()?;
         let (can_back, can_forward, can_refresh) = view.read(cx).nav_state();
         // With animations off, a refresh that just landed tints the button instead (#612).
@@ -460,8 +458,8 @@ impl Sidebar {
                 .gap(theme::s_2())
                 // Same left edge as the sidebar items below.
                 .pl(theme::s_12())
-                .child(crate::brand::sidebar_mark())
-                .children(buttons)
+                .child(logo())
+                .children(buttons.into_iter().map(|button| div().opacity((2. * progress - 1.).max(0.)).child(button)))
                 .child(
                     super::drag_area_of("brand", self.workspace.clone())
                         .h_full()
@@ -583,8 +581,6 @@ impl Sidebar {
     pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let horizontal = Workspace::horizontal_tabs(cx);
         let home_open = self.props.home_open;
-        let settings_open = self.props.settings_open;
-        let peek = SettingsStore::global(cx).read(cx).settings.sidebar_peek;
         // The sections in the order arranged, as in the full sidebar (R-10): the tabs part them
         // into the buttons above the tabs and the ones below. Hidden sections (#323) leave the
         // rail as they leave the full sidebar.
@@ -599,16 +595,6 @@ impl Sidebar {
                 .map(|ix| self.rail_tab(ix))
                 .collect()
         };
-        let menu = vec![(
-            if peek {
-                t!("sidebar.peek_off")
-            } else {
-                t!("sidebar.peek_on")
-            }
-            .into_owned()
-            .into(),
-            SidebarAction::SetSidebarPeek(!peek),
-        )];
         div()
             .id("sidebar-rail")
             .debug_selector(|| "sidebar-rail".to_owned())
@@ -619,34 +605,6 @@ impl Sidebar {
             .flex_col()
             .items_center()
             .gap(theme::s_2())
-            // The last button's bottom lines up with the paper's.
-            .pb(theme::paper_gap())
-            .on_hover(self.on_window(|this, hovered: &bool, _, cx| {
-                this.rail_hovered(*hovered, cx);
-            }))
-            // The rest starts over with every move; a press is a pick, not a rest.
-            .on_mouse_move(self.on_window(|this, _: &gpui::MouseMoveEvent, _, cx| {
-                this.rail_hovered(true, cx);
-            }))
-            // Heard before the button under the pointer takes the press.
-            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
-                this.peek.bump();
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                self.on_window(move |this, e: &MouseDownEvent, _, cx| {
-                    this.open_sidebar_menu(e.position, menu.clone(), cx);
-                }),
-            )
-            // The toggle sits where the title row is.
-            .child(
-                div()
-                    .h(theme::h_bar())
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(Workspace::sidebar_toggle(self.workspace.clone())),
-            )
             // Back and forward, which the full sidebar has in its title row.
             .children(self.rail_nav(cx))
             .when(runs.sticky_home && !home_hidden, |d| {
@@ -683,7 +641,6 @@ impl Sidebar {
                 ))
             })
             .child(div().flex_1().min_h(theme::s_8()))
-            .child(self.rail_settings(settings_open, cx))
     }
 
     /// The buttons of `sections`, in their order: Home where it was moved among them, the
@@ -746,39 +703,6 @@ impl Sidebar {
             self.on_window(|this, e: &MouseDownEvent, window, cx| {
                 this.open_page_in_background(
                     super::pages::PageKind::Home,
-                    e.modifiers.control,
-                    window,
-                    cx,
-                );
-            }),
-        )
-        .into_any_element()
-    }
-
-    /// Settings, with a dot for a new version where the full sidebar shows "Update available".
-    fn rail_settings(&self, settings_open: bool, cx: &App) -> AnyElement {
-        rail_button(
-            "rail-settings",
-            icon(Icon::Settings, settings_open),
-            &t!("settings.title"),
-            settings_open,
-        )
-        .children(update_dot(cx))
-        .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-            if this.ctrl_clicked_page(super::pages::PageKind::Settings, e.modifiers(), window, cx) {
-                return;
-            }
-            if settings_open {
-                this.close_settings(&super::settings_panel::CloseSettings, window, cx);
-            } else {
-                this.open_settings(&super::settings_panel::OpenSettings, window, cx);
-            }
-        }))
-        .on_mouse_down(
-            MouseButton::Middle,
-            self.on_window(|this, e: &MouseDownEvent, window, cx| {
-                this.open_page_in_background(
-                    super::pages::PageKind::Settings,
                     e.modifiers.control,
                     window,
                     cx,
@@ -1015,7 +939,7 @@ impl Sidebar {
                 this.toggle_shelf(cx);
             }
             this.sidebar.update(cx, |s, _| s.peek.bump());
-            this.sidebar.update(cx, |s, _| s.peek.open = true);
+            this.sidebar.update(cx, |s, cx| { s.peek.open = true; cx.notify(); });
             cx.notify();
         }))
         .into_any_element()
@@ -1163,107 +1087,45 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// The full sidebar over the content while the collapsed one is open (painted after the panes,
-    /// so it covers them). It slides out from behind the column and back into it when the pointer
-    /// leaves (or the sidebar was just collapsed), fading like the other panels over the content.
-    pub(super) fn render_peek(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !theme::sidebar_collapsed() {
-            return None;
-        }
-        let frame = || {
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .h_full()
-                .w(theme::sidebar_full_width())
-        };
-        if self.peek.open {
-            let body = self.peek_body(cx);
-            return Some(
-                deferred(
-                    frame()
-                        .id("sidebar-peek")
-                        .debug_selector(|| "sidebar-peek".to_owned())
-                        .occlude()
-                        // The window's own listener doesn't see moves over this cover: coming back
-                        // here must still cancel a pending close.
-                        .on_mouse_move(self.on_window(|this, e: &MouseMoveEvent, _, cx| {
-                            this.peek_pointer_moved(e, cx);
-                        }))
-                        .child(Self::peek_entering(body)),
-                )
-                .with_priority(1)
-                .into_any_element(),
-            );
-        }
-        let serial = self.peek.ghost?;
-        let body = self.peek_body(cx);
-        let travel = Workspace::drawer_travel();
-        Some(
-            deferred(
-                frame()
-                    .debug_selector(|| "sidebar-leaving".to_owned())
-                    .child(gpui::AnimationExt::with_animation(
-                        body,
-                        ElementId::NamedInteger("sidebar-peek-out".into(), serial),
-                        crate::motion::exit(),
-                        move |el, t| crate::motion::slide_out(el, t, -travel, 0.),
-                    ))
-                    // Inert while it fades: a cover takes the pointer.
-                    .child(
-                        div()
-                            .id("sidebar-peek-cover")
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .occlude(),
-                    ),
+    pub(super) fn compact_sidebar_events(
+        &self,
+        surface: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let peek = SettingsStore::global(cx).read(cx).settings.sidebar_peek;
+        let menu = vec![(
+            if peek {
+                t!("sidebar.peek_off")
+            } else {
+                t!("sidebar.peek_on")
+            }
+            .into_owned()
+            .into(),
+            SidebarAction::SetSidebarPeek(!peek),
+        )];
+        surface
+            .on_hover(self.on_window(|this, hovered: &bool, _, cx| {
+                this.rail_hovered(*hovered, cx);
+            }))
+            // The rest starts over with every move; a press is a pick, not a rest.
+            .on_mouse_move(self.on_window(|this, _: &gpui::MouseMoveEvent, _, cx| {
+                this.rail_hovered(true, cx);
+            }))
+            // Heard before the button under the pointer takes the press.
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
+                this.peek.bump();
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+                    this.open_sidebar_menu(e.position, menu.clone(), cx);
+                }),
             )
-            .with_priority(1)
-            .into_any_element(),
-        )
-    }
-
-    /// The open-over-the-content sidebar sliding out from behind the column of icons, its right
-    /// edge starting at the column's ([`motion::drawer`](crate::motion::drawer)).
-    fn peek_entering(body: gpui::Div) -> AnyElement {
-        if !crate::motion::enabled() {
-            return body.into_any_element();
-        }
-        let travel = Workspace::drawer_travel();
-        gpui::AnimationExt::with_animation(
-            body,
-            "sidebar-peek-in",
-            crate::motion::drawer(),
-            move |el, t| crate::motion::slide_in(el, t, -travel, 0.),
-        )
-        .into_any_element()
-    }
-
-    fn peek_body(&self, cx: &mut Context<Self>) -> gpui::Div {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme::frame_solid())
-            .border_r_1()
-            .border_color(theme::line())
-            .shadow(theme::elev_float())
-            .children(self.render_brand_row(cx))
-            .children(
-                Self::home_sticky(cx)
-                    .then(|| self.render_home_button(false, cx))
-                    .flatten(),
-            )
-            .child(self.render_places_and_tabs(cx))
-            .child(self.render_sidebar_footer(cx))
     }
 }
 
 /// The new-version dot on the Settings button.
-fn update_dot(cx: &App) -> Option<AnyElement> {
+pub(super) fn update_dot(cx: &App) -> Option<AnyElement> {
     crate::update::UpdateState::has_news(cx).then(|| {
         div()
             .absolute()

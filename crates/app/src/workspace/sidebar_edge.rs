@@ -55,7 +55,7 @@ impl Workspace {
             .absolute()
             .top_0()
             .bottom_0()
-            .left(theme::sidebar_full_width() - px(4.))
+            .left(self.sidebar_drawn_width - px(4.))
             .w(px(8.));
         let line = div().h_full().w(px(2.)).mx_auto();
         Some(

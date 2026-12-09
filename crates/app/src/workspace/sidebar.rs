@@ -222,6 +222,8 @@ pub(crate) struct DraggedPin {
     reason = "each page flag mirrors one page the window can show; the sidebar compares them, not a state machine"
 )]
 pub(super) struct SidebarProps {
+    /// Space the workspace currently reserves to the left of the file list.
+    reserved_width: Pixels,
     /// Home is showing: a place being renamed is renamed there, not in the sidebar.
     pub(super) home_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
@@ -379,9 +381,8 @@ pub(crate) struct Sidebar {
     pub(super) favorite_drag: super::tabdrag::FavoriteDrag,
     /// The shelf's items are shown in the sidebar.
     pub(super) shelf_open: bool,
-    /// Ctrl+B or the button just expanded the sidebar: it slides out from the column of icons
-    /// (see `Sidebar::render_full_sidebar`).
-    pub(super) expand_cue: crate::motion::Cue,
+    panel_motion: crate::motion::PanelMotion,
+    hover_overlay: bool,
     /// The lists that scroll on their own: places (pins, This PC, Network) and tabs, in the full
     /// sidebar and in the column of icons.
     pub(super) places_scroll: gpui::ScrollHandle,
@@ -483,7 +484,8 @@ impl Sidebar {
             places_divider: None,
             favorite_drag: super::tabdrag::FavoriteDrag::default(),
             shelf_open: false,
-            expand_cue: crate::motion::Cue::default(),
+            panel_motion: Default::default(),
+            hover_overlay: false,
             places_scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             places_bar: crate::scrollbar::ScrollbarDrag::default(),
@@ -700,11 +702,6 @@ impl Sidebar {
     /// Sets the cue of the section heading last clicked playing or not.
     pub(crate) fn set_section_cue_playing(&mut self, playing: bool) {
         self.section_cue.1.set_playing_for_test(playing);
-    }
-
-    /// Changes each time expanding the sidebar plays its slide.
-    pub(crate) const fn expand_serial(&self) -> u64 {
-        self.expand_cue.serial()
     }
 
     /// Where the active tab's highlight is travelling from, while it travels (#605).
@@ -938,6 +935,7 @@ impl Workspace {
             layout: Rc::clone(&self.tab_layout),
         };
         SidebarProps {
+            reserved_width: self.sidebar_drawn_width,
             home_open: self.home_open(),
             recycle_open: self.recycle_open(),
             settings_open: self.settings_open(),
@@ -968,43 +966,40 @@ impl Sidebar {
             .map(Path::to_path_buf)
     }
 
-    /// The sidebar's bottom row, Settings.
-    pub(super) fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Only the changing rows fade. The mark and Settings keep their own layout and opacity.
+    fn panel_contents(&self, width: Pixels, progress: f32, cx: &mut Context<Self>) -> Div {
+        let rows = if progress < 0.5 {
+            self.render_rail(cx).into_any_element()
+        } else {
+            div()
+                .w(theme::sidebar_full_width())
+                .h_full()
+                .flex()
+                .flex_col()
+                .children(
+                    Self::home_sticky(cx)
+                        .then(|| self.render_home_button(false, cx))
+                        .flatten(),
+                )
+                .child(self.render_places_and_tabs(cx))
+                .into_any_element()
+        };
         div()
-            .relative()
-            .flex_none()
+            .w(width)
+            .h_full()
             .flex()
             .flex_col()
-            .child(self.render_settings_button(cx))
-            .into_any_element()
-    }
-
-    /// The full sidebar in its column. Just expanded, it slides out from behind where the column of
-    /// icons was (its right edge starting at the column's) while it fades in; it is in place and
-    /// takes clicks from the first frame.
-    fn render_full_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .children(self.render_brand_row(cx))
-            // Above the places while it is the first section (R-10); among them otherwise.
-            .children(
-                Self::home_sticky(cx)
-                    .then(|| self.render_home_button(false, cx))
-                    .flatten(),
+            .overflow_hidden()
+            .children(self.render_brand_row(progress, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .opacity((2. * progress - 1.).abs())
+                    .child(rows),
             )
-            .child(self.render_places_and_tabs(cx))
-            .child(self.render_sidebar_footer(cx));
-        self.expand_cue.slide(
-            body,
-            window,
-            crate::motion::ease_out_soft,
-            -Workspace::drawer_travel(),
-            0.,
-        )
+            .child(self.render_settings_button(progress, cx))
     }
 }
 
@@ -1025,18 +1020,76 @@ impl Render for Sidebar {
         }
         self.sections_flip.frame();
         let collapsed = theme::sidebar_collapsed();
-        // The column takes its new width at once (see `Workspace::slide_sidebar`): only the full
-        // sidebar slides, so the panes are laid out once, at their new size.
-        let column = div()
-            .size_full()
+        let open = self.peek.is_open();
+        let visual = self.panel_motion.fraction(!collapsed || open, window, cx);
+        let rail = theme::rail_w();
+        let full = theme::sidebar_full_width();
+        let reserved = self.props.reserved_width.clamp(rail, full);
+        self.hover_overlay |= open;
+        let width = if self.hover_overlay {
+            reserved.max(rail + (full - rail) * visual)
+        } else {
+            reserved
+        };
+        if !open && width <= reserved {
+            self.hover_overlay = false;
+        }
+        let progress = (width - rail) / (full - rail);
+        let overlay = width > reserved;
+        let mut surface = div()
+            .id("sidebar-surface")
             .relative()
-            .flex()
-            .flex_col()
-            .when(collapsed, |d| d.child(self.render_rail(cx)))
-            .children(self.render_peek(cx))
-            .when(!collapsed, |d| {
-                d.child(self.render_full_sidebar(window, cx))
+            .w(width)
+            .h_full()
+            .debug_selector(move || {
+                if open {
+                    "sidebar-peek".into()
+                } else {
+                    "sidebar-surface".into()
+                }
             });
+        if collapsed && !open {
+            surface = self.compact_sidebar_events(surface, cx);
+        }
+        // Only the part floating over files needs a backing. The reserved column uses the
+        // window's actual frame, including Mica and the chosen tint, throughout a pinned toggle.
+        let surface = surface
+            .when(overlay, |d| {
+                d.occlude()
+                    .on_mouse_move(self.on_window(|ws, e: &gpui::MouseMoveEvent, _, cx| {
+                        ws.peek_pointer_moved(e, cx);
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(reserved)
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .bg(theme::frame_solid()),
+                    )
+            })
+            .child(self.panel_contents(width, progress, cx));
+        let column = if overlay {
+            use crate::theme::UiFont as _;
+            div().size_full().relative().child(
+                gpui::deferred(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(width)
+                        .ui_font()
+                        .text_size(theme::fs_14())
+                        .text_color(theme::text())
+                        .child(surface),
+                )
+                .with_priority(1),
+            )
+        } else {
+            div().size_full().child(surface)
+        };
         // A transition drawn in the sidebar (rows dropping in, a tab just opened to scroll to) is
         // still playing.
         if self.frame_wanted.take() {

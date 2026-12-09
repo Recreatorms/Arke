@@ -2128,10 +2128,7 @@ fn ctrl_b_collapses_the_sidebar(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-rail").is_none());
 }
 
-/// Ctrl+B gives the sidebar's column its new width at once, so the panes are laid out once, at
-/// their new size, and nothing waits on the motion; only the full sidebar moves. Collapsing, it
-/// slides back into the column of icons as an inert ghost that is gone after `motion::EXIT`;
-/// expanding, it slides out from there, already drawn where it takes clicks.
+/// The list follows the sidebar edge through a toggle and a mid-flight reversal.
 #[gpui::test]
 fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     crate::motion::force_for_test(true);
@@ -2141,42 +2138,55 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:"));
     let width = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar-column").unwrap().size.width;
-    let expanded =
-        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar().read(cx).expand_serial());
-
+    let advance = |cx: &mut VisualTestContext, ms| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    let anchors = |cx: &mut VisualTestContext| {
+        (
+            cx.debug_bounds("arke-sidebar-mark").unwrap().origin,
+            cx.debug_bounds("open-settings").unwrap().origin,
+        )
+    };
+    let initial = anchors(cx);
     cx.simulate_keystrokes("ctrl-b");
-    cx.run_until_parked();
-    assert!(settings(cx).sidebar_collapsed);
-    assert_eq!(width(cx), crate::theme::rail_w(), "the new width at once");
-    assert!(cx.debug_bounds("sidebar-rail").is_some());
-    assert!(
-        cx.debug_bounds("sidebar-leaving").is_some(),
-        "the full sidebar slides away over the content"
-    );
-    cx.executor()
-        .advance_clock(crate::motion::EXIT + Duration::from_millis(60));
-    cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("sidebar-leaving").is_none(),
-        "gone after the fade"
-    );
-
-    let before = expanded(cx);
+    advance(cx, 0);
+    advance(cx, 50);
+    assert_eq!(anchors(cx), initial);
+    let midway = width(cx);
+    assert!(crate::theme::rail_w() < midway && midway < crate::theme::sidebar_full_width());
     cx.simulate_keystrokes("ctrl-b");
-    cx.run_until_parked();
-    assert!(!settings(cx).sidebar_collapsed);
-    assert_eq!(
-        width(cx),
-        crate::theme::sidebar_full_width(),
-        "the new width at once"
-    );
-    assert!(cx.debug_bounds("sidebar-rail").is_none());
-    assert!(
-        cx.debug_bounds("sidebar-edge").is_some(),
-        "resizable right away"
-    );
-    assert_ne!(expanded(cx), before, "expanding slides it out");
+    advance(cx, 0);
+    assert_eq!(width(cx), midway);
+    advance(cx, 100);
+    assert_eq!(width(cx), crate::theme::sidebar_full_width());
+    cx.simulate_keystrokes("ctrl-b");
+    advance(cx, 0);
+    advance(cx, 100);
+    assert_eq!(width(cx), crate::theme::rail_w());
+    assert_eq!(anchors(cx), initial);
     crate::motion::force_for_test(false);
+}
+
+#[gpui::test]
+fn panel_and_hidden_shortcuts_work_from_the_sidebar(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:"));
+    cx.simulate_keystrokes("f6");
+    cx.run_until_parked();
+    let before = settings(cx);
+    for (hidden, preview) in [("ctrl-h", "ctrl-alt-b"), ("ctrl-Р", "ctrl-alt-И")] {
+        cx.simulate_keystrokes(hidden);
+        cx.simulate_keystrokes(preview);
+        cx.run_until_parked();
+        let toggled = hidden == "ctrl-h";
+        assert_eq!(settings(cx).show_hidden, before.show_hidden ^ toggled);
+        assert_eq!(settings(cx).preview_pane, before.preview_pane ^ toggled);
+    }
 }
 
 fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings) + 'static) {
@@ -4410,20 +4420,19 @@ fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppCont
         cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::none());
         cx.run_until_parked();
     };
-    let home = t!("home.title").into_owned();
     let settings = t!("settings.title").into_owned();
-    for (collapsed, home_at, settings_at) in [
-        (false, "open-home".to_owned(), "open-settings".to_owned()),
-        (true, format!("rail {home}"), format!("rail {settings}")),
+    let home = t!("home.title").into_owned();
+    for (collapsed, home_at) in [
+        (false, "open-home".to_owned()),
+        (true, format!("rail {home}")),
     ] {
         // The tabs are read where the open sidebar lists them.
         let before = tab_names(cx).len();
         set_collapsed(cx, collapsed);
         // The selectors are leaked: a test's few strings, and `debug_bounds` wants 'static.
         let home_at: &'static str = Box::leak(home_at.into_boxed_str());
-        let settings_at: &'static str = Box::leak(settings_at.into_boxed_str());
         middle_click(cx, home_at);
-        middle_click(cx, settings_at);
+        middle_click(cx, "open-settings");
         assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
         set_collapsed(cx, false);
         let titles = tab_names(cx);

@@ -292,7 +292,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-f", FocusSearch, root),
         KeyBinding::new("ctrl-k", FocusComputerSearch, root),
         KeyBinding::new("alt-s", ToggleSearchMode, root),
-        KeyBinding::new("ctrl-h", ToggleHidden, root),
         KeyBinding::new("ctrl-shift-c", CopyAsPath, root),
         KeyBinding::new("ctrl-shift-a", AddToShelf, root),
     ]);
@@ -692,6 +691,7 @@ pub(crate) enum ExplorerEvent {
 )]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PaneInfo {
+    pub(crate) sidebar_width: Pixels,
     /// The tab is split into two panes.
     pub(crate) split: bool,
     /// This is the active side.
@@ -718,6 +718,7 @@ pub(crate) struct PaneInfo {
 impl Default for PaneInfo {
     fn default() -> Self {
         Self {
+            sidebar_width: crate::theme::sidebar_width(),
             split: false,
             active: true,
             peer: None,
@@ -1001,7 +1002,7 @@ pub(crate) struct Explorer {
     /// on release, a slow second click's rename, point to select's timer.
     press: Press,
     /// The preview pane was just turned on: it slides in (only then, not on every redraw).
-    pub(crate) preview_cue: crate::motion::Cue,
+    pub(crate) preview_motion: crate::motion::PanelMotion,
     /// The user just picked another layout: the list brightens in.
     pub(crate) view_cue: crate::motion::Cue,
     /// Space-bar Quick Look, open or fading out (`preview.rs` keeps it).
@@ -1355,7 +1356,7 @@ impl Explorer {
             pane: PaneInfo::default(),
             compare: None,
             press: Press::default(),
-            preview_cue: crate::motion::Cue::default(),
+            preview_motion: Default::default(),
             view_cue: crate::motion::Cue::default(),
             quick_look: preview::QuickLook::default(),
             external_look: preview::ExternalLook::default(),
@@ -1461,9 +1462,6 @@ impl Explorer {
             }
         }
         self.display.density = settings.density;
-        if settings.preview_pane && !self.display.preview_pane {
-            self.preview_cue.fire();
-        }
         self.display.preview_pane = settings.preview_pane;
         self.display.search_in_path = top_bar::tabs_in_title_bar_of(&settings);
         let bar = crate::layout::Bar::of(&settings);

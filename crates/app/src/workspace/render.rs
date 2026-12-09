@@ -57,7 +57,27 @@ impl Render for Workspace {
         });
         self.tab_layout.borrow_mut().clear();
         self.sync_locks(cx);
-        self.sync_panes(cx);
+        let horizontal = Self::horizontal_tabs(cx);
+        // The tabs on top and every section hidden: the sidebar has nothing to show, and its
+        // column goes (the layout editor brings it back while open, the hidden ones faded).
+        let gone = horizontal && self.edit.is_none() && !theme::sidebar_collapsed() && {
+            let runs = super::sidebar::SectionRuns::of(true, cx);
+            !runs.sticky_home && !runs.above_drawn && !runs.below_drawn
+        };
+        if theme::set_sidebar_gone(gone) {
+            for pane in &self.tabs[self.active].panes {
+                pane.view.update(cx, |_, cx| cx.notify());
+            }
+        }
+        let expanded = self
+            .sidebar_motion
+            .fraction(!theme::sidebar_collapsed(), window, cx);
+        self.sidebar_drawn_width = if theme::sidebar_gone() {
+            theme::sidebar_width()
+        } else {
+            theme::rail_w() + (theme::sidebar_full_width() - theme::rail_w()) * expanded
+        };
+        self.sync_panes(window, cx);
         self.settings_follow_navigation(cx);
         self.recycle_follow_navigation(cx);
         self.home_follow_navigation(cx);
@@ -71,18 +91,6 @@ impl Render for Workspace {
         Self::welcome_on_startup(window, cx);
         self.save_session_if_changed(window, cx);
         self.refresh_compare(cx);
-        let horizontal = Self::horizontal_tabs(cx);
-        // The tabs on top and every section hidden: the sidebar has nothing to show, and its
-        // column goes (the layout editor brings it back while open, the hidden ones faded).
-        let gone = horizontal && self.edit.is_none() && !theme::sidebar_collapsed() && {
-            let runs = super::sidebar::SectionRuns::of(true, cx);
-            !runs.sticky_home && !runs.above_drawn && !runs.below_drawn
-        };
-        if theme::set_sidebar_gone(gone) {
-            for pane in &self.tabs[self.active].panes {
-                pane.view.update(cx, |_, cx| cx.notify());
-            }
-        }
         let rows_h = Self::top_rows_height(cx);
         // What the sidebar draws from the window, as of this frame: it redraws only if that
         // changed.
@@ -126,6 +134,16 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(cx.listener(|_, _: &crate::explorer::ToggleHidden, _, cx| {
+                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|st| st.show_hidden = !st.show_hidden, cx);
+                });
+            }))
+            .on_action(cx.listener(|_, _: &super::TogglePreviewPane, _, cx| {
+                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|st| st.preview_pane = !st.preview_pane, cx);
+                });
+            }))
             .on_action(cx.listener(Self::edit_layout))
             .on_action(cx.listener(Self::focus_next_region))
             .on_action(cx.listener(Self::focus_prev_region))
@@ -270,7 +288,7 @@ impl Render for Workspace {
                         .occlude()
                         .absolute()
                         .top(rows_h + theme::s_4())
-                        .left(theme::sidebar_width() + theme::s_8())
+                        .left(self.sidebar_drawn_width + theme::s_8())
                         .w(theme::sidebar_full_width() - theme::s_16())
                         .rounded(theme::r_8())
                         .bg(theme::overlay())
@@ -365,7 +383,7 @@ impl Workspace {
         let left = div()
             .id("sidebar-column")
             .debug_selector(|| "sidebar-column".to_owned())
-            .w(theme::sidebar_width())
+            .w(self.sidebar_drawn_width)
             .flex_none()
             .h_full()
             .relative()

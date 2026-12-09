@@ -342,7 +342,11 @@ impl super::sidebar::Sidebar {
     /// Sidebar Settings button at the bottom; clicking it again closes Settings. While open its
     /// text darkens but it gets no accent bar: the category list on the page is the one place
     /// that shows where you are, and the tab already says Settings.
-    pub(super) fn render_settings_button(&self, cx: &App) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn render_settings_button(
+        &self,
+        progress: f32,
+        cx: &App,
+    ) -> gpui::Stateful<gpui::Div> {
         let open = self.props.settings_open;
         div()
             .id("open-settings")
@@ -372,6 +376,7 @@ impl super::sidebar::Sidebar {
             })
             .child(
                 svg()
+                    .flex_none()
                     .path(Icon::Settings.path())
                     .size(theme::icon())
                     .text_color(if open {
@@ -380,9 +385,15 @@ impl super::sidebar::Sidebar {
                         theme::text_subtle()
                     }),
             )
-            .child(t!("settings.title").into_owned())
-            // Update badge when a new version is available.
-            .children(super::update_page::sidebar_badge(cx))
+            .overflow_hidden()
+            .when(progress > 0., |d| d.child(
+                div().flex_1().min_w_0().flex().items_center().gap(theme::s_8()).whitespace_nowrap()
+                    .opacity(progress)
+                    .child(t!("settings.title").into_owned())
+                    .children(super::update_page::sidebar_badge(cx))
+            ))
+            .when(progress == 0., |d| d.children(super::rail::update_dot(cx))
+                .tooltip(super::tooltip(t!("settings.title").into_owned())))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 // Ctrl: a new tab behind, as for a folder (#591), and never closes it.
                 if this.ctrl_clicked_page(super::pages::PageKind::Settings, e.modifiers(), window, cx) {
