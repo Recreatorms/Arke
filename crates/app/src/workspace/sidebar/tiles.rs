@@ -257,7 +257,6 @@ impl Sidebar {
             .gap(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .text_size(theme::fs_12())
             .when(here, |d| {
                 // Drawn by the tile once its highlight has travelled here (#605).
                 let glide = &self.places_glide;

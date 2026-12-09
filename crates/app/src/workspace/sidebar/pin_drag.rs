@@ -156,7 +156,7 @@ impl Render for PinPreview {
             .items_center()
             .justify_center()
             .gap(gap * lift)
-            .text_size(theme::fs_12() * lift)
+            .text_size(theme::fs_14() * lift)
             .debug_selector(|| "tile-lifted".to_owned())
             .child(crate::assets::tinted(pin.icon, icon * lift, icon_color))
             .child(
