@@ -32,6 +32,7 @@ mod libarchive;
 mod sevenz;
 mod split;
 mod system;
+mod zip_limits;
 mod zip_parallel;
 mod zstd;
 
@@ -43,6 +44,12 @@ use split::Source;
 /// not an error: it is reported through `cancelled` in the summaries.
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
+    /// Archive metadata or expanded content exceeds the resource budget.
+    #[error("{}", t!("archive.resource_limit"))]
+    ArchiveLimit,
+    /// Browsing stopped at the caller's request.
+    #[error("{}", t!("archive.browse_cancelled"))]
+    Cancelled,
     /// The destination archive already exists; compressing never overwrites.
     #[error("{}", t!("archive.exists", path = .path.display()))]
     Exists {
@@ -497,8 +504,72 @@ pub struct ExtractSummary {
     pub cancelled: bool,
 }
 
+/// Siblings selected in one archive folder. Matching uses the original names, before
+/// Windows filename sanitization, and includes the descendants of selected folders.
+pub struct ArchiveSelection {
+    directory: String,
+    files: std::collections::HashSet<String>,
+    folders: std::collections::HashSet<String>,
+}
+
+impl ArchiveSelection {
+    /// Directory components use archive separators. An empty directory denotes the root.
+    pub fn new(directory: String, members: impl IntoIterator<Item = (String, bool)>) -> Self {
+        let mut selection = Self {
+            directory,
+            files: Default::default(),
+            folders: Default::default(),
+        };
+        for (name, is_directory) in members {
+            if is_directory {
+                selection.folders.insert(name);
+            } else {
+                selection.files.insert(name);
+            }
+        }
+        selection
+    }
+
+    fn relative_name(&self, name: &str, is_directory: bool) -> Option<String> {
+        if name.starts_with('/') {
+            return None;
+        }
+        let mut parts = name
+            .split('/')
+            .filter(|p| !p.is_empty() && *p != ".")
+            .peekable();
+        for parent in self.directory.split('/').filter(|p| !p.is_empty()) {
+            if parent == ".." || parts.next()? != parent {
+                return None;
+            }
+        }
+        let first = parts.next()?;
+        let selected = if is_directory || parts.peek().is_some() {
+            &self.folders
+        } else {
+            &self.files
+        };
+        if first == ".." || !selected.contains(first) {
+            return None;
+        }
+        let mut relative = first.to_owned();
+        for part in parts {
+            if part == ".." {
+                return None;
+            }
+            relative.push('/');
+            relative.push_str(part);
+        }
+        Some(relative)
+    }
+}
+
 /// Callbacks and cancellation for [`extract`].
 pub struct ExtractOptions<'a> {
+    /// Limit output to these siblings, relative to their containing folder.
+    pub selection: Option<&'a ArchiveSelection>,
+    /// Additional ZIP output ceiling for temporary opens and clipboard files.
+    pub max_zip_output: Option<u64>,
     /// Set from another thread to stop as soon as possible.
     pub cancel: &'a AtomicBool,
     /// Called periodically from the extracting thread.
@@ -529,25 +600,59 @@ pub fn extract(
         path: archive.to_path_buf(),
         source,
     })?;
+    if kind.needs_path() {
+        drop(file);
+        return system::extract(kind, archive, dest, opts);
+    }
+    let source = Source::open(file, archive, kind)?;
+    let reopen = source.reopen_handle(archive);
+    extract_source(source, kind, dest, opts, Some(&reopen))
+}
+
+/// Extracts from an already open seekable stream into an existing directory. Remote ZIP
+/// sources seek straight to the chosen entries. Formats requiring a native path report NeedsFile.
+pub fn extract_reader(
+    reader: impl Read + io::Seek,
+    dest: &Path,
+    kind: ArchiveKind,
+    opts: &ExtractOptions<'_>,
+) -> Result<ExtractSummary, ArchiveError> {
+    extract_source(reader, kind, dest, opts, None)
+}
+
+fn extract_source(
+    mut reader: impl Read + io::Seek,
+    kind: ArchiveKind,
+    dest: &Path,
+    opts: &ExtractOptions<'_>,
+    reopen: Option<&split::Reopen<'_>>,
+) -> Result<ExtractSummary, ArchiveError> {
     match kind {
-        ArchiveKind::Zip => extract_zip(Source::open(file, archive, kind)?, archive, dest, opts),
-        ArchiveKind::Tar => {
-            let total = file.metadata().map_or(0, |m| m.len());
-            extract_tar(CountingReader::new(file), total, dest, opts)
+        ArchiveKind::Zip => extract_zip(reader, reopen, dest, opts),
+        ArchiveKind::SevenZip => sevenz::extract(reader, dest, opts),
+        ArchiveKind::Tar | ArchiveKind::TarGz => {
+            let total = reader
+                .seek(io::SeekFrom::End(0))
+                .and_then(|len| reader.rewind().map(|()| len))
+                .map_err(|source| ArchiveError::NotTar { source })?;
+            let counting = CountingReader::new(reader);
+            let counter = counting.read_counter();
+            let read = || counter.load(Ordering::Relaxed);
+            if kind == ArchiveKind::Tar {
+                extract_tar_with_counter(counting, &read, total, dest, opts)
+            } else {
+                extract_tar_with_counter(
+                    flate2::read::GzDecoder::new(counting),
+                    &read,
+                    total,
+                    dest,
+                    opts,
+                )
+            }
         }
-        ArchiveKind::TarGz => {
-            let total = file.metadata().map_or(0, |m| m.len());
-            let counting = CountingReader::new(file);
-            let read = counting.read_counter();
-            let gz = flate2::read::GzDecoder::new(counting);
-            extract_tar_with_counter(gz, &|| read.load(Ordering::Relaxed), total, dest, opts)
-        }
-        ArchiveKind::SevenZip => sevenz::extract(Source::open(file, archive, kind)?, dest, opts),
-        ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
-            // Opened above only to report a missing or locked file the same way for every kind.
-            drop(file);
-            system::extract(kind, archive, dest, opts)
-        }
+        _ => Err(ArchiveError::NeedsFile {
+            format: kind.label(),
+        }),
     }
 }
 
@@ -1035,6 +1140,36 @@ fn display_name(raw: &[u8], decode_legacy: &dyn Fn(&[u8]) -> String) -> String {
     name.replace('\\', "/").trim_end_matches('/').to_owned()
 }
 
+/// Reads an archive in-process for interactive browsing, including split volumes.
+pub fn browse_path(
+    kind: ArchiveKind,
+    path: &Path,
+    max: usize,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+) -> Result<ArchiveListing, ArchiveError> {
+    browse_path_cancellable(kind, path, max, decode_legacy, &AtomicBool::new(false))
+}
+
+/// Like [`browse_path`], stopping when the caller leaves the archive.
+pub fn browse_path_cancellable(
+    kind: ArchiveKind,
+    path: &Path,
+    max: usize,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+    cancel: &AtomicBool,
+) -> Result<ArchiveListing, ArchiveError> {
+    if kind.needs_path() {
+        #[cfg(windows)]
+        if let Some(api) = libarchive::api() {
+            return libarchive::list(api, kind, path, max, decode_legacy, cancel);
+        }
+        return Err(ArchiveError::SystemReaderMissing {
+            format: kind.label(),
+        });
+    }
+    browse_file(kind, path, max, decode_legacy, cancel)
+}
+
 /// Lists an archive file of any kind without extracting it; see [`list`].
 pub fn list_path(
     kind: ArchiveKind,
@@ -1046,6 +1181,16 @@ pub fn list_path(
     if kind.needs_path() {
         return system::list(kind, path, max, decode_legacy);
     }
+    browse_file(kind, path, max, decode_legacy, &AtomicBool::new(false))
+}
+
+fn browse_file(
+    kind: ArchiveKind,
+    path: &Path,
+    max: usize,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+    cancel: &AtomicBool,
+) -> Result<ArchiveListing, ArchiveError> {
     let file = File::open(path).map_err(|source| ArchiveError::Open {
         path: path.to_path_buf(),
         source,
@@ -1057,7 +1202,7 @@ pub fn list_path(
     } else {
         Source::Plain(file)
     };
-    list(kind, BufReader::new(source), max, decode_legacy)
+    list_cancellable(kind, BufReader::new(source), max, decode_legacy, cancel)
 }
 
 /// Lists archive contents without extracting. zip and 7z read only their directory; tar
@@ -1069,16 +1214,29 @@ pub fn list(
     max: usize,
     decode_legacy: &dyn Fn(&[u8]) -> String,
 ) -> Result<ArchiveListing, ArchiveError> {
+    list_cancellable(kind, reader, max, decode_legacy, &AtomicBool::new(false))
+}
+
+/// Like [`list`], with cooperative cancellation during reads and entry enumeration.
+pub fn list_cancellable(
+    kind: ArchiveKind,
+    reader: impl Read + io::Seek + 'static,
+    max: usize,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+    cancel: &AtomicBool,
+) -> Result<ArchiveListing, ArchiveError> {
+    check_browse(cancel)?;
+    let reader = CancelReader { reader, cancel };
     let name = |raw: &[u8]| display_name(raw, decode_legacy);
     let mut listing = ArchiveListing::default();
     let push = |listing: &mut ArchiveListing, item: ArchiveItem| listing.push(item, max);
     match kind {
         ArchiveKind::Zip => {
-            let mut zip =
-                zip::ZipArchive::new(reader).map_err(|source| ArchiveError::NotZip { source })?;
+            let (zip, _) = zip_limits::open(reader)?;
             for i in 0..zip.len() {
+                check_browse(cancel)?;
                 let entry = zip
-                    .by_index_raw(i)
+                    .by_index_data(i)
                     .map_err(|source| ArchiveError::CorruptZip { source })?;
                 let item = ArchiveItem {
                     path: name(entry.name_raw()),
@@ -1093,7 +1251,7 @@ pub fn list(
         ArchiveKind::TarGz => {
             return list_tar(flate2::read::GzDecoder::new(reader), max, decode_legacy);
         }
-        ArchiveKind::SevenZip => return sevenz::list(reader, max, decode_legacy),
+        ArchiveKind::SevenZip => return sevenz::list(reader, max, decode_legacy, cancel),
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
             return Err(ArchiveError::NeedsFile {
                 format: kind.label(),
@@ -1101,6 +1259,32 @@ pub fn list(
         }
     }
     Ok(listing)
+}
+
+struct CancelReader<'a, R> {
+    reader: R,
+    cancel: &'a AtomicBool,
+}
+
+fn check_browse(cancel: &AtomicBool) -> Result<(), ArchiveError> {
+    if cancel.load(Ordering::Relaxed) {
+        Err(ArchiveError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+impl<R: Read> Read for CancelReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        check_browse(self.cancel).map_err(io::Error::other)?;
+        self.reader.read(buf)
+    }
+}
+impl<R: io::Seek> io::Seek for CancelReader<'_, R> {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        check_browse(self.cancel).map_err(io::Error::other)?;
+        self.reader.seek(pos)
+    }
 }
 
 /// Lists a tar stream, stopping at item `max`.
@@ -1249,6 +1433,23 @@ impl<'a> Places<'a> {
         safe_relative_path(raw, decode_legacy).filter(|rel| self.clear(rel))
     }
 
+    // Outer None is an unrelated member. Inner None is a selected but unsafe path.
+    fn member(
+        &self,
+        raw: &[u8],
+        is_dir: bool,
+        opts: &ExtractOptions<'_>,
+    ) -> Option<Option<PathBuf>> {
+        match opts.selection {
+            None => Some(self.relative(raw, opts.decode_legacy)),
+            Some(selection) => {
+                let name = display_name(raw, opts.decode_legacy);
+                let name = selection.relative_name(&name, is_dir)?;
+                Some(self.relative(name.as_bytes(), opts.decode_legacy))
+            }
+        }
+    }
+
     fn clear(&self, rel: &Path) -> bool {
         let Some(first) = rel.iter().next().map(|n| n.to_string_lossy()) else {
             return true;
@@ -1343,6 +1544,9 @@ fn copy_entry(
         if n == 0 {
             break;
         }
+        if expected.is_some_and(|size| written.saturating_add(n as u64) > size) {
+            return Err(ArchiveError::ArchiveLimit);
+        }
         out.write_all(&buf[..n])
             .map_err(|source| ArchiveError::Write {
                 path: path.to_path_buf(),
@@ -1399,49 +1603,117 @@ impl ZipOutcome {
 }
 
 fn extract_zip(
-    source: Source,
-    archive: &Path,
+    source: impl Read + io::Seek,
+    reopen: Option<&split::Reopen<'_>>,
     dest: &Path,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
-    let reopen = source.reopen_handle(archive);
-    let mut zip = zip::ZipArchive::new(BufReader::new(source))
-        .map_err(|source| ArchiveError::NotZip { source })?;
+    let (mut zip, input_size) = zip_limits::open(BufReader::new(source))?;
+    let limit = opts
+        .max_zip_output
+        .unwrap_or(zip_limits::MAX_OUTPUT)
+        .min(zip_limits::MAX_OUTPUT)
+        .min(input_size.saturating_mul(1024).saturating_add(64 << 20));
     let mut progress = ExtractProgress::default();
     let places = Places::new(dest);
-    let entries: Vec<ZipEntryInfo> = (0..zip.len())
-        .map(|i| {
-            let Ok(entry) = zip.by_index_data(i) else {
-                return ZipEntryInfo::default();
-            };
-            progress.total = progress.total.saturating_add(entry.size());
-            #[expect(
-                deprecated,
-                reason = "the number names the methods the crate has no constant for"
-            )]
-            let method = entry.compression().to_u16();
-            ZipEntryInfo {
-                encrypted: entry.encrypted() && !entry.is_dir(),
-                method,
-                rel: places.relative(entry.name_raw(), opts.decode_legacy),
-                dir: entry.is_dir(),
+    let mut entries = Vec::new();
+    let mut selected_indices = Vec::new();
+    let mut path_components = 0usize;
+    for i in 0..zip.len() {
+        if cancelled(opts) {
+            return Ok(ExtractSummary {
+                cancelled: true,
+                ..Default::default()
+            });
+        }
+        let entry = zip
+            .by_index_data(i)
+            .map_err(|source| ArchiveError::CorruptZip { source })?;
+        let Some(rel) = places.member(entry.name_raw(), entry.is_dir(), opts) else {
+            continue;
+        };
+        if let Some(path) = &rel {
+            let depth = path.components().count();
+            path_components = path_components.saturating_add(depth);
+            if depth > 64 || path_components > 2_000_000 {
+                return Err(ArchiveError::ArchiveLimit);
             }
-        })
-        .collect();
+        }
+        if !entry.is_dir() {
+            zip_limits::charge(
+                &mut progress.total,
+                entry.size(),
+                entry.compressed_size(),
+                limit,
+            )?;
+        }
+        #[expect(
+            deprecated,
+            reason = "numeric ids include unsupported ZIP compression methods"
+        )]
+        let method = entry.compression().to_u16();
+        entries.push(ZipEntryInfo {
+            encrypted: entry.encrypted() && !entry.is_dir(),
+            method,
+            rel,
+            dir: entry.is_dir(),
+        });
+        if opts.selection.is_some() {
+            selected_indices.push(i);
+        }
+    }
+    let source_index = |i: usize| selected_indices.get(i).copied().unwrap_or(i);
+    if entries.len() > 1 {
+        let mut spans = Vec::with_capacity(entries.len());
+        for (i, info) in entries.iter().enumerate() {
+            if cancelled(opts) {
+                return Ok(ExtractSummary {
+                    cancelled: true,
+                    ..Default::default()
+                });
+            }
+            if info.dir || info.rel.is_none() {
+                continue;
+            }
+            let raw = zip
+                .by_index_raw(source_index(i))
+                .map_err(|source| ArchiveError::CorruptZip { source })?;
+            if raw.compressed_size() == 0 {
+                continue;
+            }
+            let end = raw
+                .data_start()
+                .and_then(|start| start.checked_add(raw.compressed_size()))
+                .ok_or(ArchiveError::ArchiveLimit)?;
+            spans.push((raw.header_start(), end));
+        }
+        // A shared compressed payload would otherwise be expanded once per alias.
+        spans.sort_unstable();
+        if spans.windows(2).any(|p| p[0].1 > p[1].0)
+            || spans
+                .last()
+                .is_some_and(|p| p.1 > zip.central_directory_start())
+        {
+            return Err(ArchiveError::ArchiveLimit);
+        }
+    }
     // A password-protected entry: ask for the password instead of calling the archive damaged
     // (#282), and check it against every such entry (each has its own check value, read without
     // decoding anything) before anything is written, so a mixed archive isn't left half extracted.
     if entries.iter().any(|e| e.encrypted) {
         let password = opts.password.ok_or(ArchiveError::Encrypted)?;
         for (i, entry) in entries.iter().enumerate().filter(|(_, e)| e.encrypted) {
-            zip.by_index_decrypt(i, password.as_bytes())
+            zip.by_index_decrypt(source_index(i), password.as_bytes())
                 .map_err(|source| zip_error(source, true, entry.method))?;
         }
     }
     (opts.progress)(progress);
     let workers = zip_parallel::workers(&entries, opts.workers);
-    if workers > 1 {
-        return zip_parallel::extract(zip, &reopen, &entries, dest, opts, progress, workers);
+    if opts.selection.is_none()
+        && workers > 1
+        && let Some(reopen) = reopen
+    {
+        return zip_parallel::extract(zip, reopen, &entries, dest, opts, progress, workers);
     }
     let mut summary = ExtractSummary::default();
     for (i, info) in entries.iter().enumerate() {
@@ -1453,7 +1725,8 @@ fn extract_zip(
             progress.done = progress.done.saturating_add(n);
             (opts.progress)(progress);
         };
-        extract_zip_entry(&mut zip, i, info, dest, opts, &mut on_bytes)?.count(&mut summary);
+        extract_zip_entry(&mut zip, source_index(i), info, dest, opts, &mut on_bytes)?
+            .count(&mut summary);
         progress.files = summary.files;
     }
     summary.cancelled = cancelled(opts);
@@ -1556,22 +1829,6 @@ fn zip_method_name(id: u16) -> String {
     }
 }
 
-fn extract_tar(
-    reader: CountingReader<File>,
-    total: u64,
-    dest: &Path,
-    opts: &ExtractOptions<'_>,
-) -> Result<ExtractSummary, ArchiveError> {
-    let counter = reader.read_counter();
-    extract_tar_with_counter(
-        reader,
-        &|| counter.load(Ordering::Relaxed),
-        total,
-        dest,
-        opts,
-    )
-}
-
 fn extract_tar_with_counter(
     reader: impl Read,
     // Compressed position so far, the progress unit for tar streams.
@@ -1597,7 +1854,14 @@ fn extract_tar_with_counter(
             return Ok(summary);
         }
         let mut entry = entry.map_err(|source| ArchiveError::CorruptTar { source })?;
-        let Some(rel) = places.relative(&entry.path_bytes(), opts.decode_legacy) else {
+        let Some(rel) = places.member(
+            &entry.path_bytes(),
+            entry.header().entry_type().is_dir(),
+            opts,
+        ) else {
+            continue;
+        };
+        let Some(rel) = rel else {
             summary.skipped_unsafe += 1;
             continue;
         };
@@ -1666,6 +1930,7 @@ mod tests {
     mod flatten;
     mod formats;
     mod parallel;
+    mod selected;
     mod split_sets;
 
     /// Tests run only in their own folder under %TEMP%, deleted afterwards (also when a test
@@ -1700,6 +1965,8 @@ mod tests {
         progress: &'a (dyn Fn(ExtractProgress) + Sync),
     ) -> ExtractOptions<'a> {
         ExtractOptions {
+            selection: None,
+            max_zip_output: None,
             cancel,
             progress,
             decode_legacy: &fake_big5,

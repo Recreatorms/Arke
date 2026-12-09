@@ -639,7 +639,7 @@ pub(crate) fn short_folder(folder: &Path, places: &[Place]) -> String {
 
 impl HomePage {
     pub(crate) fn new(
-        shell: Arc<dyn Shell>,
+        services: &crate::explorer::Services,
         places: Arc<[Place]>,
         favorites: Vec<Favorite>,
         shares: Vec<PathBuf>,
@@ -654,7 +654,7 @@ impl HomePage {
             preview_motion: Default::default(),
             preview_open: SettingsStore::global(cx).read(cx).settings.preview_pane,
             computer_view: SettingsStore::global(cx).read(cx).settings.computer_view,
-            shell,
+            shell: services.shell.clone(),
             recent: None,
             show_recent: true,
             places,
@@ -868,8 +868,12 @@ impl HomePage {
         }
     }
 
-    fn open_file(&self, path: PathBuf, cx: &mut App) {
+    fn open_file(&self, path: PathBuf, cx: &mut Context<Self>) {
         crate::search_history::SearchHistory::record(&path, false, cx);
+        if crate::archive_browser::kind(&path).is_some() {
+            cx.emit(HomeEvent::OpenFolder(path));
+            return;
+        }
         let shell = Arc::clone(&self.shell);
         spawn_thread("home-open", move || {
             if let Err(err) = shell.open(&path, None) {

@@ -329,7 +329,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shell = Arc::clone(&self.services.shell);
         let places = Arc::clone(&self.active_view().read(cx).places);
         let shares = SettingsStore::global(cx)
             .read(cx)
@@ -339,7 +338,7 @@ impl Workspace {
         let favorites = sidebar_favorites(&places, cx);
         let under = crate::spring::Target::Explorer(self.active_view().downgrade());
         let view = cx.new(|cx| {
-            let mut page = HomePage::new(shell, places, favorites, shares, window, cx);
+            let mut page = HomePage::new(&self.services, places, favorites, shares, window, cx);
             page.computer = computer;
             page.set_drop_tab(under);
             page

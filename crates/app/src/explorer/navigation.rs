@@ -52,6 +52,9 @@ impl Explorer {
     /// Tab title: the folder's ([`Self::folder_title`]), or "Search results in …" while search
     /// results show in its place, as File Explorer names a search tab (#562).
     pub(crate) fn tab_title(&self) -> SharedString {
+        if let Some((title, _)) = &self.archive_view {
+            return title.clone();
+        }
         match self.search_place() {
             Some(place) => t!("search.results_in", place = place).into_owned().into(),
             None => self.folder_title(),
@@ -209,6 +212,9 @@ impl Explorer {
         select: Vec<Arc<str>>,
         cx: &mut Context<Self>,
     ) {
+        if kind != NavKind::Refresh {
+            self.archive_view = None;
+        }
         // A network location was opened, so the NAS is awake and global search can refresh its
         // index.
         crate::global_search::GlobalSearch::wake(&path, cx);
@@ -525,6 +531,9 @@ impl Explorer {
     }
 
     pub(crate) fn go_back(&mut self, _: &GoBack, _: &mut Window, cx: &mut Context<Self>) {
+        if self.archive_back(cx) {
+            return;
+        }
         if !self.locked {
             self.step_history(NavKind::Back, cx);
         }
@@ -759,7 +768,21 @@ impl Explorer {
         !self.locked && steps != 0 && self.step_history(NavKind::Jump { back, steps }, cx)
     }
 
+    fn archive_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((_, browser)) = &self.archive_view else {
+            return false;
+        };
+        if !browser.update(cx, |b, cx| b.ascend(cx)) {
+            self.archive_view = None;
+            cx.notify();
+        }
+        true
+    }
+
     pub(crate) fn go_up(&mut self, _: &GoUp, _: &mut Window, cx: &mut Context<Self>) {
+        if self.archive_back(cx) {
+            return;
+        }
         let Some(here) = self.display_path().map(Path::to_path_buf) else {
             return;
         };

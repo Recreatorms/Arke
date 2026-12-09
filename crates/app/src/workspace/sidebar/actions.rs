@@ -122,6 +122,10 @@ impl Workspace {
             SidebarAction::OpenFile(path) => {
                 crate::search_history::SearchHistory::record(&path, false, cx);
                 let shell = Arc::clone(&self.services.shell);
+                if crate::archive_browser::kind(&path).is_some() {
+                    self.run_home_event(&crate::home::HomeEvent::OpenFolder(path), window, cx);
+                    return;
+                }
                 crate::explorer::spawn_thread("home-open", move || {
                     if let Err(err) = shell.open(&path, None) {
                         log::info!("cannot open {}: {err}", path.display());
