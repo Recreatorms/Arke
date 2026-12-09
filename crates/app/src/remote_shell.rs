@@ -1253,6 +1253,15 @@ impl Shell for RemoteShell {
         }
         self.inner.drag_out(paths, offers, image, after_lost_press)
     }
+    fn drag_out_archive(
+        &self,
+        archive: &Arc<crate::archive_browser::ArchiveDrag>,
+        image: Option<&crate::shell::DragImage>,
+        after_lost_press: bool,
+    ) -> Result<crate::shell::DragOutEnd, ShellError> {
+        self.inner
+            .drag_out_archive(archive, image, after_lost_press)
+    }
     fn drag_out_remote(
         &self,
         items: &Arc<RemoteItems>,

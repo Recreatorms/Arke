@@ -591,6 +591,9 @@ home.loading:
   ru: "Загрузка…"
   fr: "Chargement…"
   ko: "로드하는 중…"
+home.no_favorites:
+  en: No favorite folders yet
+  ru: "В избранном пока нет папок"
 home.no_recent:
   en: No recent files yet
   zh-TW: 還沒有最近使用的檔案

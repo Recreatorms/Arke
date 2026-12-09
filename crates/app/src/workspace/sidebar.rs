@@ -53,7 +53,7 @@ mod tabs;
 mod tiles;
 mod tree;
 
-pub(super) use favorites::favorite_tiles;
+pub(super) use favorites::{all_favorite_folders, favorite_tiles};
 pub(super) use layout::SectionRuns;
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{fold_row, section_hidden, section_menu};
@@ -230,6 +230,7 @@ pub(super) struct SidebarProps {
     /// Home is showing: a place being renamed is renamed there, not in the sidebar.
     pub(super) home_open: bool,
     pub(super) computer_open: bool,
+    pub(super) favorites_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
     pub(super) recycle_open: bool,
     /// Settings is showing in the active tab: its button is marked, and clicking it closes it.
@@ -255,6 +256,7 @@ impl SidebarProps {
         self.home_open
             || self.settings_open
             || self.computer_open
+            || self.favorites_open
             || self.recycle_open
             || self.whats_new_open
             || self.welcome_open
@@ -768,6 +770,9 @@ pub(super) fn location_name(loc: &arke_core::Location) -> String {
         arke_core::Location::Page(arke_core::NavPage::ThisPc) => {
             rust_i18n::t!("sidebar.this_pc").into_owned()
         }
+        arke_core::Location::Page(arke_core::NavPage::Favorites) => {
+            rust_i18n::t!("sidebar.favorites").into_owned()
+        }
         arke_core::Location::Page(arke_core::NavPage::Home) => {
             rust_i18n::t!("home.title").into_owned()
         }
@@ -940,8 +945,9 @@ impl Workspace {
         };
         SidebarProps {
             reserved_width: self.sidebar_drawn_width,
-            home_open: self.home_open() && !self.computer_open(),
+            home_open: self.home_open() && !self.computer_open() && !self.favorites_open(),
             computer_open: self.computer_open(),
+            favorites_open: self.favorites_open(),
             recycle_open: self.recycle_open(),
             settings_open: self.settings_open(),
             whats_new_open: self.whats_new_open(),
@@ -1108,19 +1114,37 @@ impl Workspace {
 /// wash when the frame is the paper already, #576). Background and border are drawn on this
 /// layer, text above it. The tab or folder changes at once; the highlight travels to it
 /// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
-fn here_layer() -> AnyElement {
+pub(super) fn here_layer() -> AnyElement {
+    highlight_layer(here_look())
+}
+
+fn place_layer() -> AnyElement {
+    highlight_layer(place_look())
+}
+
+fn highlight_layer(look: crate::motion::Look) -> AnyElement {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .rounded(theme::r_8())
-        .bg(theme::here_fill())
-        // The outline goes inside: a shadow outside is cut off where a tile or a row touches the
-        // edge of the scrolling sidebar (#220).
+        .rounded(look.radius)
+        .bg(look.fill)
+        // The outline goes inside so it stays visible at the edge of a scrollport.
         .border_1()
-        .border_color(theme::line())
+        .border_color(look.line.unwrap_or_else(theme::clear))
         .into_any_element()
+}
+
+/// Draws a hover outline without changing row dimensions or icon alignment.
+pub(super) fn nav_hover_outline(group: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(theme::r_8())
+        .border_1()
+        .border_color(theme::clear())
+        .group_hover(group, |s| s.border_color(theme::line()))
 }
 
 /// How [`here_layer`] looks, for its highlight travelling between tiles and tabs.
@@ -1129,6 +1153,14 @@ fn here_look() -> crate::motion::Look {
         fill: theme::here_fill(),
         line: Some(theme::line()),
         radius: theme::r_8(),
+    }
+}
+
+/// Favorites and tree locations share a slightly brighter background in the dark theme.
+fn place_look() -> crate::motion::Look {
+    crate::motion::Look {
+        fill: theme::sidebar_place_fill(),
+        ..here_look()
     }
 }
 

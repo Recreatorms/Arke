@@ -1329,6 +1329,19 @@ pub fn here_fill() -> Rgba {
     }
 }
 
+/// Selected folders, drives and favorites in the sidebar. Lift the dark fill just enough
+/// to separate it from the surrounding frame, preserving the paper opacity over Mica.
+pub fn sidebar_place_fill() -> Rgba {
+    let fill = here_fill();
+    if !is_dark() {
+        fill
+    } else if frame_is_paper() {
+        alpha(fill, (fill.a + 0.05).min(1.))
+    } else {
+        alpha(blend(fill, text(), 0.05), fill.a)
+    }
+}
+
 /// Paper (list, preview): a translucent layer over the material under Mica (like WinUI's Layer), solid surface otherwise.
 pub fn paper() -> Rgba {
     if !mica() {

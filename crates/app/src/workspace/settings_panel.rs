@@ -353,15 +353,19 @@ impl super::sidebar::Sidebar {
     ) -> gpui::Stateful<gpui::Div> {
         let open = self.props.settings_open;
         let gutter = self.rail_gutter(theme::s_12());
+        let end = self.rail_gutter(theme::s_8());
         div()
             .id("open-settings")
             .debug_selector(|| "open-settings".to_owned())
             .a11y(gpui::Role::Link, t!("settings.title"))
+            .aria_selected(open)
+            .group("open-settings")
             .relative()
             .flex_none()
             .h(theme::h_row_side())
             // The places and tabs' left edge, so its icon and text line up with theirs (#686).
-            .mx(gutter)
+            .ml(gutter)
+            .mr(end)
             .mb(gutter)
             .pl(self.row_padding())
             .flex()
@@ -370,12 +374,12 @@ impl super::sidebar::Sidebar {
             .rounded(theme::r_8())
             .cursor_pointer()
             .when(open, |d| {
-                d.text_color(theme::text())
-                    .hover(|s| s.bg(theme::wash()))
+                d.text_color(theme::text()).child(super::sidebar::here_layer())
             })
             .when(!open, |d| {
                 d.text_color(theme::text_muted())
                     .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                    .child(super::sidebar::nav_hover_outline("open-settings"))
             })
             .child(
                 svg()
@@ -1066,7 +1070,7 @@ impl SettingsPanel {
             .when(theme::sidebar_gone(), |d| {
                 d.child(Workspace::window_lead_of(self.workspace.clone()))
             })
-            .children(Workspace::compact_header_controls(false,self.workspace.clone(),cx)).children(middle)
+            .children(Workspace::header_sidebar_controls(false,self.workspace.clone(),cx)).children(middle)
             .child(crate::explorer::caption_buttons(window))
     }
 

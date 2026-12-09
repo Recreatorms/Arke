@@ -769,6 +769,8 @@ pub(crate) enum PageClosed {
 
 struct PendingNav {
     explicit_open: bool,
+    #[cfg(windows)]
+    tried_admin: bool,
     generation: Gen,
     path: PathBuf,
     kind: NavKind,
@@ -994,6 +996,8 @@ pub(crate) struct Explorer {
     pub(crate) context_menu: menu::Menus,
     /// This tab's archive jobs and its place in the archive queue (`menu/archive.rs` keeps them).
     archive_cache: crate::archive_browser::Cache,
+    #[cfg(windows)]
+    admin_listings: crate::platform::windows::admin_listing::Cache,
     pub(crate) archives: menu::Archives,
     /// What file operations wait to see in the listing (`ops.rs` keeps it).
     awaited: ops::Awaited,
@@ -1363,6 +1367,8 @@ impl Explorer {
             rename_in_flight: None,
             context_menu: menu::Menus::default(),
             archive_cache: Default::default(),
+            #[cfg(windows)]
+            admin_listings: Default::default(),
             archives: menu::Archives::new(),
             awaited: ops::Awaited::new(),
             vanished_selection: None,

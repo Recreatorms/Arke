@@ -65,19 +65,33 @@ fn scan(fs: &dyn Fs, dir: &Path, total: &mut DirSize) -> Option<Vec<SubDir>> {
 /// Total size of all files under `path`. `None` if cancelled or `path` itself is unreadable.
 pub fn dir_size(fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<DirSize> {
     crate::fs::debug_assert_not_ui_thread("dir_size", path);
+    walk_size(fs, path, cancel, &mut |_, _| None)
+}
+
+type CachedSize<'a> = dyn FnMut(&Path, Option<SystemTime>) -> Option<DirSize> + 'a;
+
+fn walk_size(
+    fs: &dyn Fs,
+    path: &Path,
+    cancel: &AtomicBool,
+    cached: &mut CachedSize<'_>,
+) -> Option<DirSize> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     let mut total = DirSize::default();
-    let mut stack: Vec<PathBuf> = vec![path.to_path_buf()];
-    let mut first = true;
-    while let Some(dir) = stack.pop() {
+    let mut stack = scan(fs, path, &mut total)?;
+    while let Some((dir, modified)) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        match scan(fs, &dir, &mut total) {
-            Some(dirs) => stack.extend(dirs.into_iter().map(|(path, _)| path)),
-            None if first => return None,
-            None => total.partial = true,
+        if let Some(size) = cached(&dir, modified).filter(|size| !size.partial) {
+            total += size;
+        } else if let Some(dirs) = scan(fs, &dir, &mut total) {
+            stack.extend(dirs);
+        } else {
+            total.partial = true;
         }
-        first = false;
     }
     Some(total)
 }
@@ -92,9 +106,23 @@ pub fn dir_size_tree(
     cancel: &AtomicBool,
     found: &mut dyn FnMut(SubSize),
 ) -> Option<DirSize> {
+    dir_size_tree_cached(fs, path, depth, cancel, &mut |_, _| None, found)
+}
+
+/// Like [`dir_size_tree`], skipping subtrees with a complete cached size at any depth.
+/// The caller checks whether the cached size still matches the listed modification time.
+/// `found` receives only newly computed totals.
+pub fn dir_size_tree_cached(
+    fs: &dyn Fs,
+    path: &Path,
+    depth: usize,
+    cancel: &AtomicBool,
+    cached: &mut CachedSize<'_>,
+    found: &mut dyn FnMut(SubSize),
+) -> Option<DirSize> {
     crate::fs::debug_assert_not_ui_thread("dir_size_tree", path);
     if depth == 0 {
-        return dir_size(fs, path, cancel);
+        return walk_size(fs, path, cancel, cached);
     }
     if cancel.load(Ordering::Relaxed) {
         return None;
@@ -102,7 +130,14 @@ pub fn dir_size_tree(
     let mut total = DirSize::default();
     let dirs = scan(fs, path, &mut total)?;
     for (dir, modified) in dirs {
-        match dir_size_tree(fs, &dir, depth - 1, cancel, found) {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if let Some(size) = cached(&dir, modified).filter(|size| !size.partial) {
+            total += size;
+            continue;
+        }
+        match dir_size_tree_cached(fs, &dir, depth - 1, cancel, cached, found) {
             Some(size) => {
                 total += size;
                 found(SubSize {

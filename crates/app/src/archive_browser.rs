@@ -205,7 +205,130 @@ impl Cache {
     }
 }
 
+/// A selection frozen at the start of a drag. Extraction runs on a worker; the native
+/// data object advertises CF_HDROP immediately and receives real paths when requested.
+pub(crate) struct ArchiveDrag {
+    answer: flume::Receiver<Result<members::Materialized, String>>,
+    paths: std::sync::OnceLock<Result<Vec<PathBuf>, String>>,
+    cancel: Arc<AtomicBool>,
+    retained: Arc<parking_lot::Mutex<Vec<tempfile::TempDir>>>,
+}
+
+impl ArchiveDrag {
+    pub(crate) fn start(
+        targets: &[(PathBuf, bool)],
+        services: Services,
+        cx: &mut gpui::App,
+    ) -> Option<Arc<Self>> {
+        let (location, selection) = member_selection(targets)?;
+        let retained = cx.default_global::<members::Retained>().0.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let (send, answer) = flume::bounded(1);
+        spawn_thread("archive-drag", move || {
+            let result = members::run(
+                &location.archive,
+                location.kind,
+                services.fs.as_ref(),
+                services.shell.as_ref(),
+                selection,
+                Action::Drag,
+                None,
+                &stop,
+                &parking_lot::Mutex::default(),
+            );
+            let _ = send.send(result);
+        });
+        Some(Arc::new(Self {
+            answer,
+            paths: std::sync::OnceLock::new(),
+            cancel,
+            retained,
+        }))
+    }
+
+    pub(crate) fn paths(&self) -> Result<&[PathBuf], String> {
+        self.paths
+            .get_or_init(|| {
+                let result = self
+                    .answer
+                    .recv_timeout(std::time::Duration::from_secs(120))
+                    .map_err(|e| e.to_string())??;
+                let members::Materialized::Staged(temp, paths) = result else {
+                    return Err("Archive drag returned no files".into());
+                };
+                self.retained.lock().push(temp);
+                Ok(paths)
+            })
+            .as_deref()
+            .map_err(Clone::clone)
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.paths
+            .get()
+            .and_then(|result| result.as_ref().err())
+            .map(String::as_str)
+    }
+}
+
+impl Drop for ArchiveDrag {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+fn member_selection(targets: &[(PathBuf, bool)]) -> Option<(Location, archive::ArchiveSelection)> {
+    let parent = targets.first()?.0.parent()?;
+    let location = Location::parse(parent)?;
+    if targets
+        .iter()
+        .any(|(path, _)| path.parent() != Some(parent))
+    {
+        return None;
+    }
+    let directory = location
+        .directory
+        .iter()
+        .map(|p| p.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    let names = targets
+        .iter()
+        .filter_map(|(path, dir)| Some((path.file_name()?.to_string_lossy().into_owned(), *dir)));
+    Some((location, archive::ArchiveSelection::new(directory, names)))
+}
+
 impl Explorer {
+    pub(crate) fn copy_archive_drop(
+        &mut self,
+        archive: Arc<ArchiveDrag>,
+        dest: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let (send, recv) = flume::bounded(1);
+        spawn_thread("archive-drop", move || {
+            let _ = send.send(archive.paths().map(<[_]>::to_vec));
+        });
+        cx.spawn(async move |view, cx| {
+            let Ok(result) = recv.recv_async().await else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| match result {
+                Ok(paths) => this.transfer_paths(paths, dest, false, cx),
+                Err(message) => {
+                    this.error = Some(message);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn archive_drag_failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.error = Some(message);
+        cx.notify();
+    }
     pub(crate) fn in_archive(&self) -> bool {
         self.current_path().and_then(Location::parse).is_some()
     }
@@ -220,7 +343,7 @@ impl Explorer {
         let Some((first, _)) = targets.first() else {
             return;
         };
-        let Some(group) = first.parent().and_then(Location::parse) else {
+        let Some((group, selection)) = member_selection(&targets) else {
             return;
         };
         let first_parent = first.parent().unwrap_or(first).to_owned();
@@ -231,24 +354,11 @@ impl Explorer {
                     .map(|name| Arc::<str>::from(name.to_string_lossy().as_ref()))
             })
             .collect();
-        let directory = group
-            .directory
-            .iter()
-            .map(|p| p.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        let selection_names = targets
-            .iter()
-            .filter(|(path, _)| path.parent() == first.parent())
-            .filter_map(|(path, dir)| {
-                Some((path.file_name()?.to_string_lossy().into_owned(), *dir))
-            });
-        let selection = archive::ArchiveSelection::new(directory, selection_names);
         let services = self.services.clone();
         let retained = cx.default_global::<members::Retained>().0.clone();
         let verb = match action {
             Action::Copy => "op.copy",
-            Action::Open | Action::Extract => "op.extract",
+            Action::Open | Action::Extract | Action::Drag => "op.extract",
         };
         let (job, progress) = OpCenter::begin(
             cx,

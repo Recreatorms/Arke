@@ -448,9 +448,23 @@ impl Explorer {
         kind: FailKind,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if kind == FailKind::AccessDenied
+            && self.pending.as_ref().is_some_and(|p| {
+                !p.tried_admin
+                    && (p.explicit_open
+                        || matches!(
+                            p.kind,
+                            NavKind::Back | NavKind::Forward | NavKind::Jump { .. }
+                        ))
+            })
+            && self.services.shell.can_elevate(std::slice::from_ref(&path))
+        {
+            self.launch_admin_folder(path, cx);
+            return;
+        }
         self.refresh_failed();
         let failed_nav = self.pending.take();
-        let explicit_open = failed_nav.as_ref().is_some_and(|p| p.explicit_open);
         let restore = failed_nav
             .as_ref()
             .is_some_and(|p| p.kind != NavKind::Refresh);
@@ -496,9 +510,6 @@ impl Explorer {
         // the generation changed).
         if restore && let Some(back) = self.current_path().map(Path::to_path_buf) {
             self.navigate(back, NavKind::Refresh, cx);
-        }
-        if explicit_open && matches!(self.error_action, Some(ErrorAction::OpenAdmin(_))) {
-            self.launch_admin_folder(path.clone(), cx);
         }
         // Server unreachable: reopen automatically when it comes back (e.g. VPN connects).
         if offline {

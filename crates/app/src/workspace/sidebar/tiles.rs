@@ -12,7 +12,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::pin_drag::start_pin_drag;
-use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook, here_layer, here_look};
+use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook, place_layer, place_look};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{DraggedFiles, TakesDrops as _};
@@ -227,7 +227,6 @@ impl Sidebar {
                 .into_any_element(),
             None => div()
                 .max_w_full()
-                .px(theme::s_4())
                 .truncate()
                 .child(label.clone())
                 .into_any_element(),
@@ -244,8 +243,11 @@ impl Sidebar {
                 here,
             }),
         };
+        let group = SharedString::from(format!("tile-{}", path.display()));
         let tile = div()
-            .id(SharedString::from(format!("tile-{}", path.display())))
+            .id(group.clone())
+            .group(group.clone())
+            .relative()
             .a11y_lazy(gpui::Role::TreeItem, || label.clone())
             .debug_selector(move || format!("tile {label}"))
             // "Selected" only on the current place, as on tree rows.
@@ -257,19 +259,18 @@ impl Sidebar {
             .gap(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .text_size(theme::fs_12())
             .when(here, |d| {
                 // Drawn by the tile once its highlight has travelled here (#605).
                 let glide = &self.places_glide;
-                d.relative()
-                    .when(!glide.moving(), |d| d.child(here_layer()))
-                    .child(glide.mark(here_look()))
+                d.when(!glide.moving(), |d| d.child(place_layer()))
+                    .child(glide.mark(place_look()))
                     .text_color(theme::text())
             })
             // No background by default (six gray tiles look heavy), only on hover. The current location gets the paper surface.
             .when(!here, |d| {
                 d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
+                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                    .child(super::nav_hover_outline(group))
             })
             .child(glyph)
             .when(self.label_opacity.get() > 0., |d| d.child(div().min_w_0().flex_1().opacity(self.label_opacity.get()).child(name)))

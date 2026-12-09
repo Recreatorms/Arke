@@ -138,7 +138,7 @@ fn format_name(format: u16) -> String {
         )
 }
 
-const fn format_of(format: u16, tymed: TYMED) -> FORMATETC {
+pub(super) const fn format_of(format: u16, tymed: TYMED) -> FORMATETC {
     FORMATETC {
         cfFormat: format,
         ptd: std::ptr::null_mut(),
@@ -203,7 +203,7 @@ fn filetime(time: SystemTime) -> Option<FILETIME> {
 }
 
 /// A medium of global memory holding `bytes`, for the caller to release.
-fn global_medium(bytes: &[u8]) -> windows::core::Result<STGMEDIUM> {
+pub(super) fn global_medium(bytes: &[u8]) -> windows::core::Result<STGMEDIUM> {
     let mut mem = Global::new(bytes).map_err(|err| {
         log::info!("no memory for a clipboard format: {err}");
         windows::core::Error::from(E_OUTOFMEMORY)

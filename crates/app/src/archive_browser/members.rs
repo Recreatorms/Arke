@@ -14,11 +14,13 @@ pub(crate) enum Action {
     Open,
     Copy,
     Extract,
+    Drag,
 }
 pub(super) enum Materialized {
     Message(String),
     Nested(PathBuf),
     Copied(u32),
+    Staged(TempDir, Vec<PathBuf>),
 }
 
 fn check(cancel: &AtomicBool) -> Result<(), String> {
@@ -129,6 +131,7 @@ pub(super) fn run(
                 .map_err(|e| e.to_string())?;
             Materialized::Copied(seq)
         }
+        Action::Drag => return Ok(Materialized::Staged(temp, paths)),
         Action::Extract => unreachable!(),
     };
     retained.lock().push(temp);

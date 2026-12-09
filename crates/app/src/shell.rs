@@ -894,6 +894,27 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = (paths, offers, image, after_lost_press);
         Ok(DragOutEnd::Finished)
     }
+    /// Presents extracted paths as a copy-only drag without exposing the archive's virtual paths.
+    fn drag_out_archive(
+        &self,
+        archive: &Arc<crate::archive_browser::ArchiveDrag>,
+        image: Option<&DragImage>,
+        after_lost_press: bool,
+    ) -> Result<DragOutEnd, ShellError> {
+        let paths = archive
+            .paths()
+            .map_err(|e| ShellError::Io(std::io::Error::other(e)))?;
+        self.drag_out(
+            paths,
+            DragOffers {
+                copy: true,
+                moves: false,
+                links: false,
+            },
+            image,
+            after_lost_press,
+        )
+    }
     /// Whether another program's window is on top of `owner` at the cursor, such as a launcher
     /// toolbar or an always-on-top window: a drag over it belongs to Windows drag and drop even
     /// inside Arke's bounds (#128). UI thread, no file system access.
