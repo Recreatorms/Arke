@@ -461,6 +461,7 @@ fn card_label(label: CardName) -> AnyElement {
 
 pub(crate) struct HomePage {
     pub(crate) computer: bool,
+    favorites_only: bool,
     preview_motion: crate::motion::PanelMotion,
     pub(crate) preview_open: bool,
     pub(crate) computer_view: crate::settings::BrowseLayout,
@@ -528,7 +529,7 @@ impl EventEmitter<HomeEvent> for HomePage {}
 /// Home has nothing to filter: its search box searches this PC, the scope of what it lists.
 impl FilterPage for HomePage {
     fn filter_target(&self) -> Option<FilterTarget> {
-        Some(FilterTarget::Search(Scope::Computer))
+        (!self.favorites_only).then_some(FilterTarget::Search(Scope::Computer))
     }
 
     fn search_scope(&self) -> (Icon, SharedString) {
@@ -543,7 +544,7 @@ impl FilterPage for HomePage {
     }
 
     fn search_box(&self) -> Option<Entity<SearchBox>> {
-        Some(self.search.clone())
+        (!self.favorites_only).then(|| self.search.clone())
     }
 }
 
@@ -640,6 +641,7 @@ pub(crate) fn short_folder(folder: &Path, places: &[Place]) -> String {
 impl HomePage {
     pub(crate) fn new(
         services: &crate::explorer::Services,
+        location: arke_core::NavPage,
         places: Arc<[Place]>,
         favorites: Vec<Favorite>,
         shares: Vec<PathBuf>,
@@ -650,7 +652,8 @@ impl HomePage {
         let search = cx.new(|cx| SearchBox::new(page, window, cx));
         let searched = cx.subscribe_in(&search, window, Self::on_search);
         let mut this = Self {
-            computer: false,
+            computer: location == arke_core::NavPage::ThisPc,
+            favorites_only: location == arke_core::NavPage::Favorites,
             preview_motion: Default::default(),
             preview_open: SettingsStore::global(cx).read(cx).settings.preview_pane,
             computer_view: SettingsStore::global(cx).read(cx).settings.computer_view,
@@ -733,6 +736,9 @@ impl HomePage {
 
     /// Reload recent files (when the home page opens or Arke regains focus).
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.favorites_only {
+            return;
+        }
         let shell = Arc::clone(&self.shell);
         let (tx, rx) = flume::bounded::<(bool, Vec<RecentFile>)>(1);
         spawn_thread("home-recent", move || {
@@ -1246,6 +1252,9 @@ impl HomePage {
             },
             cx,
         );
+        if self.favorites_only {
+            return card.into_any_element();
+        }
         self.quick_cell(ix, crate::reorder::draggable(card, dragged), drag, cx)
     }
 
@@ -1739,6 +1748,9 @@ impl HomePage {
     /// saved as a drag saves it (the sidebar's order), with the ring staying on it, and screen
     /// readers are told its new place (#836). Other cards don't move.
     fn move_card(&mut self, to: KeyMove, cx: &mut Context<Self>) {
+        if self.favorites_only {
+            return;
+        }
         let Some(ix) = self.acting_ix() else {
             return;
         };
@@ -1982,7 +1994,7 @@ impl Render for HomePage {
             .read(cx)
             .settings
             .is_hidden(SidebarSection::Favorites);
-        let quick: Vec<AnyElement> = if self.computer || favorites_hidden {
+        let quick: Vec<AnyElement> = if self.computer || (favorites_hidden && !self.favorites_only) {
             Vec::new()
         } else {
             self.favorites
@@ -2037,7 +2049,7 @@ impl Render for HomePage {
                 .into_any_element()
             })
             .collect();
-        if !self.computer && !SettingsStore::global(cx).read(cx).settings.recycle_pinned {
+        if !self.computer && !self.favorites_only && !SettingsStore::global(cx).read(cx).settings.recycle_pinned {
             let id = ("home-recycle", 0);
             let card = self.place_card(
                 id,
@@ -2069,6 +2081,7 @@ impl Render for HomePage {
             .iter()
             .filter(|p| {
                 !self.computer
+                    && !self.favorites_only
                     && !network_hidden
                     && matches!(p.kind, PlaceKind::Drive { remote: true, .. })
             })
@@ -2082,7 +2095,7 @@ impl Render for HomePage {
         for share in self
             .shares
             .iter()
-            .filter(|_| !self.computer && !network_hidden)
+            .filter(|_| !self.computer && !self.favorites_only && !network_hidden)
         {
             if !net.iter().any(|(_, p)| arke_core::path::same(p, share)) {
                 let label = crate::place_names::shown_name(&self.names, share)
@@ -2134,7 +2147,7 @@ impl Render for HomePage {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             // The focused node the cards are reported under (see `key_spot`).
-            .a11y(gpui::Role::Group, if self.computer { t!("sidebar.this_pc") } else { t!("home.title") })
+            .a11y(gpui::Role::Group, if self.computer { t!("sidebar.this_pc") } else if self.favorites_only { t!("sidebar.favorites") } else { t!("home.title") })
             .on_action(cx.listener(Self::home_left))
             .on_action(cx.listener(Self::home_right))
             .on_action(cx.listener(Self::home_up))
@@ -2183,8 +2196,11 @@ impl Render for HomePage {
                             .flex_col()
                             // No heading: the path bar above the page already says "Home" (#479).
                             .when(has_quick, |d| {
-                                d.child(Self::section(t!("sidebar.favorites")))
+                                d.when(!self.favorites_only, |d| d.child(Self::section(t!("sidebar.favorites"))))
                                     .child(cards(quick))
+                            })
+                            .when(self.favorites_only && !has_quick, |d| {
+                                d.child(div().py(theme::s_12()).text_color(theme::text_muted()).child(t!("home.no_favorites").into_owned()))
                             })
                             .when(self.computer || !drives.is_empty(), |d| d
                                 .when(self.computer && drive_view == crate::settings::BrowseLayout::Tiles, |d| d.child(Self::section(t!("home.drives"))))
@@ -2193,7 +2209,7 @@ impl Render for HomePage {
                             .when(has_net, |d| {
                                 d.child(Self::section(t!("home.network"))).child(cards(net))
                             })
-                            .when(!self.computer && self.show_recent, |d| {
+                            .when(!self.computer && !self.favorites_only && self.show_recent, |d| {
                                 d.child(Self::section(t!("home.recent")))
                                     .child(self.render_recent(cx))
                             }),

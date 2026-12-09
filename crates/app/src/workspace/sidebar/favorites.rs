@@ -589,8 +589,28 @@ fn tiles_of(
     settings: &crate::settings::Settings,
     places: &[Place],
 ) -> Vec<(PathBuf, String, Icon)> {
-    settings
-        .tiles(places)
+    named_favorites(settings, places, settings.tiles(places))
+}
+
+pub(in crate::workspace) fn all_favorite_folders(
+    places: &[Place],
+    cx: &mut App,
+) -> Vec<(PathBuf, String, Icon)> {
+    let settings = &SettingsStore::global(cx).read(cx).settings;
+    let mut paths = settings.tiles(places);
+    let mut seen: std::collections::HashSet<_> = paths.iter().cloned().collect();
+    paths.extend(
+        settings.pinned.iter().filter(|path| seen.insert((*path).clone())).cloned(),
+    );
+    named_favorites(settings, places, paths)
+}
+
+fn named_favorites(
+    settings: &crate::settings::Settings,
+    places: &[Place],
+    paths: Vec<PathBuf>,
+) -> Vec<(PathBuf, String, Icon)> {
+    paths
         .into_iter()
         .map(|path| {
             // A name the user gave the favorite (#259) comes first.

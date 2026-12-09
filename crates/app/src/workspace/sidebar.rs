@@ -53,7 +53,7 @@ mod tabs;
 mod tiles;
 mod tree;
 
-pub(super) use favorites::favorite_tiles;
+pub(super) use favorites::{all_favorite_folders, favorite_tiles};
 pub(super) use layout::SectionRuns;
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{fold_row, section_hidden, section_menu};
@@ -230,6 +230,7 @@ pub(super) struct SidebarProps {
     /// Home is showing: a place being renamed is renamed there, not in the sidebar.
     pub(super) home_open: bool,
     pub(super) computer_open: bool,
+    pub(super) favorites_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
     pub(super) recycle_open: bool,
     /// Settings is showing in the active tab: its button is marked, and clicking it closes it.
@@ -255,6 +256,7 @@ impl SidebarProps {
         self.home_open
             || self.settings_open
             || self.computer_open
+            || self.favorites_open
             || self.recycle_open
             || self.whats_new_open
             || self.welcome_open
@@ -768,6 +770,9 @@ pub(super) fn location_name(loc: &arke_core::Location) -> String {
         arke_core::Location::Page(arke_core::NavPage::ThisPc) => {
             rust_i18n::t!("sidebar.this_pc").into_owned()
         }
+        arke_core::Location::Page(arke_core::NavPage::Favorites) => {
+            rust_i18n::t!("sidebar.favorites").into_owned()
+        }
         arke_core::Location::Page(arke_core::NavPage::Home) => {
             rust_i18n::t!("home.title").into_owned()
         }
@@ -940,8 +945,9 @@ impl Workspace {
         };
         SidebarProps {
             reserved_width: self.sidebar_drawn_width,
-            home_open: self.home_open() && !self.computer_open(),
+            home_open: self.home_open() && !self.computer_open() && !self.favorites_open(),
             computer_open: self.computer_open(),
+            favorites_open: self.favorites_open(),
             recycle_open: self.recycle_open(),
             settings_open: self.settings_open(),
             whats_new_open: self.whats_new_open(),

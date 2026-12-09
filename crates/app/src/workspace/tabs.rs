@@ -32,6 +32,7 @@ pub(super) struct ClosedTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClosedPage {
     ThisPc,
+    Favorites,
     Home,
     Settings,
     Recycle,
@@ -342,7 +343,7 @@ impl Workspace {
             if action != crate::settings::LastTabAction::CloseWindow {
                 let computer =
                     action == crate::settings::LastTabAction::ThisPc || Self::home_disabled(cx);
-                if !self.home_open() || self.computer_open() != computer {
+                if !self.home_open() || self.favorites_open() || self.computer_open() != computer {
                     self.remember_closed(ix, cx);
                     self.open_browser_page(computer, false, true, window, cx);
                 }
@@ -376,6 +377,7 @@ impl Workspace {
         }
         let page = match self.tab_page(ix) {
             Some(crate::settings::SessionPage::ThisPc) => Some(ClosedPage::ThisPc),
+            Some(crate::settings::SessionPage::Favorites) => Some(ClosedPage::Favorites),
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
             Some(crate::settings::SessionPage::Recycle) => Some(ClosedPage::Recycle),
             None => self.tab_has_home(ix).then_some(ClosedPage::Home),
@@ -439,6 +441,7 @@ impl Workspace {
         self.active = at;
         match closed.page {
             Some(ClosedPage::ThisPc) => self.open_browser_page(true, false, false, window, cx),
+            Some(ClosedPage::Favorites) => self.open_favorites(false, window, cx),
             Some(ClosedPage::Home) => self.open_home_fresh(false, false, window, cx),
             Some(ClosedPage::Settings) => self.show_settings(window, cx),
             Some(ClosedPage::Recycle) => {

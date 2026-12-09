@@ -1186,7 +1186,7 @@ impl Explorer {
         // tag; the leading › still lists the drives and places to jump to.
         let on_home = self.path_bar.on_home();
         let crumbs = if on_home {
-            vec![home_crumb(self.page() == Some(arke_core::NavPage::ThisPc))]
+            vec![home_crumb(self.page())]
         } else {
             self.crumb_elements(compact, window, cx)
         };
@@ -1748,7 +1748,7 @@ fn path_tag_element(label: String, filter: bool, cx: &mut Context<Explorer>) -> 
 
 /// Home's one breadcrumb (#479), drawn as the current folder's is. It is no link: a click on it
 /// edits the path, as on the bar's blank end.
-fn home_crumb(computer: bool) -> AnyElement {
+fn home_crumb(page: Option<arke_core::NavPage>) -> AnyElement {
     div()
         .debug_selector(|| "crumb-home".to_owned())
         .flex()
@@ -1765,12 +1765,11 @@ fn home_crumb(computer: bool) -> AnyElement {
                 .font_weight(theme::FW_STRONG)
                 .text_color(theme::text())
                 .child(
-                    if computer {
-                        t!("sidebar.this_pc")
-                    } else {
-                        t!("home.title")
-                    }
-                    .into_owned(),
+                    match page {
+                        Some(arke_core::NavPage::ThisPc) => t!("sidebar.this_pc"),
+                        Some(arke_core::NavPage::Favorites) => t!("sidebar.favorites"),
+                        _ => t!("home.title"),
+                    }.into_owned(),
                 ),
         )
         .into_any_element()

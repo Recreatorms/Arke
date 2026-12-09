@@ -1,5 +1,5 @@
 //! GPUI tests for the sidebar's sections (`workspace/sidebar.rs`): Favorites, This PC and Network
-//! each collapse to their heading and expand again with a click (remembered in the
+//! each collapse to their heading and expand again via their chevron (remembered in the
 //! settings), Favorites' heading comes before its tiles (#648), a drop on a collapsed heading still
 //! lands, and a shadow under the Home row shows
 //! while the places are scrolled. Home, Favorites and This PC hide and come back from the
@@ -94,8 +94,11 @@ fn favorites_collapse_and_still_take_a_drop(cx: &mut TestAppContext) {
     assert!(drawn(cx, "pin-row-0"), "c is listed");
     assert!(drawn(cx, "tile-slot-0"), "a is a tile");
 
-    let heading = bounds(cx, "pin-list-label");
-    click(cx, heading.center());
+    let heading = bounds(cx, "pin-list-label").center();
+    cx.simulate_mouse_move(heading, None, Modifiers::none());
+    refresh(cx);
+    let fold = bounds(cx, "pin-list-label-fold").center();
+    click(cx, fold);
     assert!(
         collapsed(cx, SidebarSection::Favorites),
         "kept in the settings"
@@ -140,13 +143,37 @@ fn favorites_collapse_and_still_take_a_drop(cx: &mut TestAppContext) {
     );
 
     refresh(cx);
-    let at = bounds(cx, "pin-list-label").center();
+    let at = bounds(cx, "pin-list-label-fold").center();
     click(cx, at);
     assert!(!collapsed(cx, SidebarSection::Favorites));
     assert!(
         drawn(cx, "pin-row-0") && drawn(cx, "pin-row-1") && drawn(cx, "tile-slot-0"),
         "the tiles and the list are back"
     );
+}
+
+#[gpui::test]
+#[allow(non_snake_case)]
+fn TestOpenFavorites(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a")]);
+        st.pinned = vec![p("c")];
+        st.toggle_collapsed(SidebarSection::Favorites);
+    });
+    refresh(cx);
+
+    let heading = bounds(cx, "pin-list-label-icon").center();
+    click(cx, heading);
+
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    assert_eq!(
+        view.update(cx, |explorer, _| explorer.page()),
+        Some(arke_core::NavPage::Favorites),
+    );
+    assert!(drawn(cx, "home-favorite a"));
+    assert!(drawn(cx, "home-favorite c"));
+    assert!(collapsed(cx, SidebarSection::Favorites));
 }
 
 /// #648: the Favorites heading comes before what it owns: Home's row, then a rule, the heading,
