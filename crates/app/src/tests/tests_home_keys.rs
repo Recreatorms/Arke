@@ -11,6 +11,7 @@ use crate::shell::{Place, PlaceKind};
 
 fn drive(letter: char) -> Place {
     Place {
+        drive_details: None,
         label: format!("Local Disk ({letter}:)"),
         path: PathBuf::from(format!(r"{letter}:\")),
         kind: PlaceKind::Drive {

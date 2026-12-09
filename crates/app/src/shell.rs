@@ -563,7 +563,14 @@ fn cloud_failures(failed: &[(String, OsError)]) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DriveDetails {
+    pub(crate) kind: String,
+    pub(crate) file_system: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Place {
+    pub(crate) drive_details: Option<DriveDetails>,
     pub(crate) label: String,
     pub(crate) path: PathBuf,
     pub(crate) kind: PlaceKind,

@@ -660,6 +660,7 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
     apply_to_fake_fs(&fs, &shell);
     shell.extra_places.lock().extend([
         Place {
+            drive_details: None,
             label: "Local Disk (C:)".into(),
             path: PathBuf::from(r"C:\"),
             kind: PlaceKind::Drive {
@@ -668,6 +669,7 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
             },
         },
         Place {
+            drive_details: None,
             label: "Network Drive (X:)".into(),
             path: PathBuf::from(r"X:\"),
             kind: PlaceKind::Drive {

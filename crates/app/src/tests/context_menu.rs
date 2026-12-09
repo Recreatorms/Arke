@@ -186,6 +186,7 @@ fn cloud_folders_offer_keep_and_free_up_space(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\plain", vec![file("c.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "OneDrive".into(),
         path: PathBuf::from(r"C:\od"),
         kind: PlaceKind::Cloud,

@@ -129,6 +129,7 @@ fn window_following(
     fs.insert_many(r"C:\w", 3);
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(crate::shell::Place {
+        drive_details: None,
         label: "Local Disk (C:)".to_owned(),
         path: PathBuf::from(r"C:\"),
         kind: crate::shell::PlaceKind::Drive {

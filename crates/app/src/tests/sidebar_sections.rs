@@ -270,6 +270,7 @@ fn a_click_during_the_drop_in_still_lands(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\w", 1);
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(crate::shell::Place {
+        drive_details: None,
         label: "Local Disk (C:)".into(),
         path: PathBuf::from(r"C:\"),
         kind: crate::shell::PlaceKind::Drive {

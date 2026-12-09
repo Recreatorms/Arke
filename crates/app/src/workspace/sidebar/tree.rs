@@ -1337,6 +1337,7 @@ mod tests {
 
     fn place(path: &str, kind: PlaceKind) -> Place {
         Place {
+            drive_details: None,
             label: path.to_owned(),
             path: PathBuf::from(path),
             kind,

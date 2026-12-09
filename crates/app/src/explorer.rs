@@ -93,7 +93,7 @@ pub(crate) use dnd::{
 #[cfg(test)]
 pub(crate) use dnd::{ListDragStart, decide_for_test, drop_for_test, drop_hover_for_test};
 pub(crate) use icons::IconSize;
-pub(crate) use layout::{SharedPreview, shared_preview};
+pub(crate) use layout::{SharedPreview, preview_width, shared_preview};
 pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
 // The keys of a menu, which the window's own menus (`workspace/sidebar/menu.rs`) answer too.
 pub(crate) use menu::{

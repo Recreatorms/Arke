@@ -700,6 +700,7 @@ impl Explorer {
             .child(div().flex().flex_1().min_w(path_min()).h_full().child(path))
             .when(computer, |d| {
                 d.child(self.render_view_options(false, window, cx))
+                    .child(super::view::preview_button(self.display.preview_pane, cx))
             })
             .children(search.map(crate::page_filter::title_slot))
             .children(overlays);

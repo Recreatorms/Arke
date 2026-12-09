@@ -306,6 +306,7 @@ mod tests {
     #[test]
     fn a_drive_keeps_its_letter_out_of_the_editable_name() {
         let place = Place {
+            drive_details: None,
             label: "docs (\\\\nas) (Z:)".into(),
             path: PathBuf::from(r"Z:\"),
             kind: PlaceKind::Drive {

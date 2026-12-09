@@ -170,14 +170,32 @@ impl Workspace {
             let row = view.update(cx, |e, cx| e.render_title_row(&title, window, cx));
             // Without the sidebar's column (`theme::sidebar_gone`), the row starts with what its
             // top row had: the mark and Settings.
-            if let Some(lead) = Self::page_lead(cx)
-                .or_else(|| Self::compact_header_controls(true, cx.entity().downgrade(), cx))
-            {
+            let folder = (!Self::horizontal_tabs(cx)).then(|| {
+                let explorer = view.read(cx);
+                let path = explorer.display_path().map_or_else(
+                    || explorer.tab_title().to_string(),
+                    |p| p.display().to_string(),
+                );
+                div()
+                    .id("active-folder-title")
+                    .debug_selector(|| "active-folder-title".to_owned())
+                    .min_w_0()
+                    .max_w(window.viewport_size().width * 0.32)
+                    .px(theme::s_8())
+                    .truncate()
+                    .font_weight(theme::FW_STRONG)
+                    .child(path.clone())
+                    .tooltip(super::tooltip(path))
+            });
+            let lead = Self::page_lead(cx)
+                .or_else(|| Self::compact_header_controls(true, cx.entity().downgrade(), cx));
+            if lead.is_some() || folder.is_some() {
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .child(lead)
+                    .children(lead)
+                    .children(folder)
                     .child(div().flex_1().min_w_0().child(row))
                     .into_any_element()
             } else {

@@ -44,6 +44,7 @@ fn window_following<'a>(
     });
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "Local Disk (C:)".into(),
         path: PathBuf::from(r"C:\"),
         kind: PlaceKind::Drive {
@@ -647,6 +648,7 @@ fn a_drives_usage_bar_stays_inside_its_row(cx: &mut TestAppContext) {
     use crate::settings::Density;
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "Local Disk (C:)".into(),
         path: PathBuf::from(r"C:\"),
         kind: PlaceKind::Drive {

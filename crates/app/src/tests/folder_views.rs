@@ -452,6 +452,7 @@ fn remembered_views_survive_a_restart(cx: &mut TestAppContext) {
 fn downloads_shell() -> Arc<FakeShell> {
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "Downloads".into(),
         path: PathBuf::from(r"C:\Users\me\Downloads"),
         kind: PlaceKind::Folder(KnownFolder::Downloads),

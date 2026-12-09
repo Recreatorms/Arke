@@ -579,7 +579,10 @@ impl Workspace {
             home.set_locations(places, &settings.net_places);
             home.set_favorites(favorites);
             home.set_names(&settings.place_names, rename);
-            if home.computer && home.computer_view != settings.computer_view {
+            if home.preview_open != settings.preview_pane
+                || (home.computer && home.computer_view != settings.computer_view)
+            {
+                home.preview_open = settings.preview_pane;
                 home.computer_view = settings.computer_view;
                 cx.notify();
             }

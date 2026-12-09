@@ -28,6 +28,7 @@ use crate::theme::{self, UiFont as _};
 
 pub(super) mod buttons;
 pub(super) mod cells;
+pub(super) use context_bar::preview_button;
 mod context_bar;
 pub(super) mod list;
 pub(in crate::explorer) use list::scrollbar_gutter as grid_side;

@@ -586,6 +586,7 @@ impl Shell for FakeShell {
             "load_places called on the UI thread"
         );
         let mut places = vec![Place {
+            drive_details: None,
             label: "Desktop".into(),
             path: PathBuf::from(r"C:\home\Desktop"),
             kind: PlaceKind::Folder(KnownFolder::Desktop),

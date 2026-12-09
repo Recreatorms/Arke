@@ -1122,7 +1122,10 @@ fn action_button(
 }
 
 /// Toggle the side preview pane (setting shared by all tabs).
-fn preview_button(on: bool, cx: &mut Context<Explorer>) -> impl IntoElement + use<> {
+pub(in crate::explorer) fn preview_button(
+    on: bool,
+    cx: &mut Context<Explorer>,
+) -> impl IntoElement + use<> {
     use crate::settings::SettingsStore;
     crate::components::Toggle::new("toggle-preview", Icon::Preview, t!("ctx.preview"), on)
         .into_div()

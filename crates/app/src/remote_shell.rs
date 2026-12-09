@@ -1821,6 +1821,7 @@ fn phone_places() -> Vec<Place> {
         .lock()
         .iter()
         .map(|device| Place {
+            drive_details: None,
             label: device.name.clone(),
             path: PathBuf::from(format!("mtp://{}", device.key)),
             kind: crate::shell::PlaceKind::Phone,

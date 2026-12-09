@@ -168,7 +168,7 @@ pub(super) struct FitInput {
 /// window, kept between 280 and 380 px so it neither crowds a laptop screen nor turns into a
 /// billboard on a wide monitor. Dragged: that width, between [`preview_min()`] and
 /// [`preview_drag_max()`]. Either way [`fit`] may still squeeze or hide it in a narrow pane.
-pub(super) fn preview_width(window: Pixels, user: Option<Pixels>) -> Pixels {
+pub(crate) fn preview_width(window: Pixels, user: Option<Pixels>) -> Pixels {
     user.map_or_else(
         || (window * PREVIEW_SHARE).clamp(preview_w_min(), preview_w_max()),
         |w| w.clamp(preview_min(), preview_drag_max()),

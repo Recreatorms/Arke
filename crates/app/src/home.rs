@@ -283,6 +283,26 @@ fn card_bg(selected: bool) -> gpui::Rgba {
     }
 }
 
+fn drive_description(place: &Place) -> Option<String> {
+    let details = place.drive_details.as_ref()?;
+    Some(match &details.file_system {
+        Some(fs) => format!("{} · {fs}", details.kind),
+        None => details.kind.clone(),
+    })
+}
+
+fn capacity_line(free: u64, total: u64) -> String {
+    format!(
+        "{} {}   ·   {} {}   ·   {} {}",
+        t!("props.used"),
+        format_size(total.saturating_sub(free)),
+        t!("props.free"),
+        format_size(free),
+        t!("props.capacity"),
+        format_size(total)
+    )
+}
+
 /// A drive's usage bar, `used` being the fraction in use.
 fn usage_bar(used: f32) -> gpui::Div {
     div()
@@ -441,6 +461,8 @@ fn card_label(label: CardName) -> AnyElement {
 
 pub(crate) struct HomePage {
     pub(crate) computer: bool,
+    preview_motion: crate::motion::PanelMotion,
+    pub(crate) preview_open: bool,
     pub(crate) computer_view: crate::settings::BrowseLayout,
     shell: Arc<dyn Shell>,
     /// `None` while loading
@@ -629,6 +651,8 @@ impl HomePage {
         let searched = cx.subscribe_in(&search, window, Self::on_search);
         let mut this = Self {
             computer: false,
+            preview_motion: Default::default(),
+            preview_open: SettingsStore::global(cx).read(cx).settings.preview_pane,
             computer_view: SettingsStore::global(cx).read(cx).settings.computer_view,
             shell,
             recent: None,
@@ -1269,6 +1293,82 @@ impl HomePage {
 
     /// Drive, network location or Recycle Bin card: large icon, name, and for drives a usage bar
     /// with free space.
+    fn drive_preview(&self) -> gpui::Stateful<gpui::Div> {
+        let selected = self
+            .places
+            .iter()
+            .filter(|p| drive_card_space(p, true).is_some())
+            .enumerate()
+            .find(|(ix, _)| self.card_picked(("home-drive", *ix)))
+            .map(|(_, p)| p);
+        let panel = div()
+            .id("pc-drive-preview")
+            .debug_selector(|| "pc-drive-preview".to_owned())
+            .size_full()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(theme::line())
+            .p(theme::s_16())
+            .flex()
+            .flex_col()
+            .gap(theme::s_12());
+        let Some(place) = selected else {
+            return panel
+                .items_center()
+                .justify_center()
+                .text_color(theme::text_subtle())
+                .text_size(theme::fs_12())
+                .child(t!("preview.nothing_selected").into_owned());
+        };
+        let row = |label: String, value: String| {
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .gap(theme::s_8())
+                .child(div().text_color(theme::text_muted()).child(label))
+                .child(value)
+        };
+        let icon = if matches!(place.kind, PlaceKind::Drive { remote: true, .. }) {
+            Icon::NetDrive
+        } else {
+            Icon::Drive
+        };
+        panel
+            .child(crate::assets::tinted(
+                icon,
+                card_icon(),
+                theme::text_muted(),
+            ))
+            .child(
+                div()
+                    .font_weight(theme::FW_STRONG)
+                    .child(crate::place_names::place_label(&self.names, place)),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "pc-preview-root".to_owned())
+                    .child(place.path.display().to_string()),
+            )
+            .children(
+                drive_description(place).map(|s| div().text_color(theme::text_muted()).child(s)),
+            )
+            .when_some(
+                drive_card_space(place, true).flatten(),
+                |d, (free, total)| {
+                    let used = total.saturating_sub(free);
+                    d.child(usage_bar(if total == 0 {
+                        0.
+                    } else {
+                        used as f32 / total as f32
+                    }))
+                    .child(row(t!("props.used").into_owned(), format_size(used)))
+                    .child(row(t!("props.free").into_owned(), format_size(free)))
+                    .child(row(t!("props.capacity").into_owned(), format_size(total)))
+                },
+            )
+    }
+
     fn drive_header() -> gpui::Div {
         div()
             .debug_selector(|| "pc-table-header".to_owned())
@@ -1318,6 +1418,7 @@ impl HomePage {
             HomeEvent::OpenFolder(path) => Some(path.clone()),
             _ => None,
         };
+        let drive_description = detail.clone();
         let detail = space
             .map(|(free, total)| {
                 t!(
@@ -1349,6 +1450,7 @@ impl HomePage {
             );
         let card = div()
             .id(id)
+            .debug_selector(move || format!("{}-{}", id.0, id.1))
             .a11y_lazy(gpui::Role::Button, || {
                 crate::a11y::item_label(&text, &[detail.as_deref().unwrap_or_default()])
             })
@@ -1404,6 +1506,7 @@ impl HomePage {
                     .child(card_label(label)),
             )
         } else if drive && view == BrowseLayout::Content {
+            let capacity = space.map(|(free, total)| capacity_line(free, total));
             card.child(
                 div()
                     .flex_1()
@@ -1411,14 +1514,25 @@ impl HomePage {
                     .flex()
                     .flex_col()
                     .gap(theme::s_4())
-                    .child(card_label(label))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme::s_12())
+                            .child(card_label(label))
+                            .children(drive_description.map(|s| {
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme::text_muted())
+                                    .child(s)
+                            })),
+                    )
                     .children(used.map(|fraction| {
-                        usage_bar(fraction)
-                            .max_w(theme::scaled_px(240.))
-                            .debug_selector(|| "pc-content-usage".to_owned())
+                        usage_bar(fraction).debug_selector(|| "pc-content-usage".to_owned())
                     }))
                     .children(
-                        detail.map(|s| div().truncate().text_color(theme::text_muted()).child(s)),
+                        capacity.map(|s| div().truncate().text_color(theme::text_muted()).child(s)),
                     ),
             )
         } else if drive && view == BrowseLayout::List {
@@ -1893,9 +2007,13 @@ impl Render for HomePage {
                 let card = self.place_card(
                     id,
                     self.card_picked(id),
-                    Icon::Drive,
+                    if matches!(p.kind, PlaceKind::Drive { remote: true, .. }) {
+                        Icon::NetDrive
+                    } else {
+                        Icon::Drive
+                    },
                     CardName::Text(p.label.clone()),
-                    None,
+                    drive_description(p),
                     space,
                     HomeEvent::OpenFolder(p.path.clone()),
                     cx,
@@ -2103,7 +2221,29 @@ impl Render for HomePage {
                 window.request_animation_frame();
             }
         }
-        page
+        let visible = self.computer && self.preview_open;
+        let progress = self.preview_motion.fraction(visible, window, cx);
+        let width = crate::explorer::preview_width(
+            window.viewport_size().width,
+            crate::prefs::preview_width(),
+        );
+        div()
+            .size_full()
+            .min_w_0()
+            .flex()
+            .child(div().min_w_0().h_full().flex_1().child(page))
+            .when(self.computer && (visible || progress > 0.), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .h_full()
+                        .w(width * progress)
+                        .max_w(gpui::relative(0.5))
+                        .overflow_hidden()
+                        .opacity(progress)
+                        .child(self.drive_preview()),
+                )
+            })
     }
 }
 
@@ -2116,6 +2256,7 @@ mod tests {
 
     fn place(label: &str, path: &str, kind: PlaceKind) -> Place {
         Place {
+            drive_details: None,
             label: label.into(),
             path: PathBuf::from(path),
             kind,

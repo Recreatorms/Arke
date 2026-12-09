@@ -61,6 +61,7 @@ fn shell_with(places: &[(&str, KnownFolder)]) -> Arc<FakeShell> {
         .extra_places
         .lock()
         .extend(places.iter().map(|&(path, kind)| Place {
+            drive_details: None,
             label: format!("{kind:?}"),
             path: PathBuf::from(path),
             kind: PlaceKind::Folder(kind),

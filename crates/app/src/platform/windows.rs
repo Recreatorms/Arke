@@ -151,7 +151,8 @@ fn known_folder(id: &GUID) -> Option<PathBuf> {
     path
 }
 
-fn volume_label(root: &[u16]) -> Option<String> {
+fn volume_names(root: &[u16]) -> (Option<String>, Option<String>) {
+    let mut system = [0u16; 261];
     let mut name = [0u16; 261];
     // SAFETY: root is a NUL-terminated "X:\" wide string; name is sized correctly.
     unsafe {
@@ -161,13 +162,17 @@ fn volume_label(root: &[u16]) -> Option<String> {
             None,
             None,
             None,
-            None,
+            Some(&mut system),
         )
-        .ok()?;
+        .ok()
     }
-    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-    let label = String::from_utf16_lossy(&name[..len]);
-    (!label.is_empty()).then_some(label)
+    .map_or((None, None), |()| {
+        let read = |s: &[u16]| {
+            let end = s.iter().position(|c| *c == 0).unwrap_or(s.len());
+            (end > 0).then(|| String::from_utf16_lossy(&s[..end]))
+        };
+        (read(&name), read(&system))
+    })
 }
 
 /// The user's Start menu programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`).
@@ -755,6 +760,7 @@ impl Shell for WinShell {
                     t!(label).into_owned()
                 };
                 places.push(Place {
+                    drive_details: None,
                     label,
                     path,
                     kind: PlaceKind::Folder(known),
@@ -766,6 +772,7 @@ impl Shell for WinShell {
         let cloud = crate::cloud_places::pick(&roots, &pinned);
         log_cloud_folders(&roots, &pinned, &cloud);
         places.extend(cloud.into_iter().map(|(label, path)| Place {
+            drive_details: None,
             label,
             path,
             kind: PlaceKind::Cloud,
@@ -799,25 +806,27 @@ impl Shell for WinShell {
             // Labels for fixed drives, and for removable ones that just answered with their media
             // (an empty slot was left out above, so reading it asks for nothing, #315); network
             // or optical drives can block or ask for media.
-            let (label, remote) = match drive_type {
-                DRIVE_REMOVABLE if floppy => (t!("drive.floppy").into_owned(), false),
-                DRIVE_FIXED => (
-                    volume_label(&root_w).unwrap_or_else(|| t!("drive.local").into_owned()),
-                    false,
-                ),
-                DRIVE_REMOTE => (
-                    // Like File Explorer: custom label or "share (\\server)"; no network access
-                    crate::platform::windows::net::mapped_drive_label(letter)
-                        .unwrap_or_else(|| t!("drive.network").into_owned()),
-                    true,
-                ),
-                DRIVE_REMOVABLE => (
-                    volume_label(&root_w).unwrap_or_else(|| t!("drive.removable").into_owned()),
-                    false,
-                ),
-                DRIVE_CDROM => (t!("drive.cdrom").into_owned(), false),
-                _ => (t!("drive.other").into_owned(), false),
+            let kind = match drive_type {
+                DRIVE_REMOVABLE if floppy => t!("drive.floppy"),
+                DRIVE_FIXED => t!("drive.local"),
+                DRIVE_REMOTE => t!("drive.network"),
+                DRIVE_REMOVABLE => t!("drive.removable"),
+                DRIVE_CDROM => t!("drive.cdrom"),
+                _ => t!("drive.other"),
+            }
+            .into_owned();
+            let remote = drive_type == DRIVE_REMOTE;
+            let (name, file_system) = if drive_type == DRIVE_FIXED || removable_space.is_some() {
+                volume_names(&root_w)
+            } else if remote {
+                (
+                    crate::platform::windows::net::mapped_drive_label(letter),
+                    None,
+                )
+            } else {
+                (None, None)
             };
+            let label = name.as_deref().unwrap_or(&kind);
             let space = match space_read(drive_type) {
                 SpaceRead::Direct => disk_space(&root_w),
                 SpaceRead::Optical => optical_space(&root_w),
@@ -826,6 +835,7 @@ impl Shell for WinShell {
             .or(removable_space);
             places.push(Place {
                 label: format!("{label} ({letter}:)"),
+                drive_details: Some(crate::shell::DriveDetails { kind, file_system }),
                 path: PathBuf::from(root),
                 kind: PlaceKind::Drive { remote, space },
             });
@@ -3148,6 +3158,7 @@ fn expand_env(text: &str) -> String {
 /// The place of the WSL distro `name`.
 fn wsl_place(name: String) -> Place {
     Place {
+        drive_details: None,
         path: PathBuf::from(format!(r"\\wsl.localhost\{name}")),
         label: name,
         kind: PlaceKind::Wsl,
@@ -3375,6 +3386,7 @@ fn read_network_shortcuts(
         };
         let label = entry.file_name().to_string_lossy().into_owned();
         found.push(Place {
+            drive_details: None,
             label,
             path: target,
             kind: PlaceKind::Drive {

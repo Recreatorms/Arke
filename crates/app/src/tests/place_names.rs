@@ -49,6 +49,7 @@ fn window_with(
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().extend([
         Place {
+            drive_details: None,
             label: "Local Disk (C:)".into(),
             path: PathBuf::from(r"C:\"),
             kind: PlaceKind::Drive {
@@ -57,6 +58,7 @@ fn window_with(
             },
         },
         Place {
+            drive_details: None,
             label: r"docs (\\nas) (Z:)".into(),
             path: PathBuf::from(DRIVE),
             kind: PlaceKind::Drive {
@@ -265,6 +267,7 @@ fn a_network_place_is_renamed_and_forgotten_with_its_name(cx: &mut TestAppContex
 #[gpui::test]
 fn a_share_with_a_network_shortcut_is_listed_once(cx: &mut TestAppContext) {
     let shortcut = Place {
+        drive_details: None,
         label: "Team files".into(),
         path: PathBuf::from(r"\\NAS\Docs"),
         kind: PlaceKind::Drive {
@@ -485,6 +488,7 @@ fn a_disc_menu_has_no_format_or_disk_cleanup(cx: &mut TestAppContext) {
     fs.insert_dir(r"E:\", Vec::new());
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "DVD Drive (E:)".into(),
         path: PathBuf::from(r"E:\"),
         kind: PlaceKind::Drive {

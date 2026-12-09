@@ -90,6 +90,7 @@ fn settings_export_import_and_undo(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\b", vec![file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "Downloads".into(),
         path: sandbox.clone(),
         kind: PlaceKind::Folder(KnownFolder::Downloads),

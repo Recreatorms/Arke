@@ -2857,11 +2857,13 @@ mod tests {
         use crate::shell::{KnownFolder, Place, PlaceKind};
         let places = vec![
             Place {
+                drive_details: None,
                 label: "User".into(),
                 path: PathBuf::from(r"C:\home"),
                 kind: PlaceKind::Folder(KnownFolder::Profile),
             },
             Place {
+                drive_details: None,
                 label: "Desktop".into(),
                 path: PathBuf::from(r"C:\home\Desktop"),
                 kind: PlaceKind::Folder(KnownFolder::Desktop),
