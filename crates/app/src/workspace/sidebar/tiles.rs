@@ -253,7 +253,7 @@ impl Sidebar {
             .h(tile_height(large))
             .flex()
             .items_center()
-            .pl(theme::s_8())
+            .pl(self.row_padding())
             .gap(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
@@ -272,7 +272,7 @@ impl Sidebar {
                     .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
             })
             .child(glyph)
-            .child(div().min_w_0().flex_1().opacity(self.label_opacity.get()).child(name))
+            .when(self.label_opacity.get() > 0., |d| d.child(div().min_w_0().flex_1().opacity(self.label_opacity.get()).child(name)))
             .with_file_drop(Workspace::favorite_drop_place(path, true, ix, self.workspace.clone()), cx)
             // Drag to reorder (live, see `tile_drag_shell`) or onto the list below.
             .on_drag(dragged, move |dragged, grab, _, cx| {

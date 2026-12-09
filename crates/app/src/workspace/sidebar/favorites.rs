@@ -484,7 +484,7 @@ impl Sidebar {
             .flex_none()
             .items_center()
             .gap(theme::s_8())
-            .pl(theme::s_8())
+            .pl(self.row_padding())
             .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
@@ -499,14 +499,14 @@ impl Sidebar {
                     .flex_none()
                     .text_color(theme::text_muted()),
             )
-            .child(
+            .when(self.label_opacity.get() > 0., |d| d.child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .opacity(self.label_opacity.get())
                     .child(t!("recycle.title").into_owned()),
-            )
+            ))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 let kind = super::super::pages::PageKind::Recycle;
                 if !this.ctrl_clicked_page(kind, e.modifiers(), window, cx) {

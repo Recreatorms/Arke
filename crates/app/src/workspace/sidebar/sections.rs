@@ -22,6 +22,15 @@ use crate::workspace::arrange;
 use crate::workspace::sidebar_keys::NavRow;
 
 impl Sidebar {
+    pub(in crate::workspace) fn row_padding(&self) -> gpui::Pixels {
+        row_padding(self.label_opacity.get())
+    }
+
+    pub(in crate::workspace) fn rail_gutter(&self, expanded: gpui::Pixels) -> gpui::Pixels {
+        let compact = (theme::rail_w() - theme::h_row_side()) / 2.;
+        compact + (expanded - compact) * self.label_opacity.get()
+    }
+
     pub(in crate::workspace) fn compact(&self) -> bool {
         theme::sidebar_collapsed() && !self.peek.is_open()
     }
@@ -177,6 +186,11 @@ impl Sidebar {
 
 /// Section heading: its icon, then its title, a row as tall as the sidebar's rows in every
 /// density. `id` names the icon's debug selector (`{id}-icon`).
+fn row_padding(progress: f32) -> gpui::Pixels {
+    let compact = (theme::h_row_side() - theme::icon()) / 2.;
+    compact + (theme::s_8() - compact) * progress
+}
+
 pub(super) fn section_label(
     id: &'static str,
     icon: Icon,
@@ -191,7 +205,7 @@ pub(super) fn section_label(
         .flex()
         .items_center()
         .gap(theme::s_8())
-        .px(theme::s_8())
+        .px(row_padding(progress))
         // Section heading (like Files): item size, semibold and full ink, so the groups read as
         // headings rather than captions; the weight alone sets them apart from the items. The
         // icon is plain and muted, so it marks the group without competing with the colored

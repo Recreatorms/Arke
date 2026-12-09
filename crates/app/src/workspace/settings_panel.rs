@@ -350,6 +350,7 @@ impl super::sidebar::Sidebar {
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let open = self.props.settings_open;
+        let gutter = self.rail_gutter(theme::s_12());
         div()
             .id("open-settings")
             .debug_selector(|| "open-settings".to_owned())
@@ -358,11 +359,9 @@ impl super::sidebar::Sidebar {
             .flex_none()
             .h(theme::h_row_side())
             // The places and tabs' left edge, so its icon and text line up with theirs (#686).
-            .ml(theme::s_12())
-            .mr(theme::s_8())
-            // Its bottom lines up with the paper's.
-            .mb(theme::paper_gap())
-            .pl(theme::s_8())
+            .mx(gutter)
+            .mb(gutter)
+            .pl(self.row_padding())
             .flex()
             .items_center()
             .gap(theme::s_8())

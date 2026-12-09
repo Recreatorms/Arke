@@ -2149,6 +2149,14 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
             cx.debug_bounds("open-settings").unwrap().origin,
         )
     };
+    let check_settings = |cx: &mut VisualTestContext| {
+        let sidebar = cx.debug_bounds("sidebar-column").unwrap();
+        let button = cx.debug_bounds("open-settings").unwrap();
+        let left = button.left() - sidebar.left();
+        assert_eq!(sidebar.right() - button.right(), left);
+        assert_eq!(sidebar.bottom() - button.bottom(), left);
+    };
+    check_settings(cx);
     let initial = anchors(cx);
     cx.simulate_keystrokes("ctrl-b");
     advance(cx, 0);
@@ -2166,9 +2174,23 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     advance(cx, 100);
     assert_eq!(width(cx), crate::theme::rail_w());
     assert_eq!(anchors(cx), initial);
+    check_settings(cx);
     let rail = cx.debug_bounds("sidebar-column").unwrap();
     let home = cx.debug_bounds("open-home").unwrap();
     assert!(home.left() > rail.left() && home.right() < rail.right());
+    assert_eq!(home.size.width, home.size.height);
+    assert_eq!(home.center().x, rail.center().x);
+    change(cx, |s| s.tab_layout = crate::settings::TabLayout::Vertical);
+    let tab = cx.debug_bounds("tab-0").unwrap();
+    assert_eq!(tab.size.width, tab.size.height);
+    assert_eq!(tab.center().x, rail.center().x);
+    assert!(cx.debug_bounds("tab-title-0").is_none());
+    assert!(cx.debug_bounds("compact-tabs-menu").is_some());
+    assert!(cx.debug_bounds("active-folder-title").is_some());
+    change(cx, |s| {
+        s.tab_layout = crate::settings::TabLayout::Horizontal
+    });
+    assert!(cx.debug_bounds("active-folder-title").is_none());
     let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
     let pen = cx.debug_bounds("edit-layout").unwrap();
     assert!(toggle.left() >= rail.right());
@@ -2260,6 +2282,27 @@ fn this_pc_navigation_and_tab_preferences(cx: &mut TestAppContext) {
             mode == BrowseLayout::Details
         );
     }
+    change(cx, |s| {
+        s.computer_view = BrowseLayout::Content;
+        s.preview_pane = false;
+    });
+    let row = cx.debug_bounds("home-drive-0").unwrap();
+    let meter = cx.debug_bounds("pc-content-usage").unwrap();
+    assert!(row.right() - meter.right() <= crate::theme::s_8() + gpui::px(1.));
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-alt-b");
+    cx.run_until_parked();
+    assert!(settings(cx).preview_pane);
+    assert!(cx.debug_bounds("pc-preview-root").is_some());
+    let preview = cx.debug_bounds("pc-drive-preview").unwrap();
+    let meter = cx.debug_bounds("pc-content-usage").unwrap();
+    assert!(meter.right() <= preview.left());
+    let toggle = cx.debug_bounds("toggle-preview").unwrap().center();
+    cx.simulate_click(toggle, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!settings(cx).preview_pane);
+    change(cx, |s| s.computer_view = BrowseLayout::Tiles);
     let folder_mode = view.update(cx, |v, _| v.view_mode);
     let pc = cx.debug_bounds("pc-drive-surface").unwrap().center();
     for (delta, expected) in [

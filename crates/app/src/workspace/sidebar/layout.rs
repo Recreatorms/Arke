@@ -400,16 +400,17 @@ impl Sidebar {
                 layout,
                 super::super::tabmove::AreaPart::ListHead,
             ))
-            .on_mouse_down(
-                MouseButton::Right,
-                self.on_window(|this, e: &MouseDownEvent, _, cx| {
-                    let items = Workspace::tabs_heading_menu(cx);
-                    this.open_sidebar_menu(e.position, items, cx);
-                }),
-            )
+            .on_mouse_down(MouseButton::Right, self.on_window(Workspace::open_tabs_context))
             .map(|d| match self.pin_drop_zone() {
                 // Dragging an unpinned tab: the heading turns into the pin zone.
                 Some(zone) => d.child(zone.flex_1().min_w_0()),
+                None if self.compact() => d.justify_center().child(
+                    crate::components::IconButton::new("compact-tabs-menu", Icon::TabsSide, t!("tabs.all"))
+                        .size(crate::components::IconButtonSize::Compact).tooltip(crate::workspace::tooltip(t!("tabs.all").into_owned())).into_div().on_click(self.on_window(|ws, e: &gpui::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            let items = ws.compact_tabs_menu(cx);
+                            ws.open_sidebar_menu(e.position(), items, cx);
+                        }))),
                 None => d
                     // The saved workspace this window shows, muted after the heading (#269). The
                     // line above is the split between the places and the tabs, so no rule here.
@@ -444,9 +445,22 @@ impl Sidebar {
                 expanded: None,
                 // Nothing to open: the tabs are the rows under it, reached with the mouse or
                 // Ctrl+Tab.
-                open: Rc::new(|_, _, _| {}),
+                open: Rc::new(|ws, window, cx| {
+                    let sidebar = ws.sidebar.read(cx);
+                    if sidebar.compact() {
+                        let position = sidebar
+                            .keys
+                            .drawn_at(&SharedString::from("section-tabs-header"))
+                            .map_or_else(
+                                || window.mouse_position(),
+                                |b| gpui::point(b.left(), b.bottom()),
+                            );
+                        let items = ws.compact_tabs_menu(cx);
+                        ws.open_sidebar_menu(position, items, cx);
+                    }
+                }),
                 expand: None,
-                menu: Some(Rc::new(|_, cx| Workspace::tabs_heading_menu(cx))),
+                menu: Some(Rc::new(|ws, cx| ws.tabs_heading_menu(cx))),
                 pin: None,
                 section: Some(Item::Tabs),
             },
@@ -566,7 +580,7 @@ impl Sidebar {
         // while the places don't fit.
         .child(
             crate::scrollbar::scrollbar(self.places_scroll.clone(), Rc::clone(&self.places_bar))
-                .right(px(2.) - theme::s_8()),
+                .right(px(2.) - self.rail_gutter(theme::s_8())),
         );
         let keys_here = self.keys.focused.get();
         let sidebar = div().id("sidebar");
@@ -599,8 +613,8 @@ impl Sidebar {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .pl(theme::s_12())
-            .pr(theme::s_8())
+            .pl(self.rail_gutter(theme::s_12()))
+            .pr(self.rail_gutter(theme::s_8()))
             .pb(theme::s_8())
             .gap(theme::s_2())
             // A right click that no row, tab or heading takes (the space below the tabs, between
@@ -643,6 +657,7 @@ impl Sidebar {
                         .flex_col()
                         .gap(theme::s_2())
                         // Dropping in the gaps between tabs moves the tab to the end.
+                        .when(self.compact(), |d| d.on_mouse_down(MouseButton::Right, self.on_window(Workspace::open_tabs_context)))
                         .on_drop(self.on_window(Workspace::drop_tab_at_end)),
                     rows,
                     &self.tabs_scroll,
@@ -668,7 +683,7 @@ impl Sidebar {
                         self.tabs_scroll.clone(),
                         Rc::clone(&self.tabs_bar),
                     )
-                    .right(px(2.) - theme::s_8()),
+                    .right(px(2.) - self.rail_gutter(theme::s_8())),
                 ),
             )
         };
@@ -685,6 +700,12 @@ impl Sidebar {
                 ))
                 .when(runs.below_drawn, |d| d.flex_none().h(theme::s_12()))
                 .when(!runs.below_drawn, |d| d.flex_1().min_h(theme::s_32()))
+                .when(self.compact(), |d| {
+                    d.on_mouse_down(
+                        MouseButton::Right,
+                        self.on_window(Workspace::open_tabs_context),
+                    )
+                })
                 .on_drop(self.on_window(Workspace::drop_tab_at_end)),
         );
         if !runs.below_drawn {
@@ -717,7 +738,7 @@ impl Sidebar {
                     self.places_below_scroll.clone(),
                     Rc::clone(&self.places_below_bar),
                 )
-                .right(px(2.) - theme::s_8()),
+                .right(px(2.) - self.rail_gutter(theme::s_8())),
             ),
         );
         sidebar.child(div().debug_selector(|| "sidebar-space".to_owned()).flex_1())

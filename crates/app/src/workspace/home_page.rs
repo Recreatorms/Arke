@@ -73,11 +73,11 @@ impl super::sidebar::Sidebar {
                 d.mt(lead)
                     // The places and tabs' left edge, so its icon and text line up with theirs
                     // (#686).
-                    .ml(theme::s_12())
-                    .mr(theme::s_8())
+                    .ml(self.rail_gutter(theme::s_12()))
+                    .mr(self.rail_gutter(theme::s_8()))
                     .mb(theme::s_4())
             })
-            .pl(theme::s_8())
+            .pl(self.row_padding())
             .flex()
             .items_center()
             .gap(theme::s_8())

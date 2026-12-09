@@ -123,6 +123,7 @@ pub(super) enum SidebarAction {
     /// The tabs go to the sidebar, from a tab's menu with the tabs in the title bar (the strip's
     /// own row has a button for it).
     TabsToSide,
+    TabsToTop,
     /// Windows "Map network drive" dialog.
     MapDrive,
     ToggleSection(crate::settings::SidebarSection),

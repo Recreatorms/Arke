@@ -361,11 +361,12 @@ impl Workspace {
         if self.tabs.get(from).is_none_or(|t| t.pinned) {
             return None;
         }
-        Some(pin_zone(cx.listener(
-            |this, dragged: &DraggedTab, _, cx| {
+        Some(pin_zone(
+            false,
+            cx.listener(|this, dragged: &DraggedTab, _, cx| {
                 this.drop_tab_to_pin(dragged, cx);
-            },
-        )))
+            }),
+        ))
     }
 
     /// A tab dropped on the pin zone: pins it (at the end of the pinned group).
@@ -382,6 +383,7 @@ impl Workspace {
 /// The drop zone that pins a dragged tab (`on_drop` pins it), in place of the Tabs heading or
 /// floating under the strip on top.
 fn pin_zone(
+    compact: bool,
     on_drop: impl Fn(&DraggedTab, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     div()
@@ -393,6 +395,7 @@ fn pin_zone(
         .items_center()
         .gap(theme::s_8())
         .px(theme::s_8())
+        .when(compact, |d| d.px(gpui::px(0.)).justify_center())
         .rounded(theme::r_8())
         .border_1()
         .border_dashed()
@@ -406,13 +409,15 @@ fn pin_zone(
                 .flex_none()
                 .text_color(theme::signal()),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(t!("sidebar.drop_to_pin_tab").into_owned()),
-        )
+        .when(!compact, |d| {
+            d.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(t!("sidebar.drop_to_pin_tab").into_owned()),
+            )
+        })
         .drag_over::<DraggedTab>(|s, _, _, _| s.border_color(theme::signal()))
         .on_drop(on_drop)
 }
@@ -446,11 +451,12 @@ impl Sidebar {
         if tabs.rows.get(from).is_none_or(|t| t.pinned) {
             return None;
         }
-        Some(pin_zone(self.on_window(
-            |this, dragged: &DraggedTab, _, cx| {
+        Some(pin_zone(
+            self.compact(),
+            self.on_window(|this, dragged: &DraggedTab, _, cx| {
                 this.drop_tab_to_pin(dragged, cx);
-            },
-        )))
+            }),
+        ))
     }
 
     /// Wraps a tab: reports drag bounds, slides recently moved tabs from their old position, and

@@ -386,8 +386,8 @@ impl Sidebar {
                 .flex_none()
                 .items_center()
                 .gap(theme::s_8())
-                .pl(indent + theme::s_8())
-                .pr(theme::s_8())
+                .pl(indent + self.row_padding())
+                .pr(self.row_padding())
                 .rounded(theme::r_8())
                 .cursor_pointer()
                 // Current location: neutral wash, drawn by the row once its highlight has
@@ -404,10 +404,10 @@ impl Sidebar {
                     Some(icon) => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
                     None => kind_icon(FileKind::Folder, theme::icon()),
                 } })
-                .child(match renaming {
+                .when(progress > 0. || renaming.is_some(), |d| d.child(match renaming {
                     Some(input) => crate::place_names::rename_box(input),
                     None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space)).into_any_element(),
-                })
+                }))
                 .when(progress > 0., |d| d.child(div().opacity(progress).child(Self::tree_chevron(
                     Rc::clone(&shared),
                     depth,

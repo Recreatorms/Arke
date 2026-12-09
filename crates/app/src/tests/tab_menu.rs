@@ -398,3 +398,60 @@ fn the_vertical_list_holds_nothing(cx: &mut TestAppContext) {
         "no held width came out of the vertical list"
     );
 }
+
+#[gpui::test]
+fn compact_vertical_tabs_context_commands(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, &[r"C:\work"]);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |s| {
+                    s.tab_layout = TabLayout::Vertical;
+                    s.new_tab = crate::settings::NewTabAction::ThisPc;
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let mark =
+        |cx: &mut VisualTestContext| cx.debug_bounds("arke-sidebar-mark").unwrap().center().x;
+    let home = cx.debug_bounds("open-home").unwrap();
+    assert_eq!(
+        mark(cx),
+        home.left() + crate::theme::s_8() + crate::theme::icon() / 2.
+    );
+    cx.simulate_keystrokes("ctrl-b");
+    cx.run_until_parked();
+    assert_eq!(mark(cx), cx.debug_bounds("open-home").unwrap().center().x);
+
+    let new_tab = t!("sidebar.new_tab");
+    let to_top = t!("sidebar.tabs_to_top");
+    let workspaces = t!("workspaces.title");
+    for (selector, action) in [
+        ("tabs-header", &new_tab),
+        ("tab-0", &workspaces),
+        ("tab-list-end", &to_top),
+    ] {
+        side_menus::right_click(cx, selector);
+        let labels = side_menus::labels(cx).expect("tab context menu");
+        for expected in [&new_tab, &to_top, &workspaces] {
+            assert_eq!(
+                labels
+                    .iter()
+                    .filter(|l| l.as_str() == expected.as_ref())
+                    .count(),
+                1
+            );
+        }
+        side_menus::pick(cx, action);
+        if action == &new_tab {
+            assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+        } else if action == &workspaces {
+            assert!(super::tabs::workspaces_panel_shown(cx));
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+        }
+    }
+    assert_eq!(settings(cx).tab_layout, TabLayout::Horizontal);
+}

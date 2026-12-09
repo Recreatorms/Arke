@@ -250,12 +250,14 @@ impl Workspace {
             SidebarAction::OpenCommandPalette => {
                 self.open_command_palette(&super::super::OpenCommandPalette, window, cx);
             }
-            SidebarAction::TabsToSide => {
+            act @ (SidebarAction::TabsToSide | SidebarAction::TabsToTop) => {
+                let layout = if matches!(act, SidebarAction::TabsToTop) {
+                    crate::settings::TabLayout::Horizontal
+                } else {
+                    crate::settings::TabLayout::Vertical
+                };
                 SettingsStore::global(cx).update(cx, |s, cx| {
-                    s.update(
-                        |st| st.tab_layout = crate::settings::TabLayout::Vertical,
-                        cx,
-                    );
+                    s.update(|st| st.tab_layout = layout, cx);
                 });
             }
             SidebarAction::ToggleSection(SidebarSection::Shelf) => self.toggle_shelf(cx),

@@ -1344,25 +1344,27 @@ impl Workspace {
                     cx,
                 ))
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .px(theme::s_8())
-                    .child(
-                        svg()
-                            .path(Icon::Bolt.path())
-                            .size(theme::icon())
-                            .text_color(theme::text_muted()),
-                    )
-                    .child(
-                        div()
-                            .font_weight(theme::FW_STRONG)
-                            .child(t!("whats_new.title").into_owned()),
-                    ),
-            )
+            .when(!Self::horizontal_tabs(cx), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .px(theme::s_8())
+                        .child(
+                            svg()
+                                .path(Icon::Bolt.path())
+                                .size(theme::icon())
+                                .text_color(theme::text_muted()),
+                        )
+                        .child(
+                            div()
+                                .font_weight(theme::FW_STRONG)
+                                .child(t!("whats_new.title").into_owned()),
+                        ),
+                )
+            })
             .child(super::drag_area("whats-new-drag", cx).flex_1().h_full())
             .children(Self::page_caption(window, cx));
         Some(
@@ -1373,7 +1375,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(top_bar)
+                .when(!Self::tabs_in_title(cx), |d| d.child(top_bar))
                 .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()

@@ -330,7 +330,10 @@ impl Sidebar {
             div()
                 .id("arke-sidebar-mark")
                 .debug_selector(|| "arke-sidebar-mark".into())
-                .child(crate::brand::sidebar_mark(progress))
+                .flex_none()
+                .size(theme::icon())
+                .mr(theme::s_8() * progress)
+                .child(crate::brand::sidebar_mark())
         };
         let view = self.props.view.clone()?;
         let (can_back, can_forward, can_refresh) = view.read(cx).nav_state();
@@ -380,11 +383,21 @@ impl Sidebar {
                     && !crate::layout::is_hidden(crate::layout::Item::EditLayout, s)
             });
         let mut toggle = (!compact && !pen_in_pane).then(Workspace::sidebar_toggle);
+        let spacer = || {
+            super::drag_area_of("brand", self.workspace.clone())
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .into_any_element()
+        };
+        let grouped = toggle.is_some();
         if !here
             .iter()
             .any(|(i, _)| *i == crate::layout::Item::EditLayout)
         {
-            buttons.extend(toggle.take().map(IntoElement::into_any_element));
+            if let Some(button) = toggle.take() {
+                buttons.extend([spacer(), button.into_any_element()]);
+            }
         }
         for (item, hidden) in here {
             use crate::layout::Item;
@@ -420,7 +433,9 @@ impl Sidebar {
                 if compact {
                     continue;
                 }
-                buttons.extend(toggle.take().map(IntoElement::into_any_element));
+                if let Some(button) = toggle.take() {
+                    buttons.extend([spacer(), button.into_any_element()]);
+                }
             } else if progress == 0. {
                 continue;
             }
@@ -445,16 +460,12 @@ impl Sidebar {
                 .flex()
                 .items_center()
                 .gap(theme::s_2())
-                // Same left edge as the sidebar items below.
-                .pl(theme::s_12())
+                // Use the very same outer and inner insets as the Home row.
+                .pl(self.rail_gutter(theme::s_12()) + self.row_padding())
+                .pr(theme::s_8() * progress)
                 .child(logo())
                 .children(buttons)
-                .child(
-                    super::drag_area_of("brand", self.workspace.clone())
-                        .h_full()
-                        .flex_1()
-                        .min_w_0(),
-                ),
+                .when(!grouped, |d| d.child(spacer())),
         )
     }
 

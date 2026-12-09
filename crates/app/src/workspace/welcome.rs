@@ -1591,25 +1591,27 @@ impl Workspace {
             .items_center()
             .gap(theme::s_2())
             .pr(theme::s_8())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .px(theme::s_8())
-                    .child(
-                        svg()
-                            .path(Icon::Explorer.path())
-                            .size(theme::icon())
-                            .text_color(theme::text_muted()),
-                    )
-                    .child(
-                        div()
-                            .font_weight(theme::FW_STRONG)
-                            .child(t!("onboarding.welcome").into_owned()),
-                    ),
-            )
+            .when(!Self::horizontal_tabs(cx), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .px(theme::s_8())
+                        .child(
+                            svg()
+                                .path(Icon::Explorer.path())
+                                .size(theme::icon())
+                                .text_color(theme::text_muted()),
+                        )
+                        .child(
+                            div()
+                                .font_weight(theme::FW_STRONG)
+                                .child(t!("onboarding.welcome").into_owned()),
+                        ),
+                )
+            })
             .child(super::drag_area("welcome-drag", cx).flex_1().h_full())
             .child(crate::explorer::caption_buttons(window));
         Some(
@@ -1620,7 +1622,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(top_bar)
+                .when(!Self::tabs_in_title(cx), |d| d.child(top_bar))
                 .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
