@@ -1772,6 +1772,7 @@ fn tab_goes_round_the_view_options_flyout(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     row_to(cx, &t!("view.options"));
     press(cx, "space");
+    cx.simulate_keystrokes("home");
     let first = choice(cx);
     cx.simulate_keystrokes("end");
     let last = choice(cx);
@@ -1806,7 +1807,7 @@ fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
         ),
         "the focus is on the current layout"
     );
-    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("home down");
     press(cx, "enter");
     assert_eq!(
         view.update(cx, |v, _| v.view_mode),
@@ -1817,12 +1818,12 @@ fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
         choice(cx),
         (
             "RadioButton".to_owned(),
-            t!("view.icons").into_owned(),
+            t!("menu.view_icons").into_owned(),
             "True".to_owned()
         )
     );
-    // Past Columns and Photos to the slider.
-    cx.simulate_keystrokes("down down down");
+    // Past the remaining presets, Columns and Photos to the slider.
+    cx.simulate_keystrokes("down down down down down down down down down");
     assert_eq!(
         focused(&tree(cx)),
         ("Slider".to_owned(), t!("view.icon_size").into_owned())

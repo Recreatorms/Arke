@@ -139,7 +139,7 @@ impl Workspace {
     }
 
     /// The button that collapses or expands the sidebar of window `ws`.
-    pub(super) fn sidebar_toggle(ws: gpui::WeakEntity<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(crate) fn sidebar_toggle() -> gpui::Stateful<gpui::Div> {
         let label = if theme::sidebar_collapsed() {
             t!("sidebar.expand")
         } else {
@@ -163,9 +163,7 @@ impl Workspace {
             // Below the button like Back and Forward beside it, not at the mouse (#246).
             .tooltip_below(format!("{label} (Ctrl+B)"))
             .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                let _ = ws.update(cx, |this, cx| {
-                    this.toggle_sidebar(&ToggleSidebar, window, cx);
-                });
+                window.dispatch_action(Box::new(ToggleSidebar), cx);
             })
     }
 
@@ -287,37 +285,8 @@ impl Sidebar {
             div()
                 .id("arke-sidebar-mark")
                 .debug_selector(|| "arke-sidebar-mark".into())
-                .child(crate::brand::sidebar_mark())
+                .child(crate::brand::sidebar_mark(progress))
         };
-        if progress < 0.5 {
-            // The mark stays on its usual baseline and doubles as the compact expand button.
-            let label = t!("sidebar.expand").into_owned();
-            return Some(
-                div()
-                    .w(theme::rail_w())
-                    .h(theme::h_bar())
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pl(theme::s_12())
-                    .child(
-                        div()
-                            .id("sidebar-toggle")
-                            .debug_selector(|| "sidebar-toggle".into())
-                            .a11y_button(label.clone())
-                            .aria_keyshortcuts("Ctrl+B")
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .tooltip_below(format!("{label} (Ctrl+B)"))
-                            .child(logo())
-                            .on_click(self.on_window(|ws, _: &ClickEvent, window, cx| {
-                                ws.toggle_sidebar(&ToggleSidebar, window, cx);
-                            })),
-                    ),
-            );
-        }
         let view = self.props.view.clone()?;
         let (can_back, can_forward, can_refresh) = view.read(cx).nav_state();
         // With animations off, a refresh that just landed tints the button instead (#612).
@@ -355,6 +324,23 @@ impl Sidebar {
         // Where the layout editor finds the group's buttons and the row (`layout/marks.rs`).
         let mark = |item| marks::mark(div(), Mark::Item(item));
         let mut buttons: Vec<AnyElement> = Vec::new();
+        // Keep the permanent controls together, including at the narrow end of the animation.
+        let compact_control = theme::scaled_px(22.) + theme::scaled_px(10.) * progress;
+        let pen_in_pane = !editing
+            && (!props.page_shown() || props.home_open || props.computer_open)
+            && SettingsStore::try_global(cx).is_some_and(|store| {
+                let s = &store.read(cx).settings;
+                crate::layout::nav_item_place(crate::layout::Item::EditLayout, s)
+                    == crate::settings::NavPlace::PaneBar
+                    && !crate::layout::is_hidden(crate::layout::Item::EditLayout, s)
+            });
+        let mut toggle = (!pen_in_pane).then(|| Workspace::sidebar_toggle().size(compact_control));
+        if !here
+            .iter()
+            .any(|(i, _)| *i == crate::layout::Item::EditLayout)
+        {
+            buttons.extend(toggle.take().map(IntoElement::into_any_element));
+        }
         for (item, hidden) in here {
             use crate::layout::Item;
             let el = match item {
@@ -385,6 +371,47 @@ impl Sidebar {
                     .child(crate::explorer::edit_layout_button())
                     .into_any_element(),
             };
+            if item == Item::EditLayout {
+                if let Some(toggle) = toggle.take() {
+                    // In the rail, both actions fit beside the logo, one above the other.
+                    // They return to the same horizontal row as the sidebar opens.
+                    let right = (theme::h_ctl() + theme::s_2()) * progress;
+                    let middle = (theme::h_bar() - compact_control) * 0.5;
+                    let offset = theme::s_12() * (1. - progress);
+                    buttons.push(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .w(compact_control + right)
+                            .h(theme::h_bar())
+                            .child(div().absolute().left_0().top(middle - offset).child(toggle))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(right)
+                                    .top(middle + offset)
+                                    .size(compact_control)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .overflow_hidden()
+                                    .when(hidden, |d| d.opacity(0.35))
+                                    .child(el),
+                            )
+                            .into_any_element(),
+                    );
+                    continue;
+                }
+            } else if progress == 0. {
+                continue;
+            }
+            let el = div()
+                .flex_none()
+                .w(theme::h_ctl() * progress)
+                .overflow_hidden()
+                .opacity(progress)
+                .child(el)
+                .into_any_element();
             buttons.push(if hidden {
                 div().opacity(0.35).child(el).into_any_element()
             } else {
@@ -393,7 +420,7 @@ impl Sidebar {
         }
         Some(
             marks::mark(div(), Mark::SidebarTop)
-                .w(theme::sidebar_full_width())
+                .w_full()
                 .h(theme::h_bar())
                 .flex_none()
                 .flex()
@@ -402,17 +429,12 @@ impl Sidebar {
                 // Same left edge as the sidebar items below.
                 .pl(theme::s_12())
                 .child(logo())
-                .children(buttons.into_iter().map(|button| div().opacity((2. * progress - 1.).max(0.)).child(button)))
+                .children(buttons)
                 .child(
                     super::drag_area_of("brand", self.workspace.clone())
                         .h_full()
                         .flex_1()
                         .min_w_0(),
-                )
-                .child(
-                    div()
-                        .pr(theme::s_8())
-                        .child(Workspace::sidebar_toggle(self.workspace.clone())),
                 ),
         )
     }
@@ -426,7 +448,7 @@ impl Sidebar {
         let toggle = theme::s_2() + theme::h_ctl() + theme::s_8();
         let room = theme::sidebar_full_width() - theme::s_12() - mark - toggle;
         let button = theme::h_ctl() + theme::s_2();
-        for item in [Item::EditLayout, Item::Refresh, Item::Forward] {
+        for item in [Item::Refresh, Item::Forward, Item::Back] {
             if button * here.len() as f32 <= room {
                 break;
             }

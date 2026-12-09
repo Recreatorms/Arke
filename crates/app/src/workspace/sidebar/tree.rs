@@ -356,6 +356,10 @@ impl Sidebar {
         };
         // A drive: what the number on the right is, as File Explorer's navigation pane tells.
         let space_tip = space.as_ref().map(|s| s.bytes);
+        let progress = self.label_opacity.get();
+        let compact_letter = (depth == 0 && progress < 0.5)
+            .then(|| crate::place_names::drive_letter(path))
+            .flatten();
         let indent = tree_indent() * depth as f32 * self.label_opacity.get();
         let key = tree_key(favorite, depth, path);
         if !here
@@ -381,8 +385,8 @@ impl Sidebar {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(theme::s_4())
-                .pl(indent + theme::s_4())
+                .gap(theme::s_8())
+                .pl(indent + theme::s_8())
                 .pr(theme::s_8())
                 .rounded(theme::r_8())
                 .cursor_pointer()
@@ -394,7 +398,17 @@ impl Sidebar {
                         .child(glide.mark(row_look()))
                 })
                 .when(!here, |d| d.hover(|s| s.bg(theme::wash())))
-                .child(Self::tree_chevron(
+                .child(if let Some(letter) = compact_letter {
+                    div().flex_none().text_size(theme::fs_12()).child(format!("{letter}:")).into_any_element()
+                } else { match icon {
+                    Some(icon) => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
+                    None => kind_icon(FileKind::Folder, theme::icon()),
+                } })
+                .child(match renaming {
+                    Some(input) => crate::place_names::rename_box(input),
+                    None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space)).into_any_element(),
+                })
+                .when(progress > 0., |d| d.child(div().opacity(progress).child(Self::tree_chevron(
                     Rc::clone(&shared),
                     depth,
                     favorite,
@@ -402,15 +416,7 @@ impl Sidebar {
                     leaf,
                     cue,
                     cx,
-                ))
-                .child(match icon {
-                    Some(icon) => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
-                    None => kind_icon(FileKind::Folder, theme::icon()),
-                })
-                .child(match renaming {
-                    Some(input) => crate::place_names::rename_box(input),
-                    None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space)).into_any_element(),
-                })
+                ))))
                 // A favorite's own row takes drops where it is drawn in the list
                 // (`Self::pin_list_row`), which knows its place there.
                 .when(!(favorite && depth == 0), |d| {

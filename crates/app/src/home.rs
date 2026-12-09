@@ -441,6 +441,7 @@ fn card_label(label: CardName) -> AnyElement {
 
 pub(crate) struct HomePage {
     pub(crate) computer: bool,
+    pub(crate) computer_view: crate::settings::BrowseLayout,
     shell: Arc<dyn Shell>,
     /// `None` while loading
     recent: Option<Vec<RecentFile>>,
@@ -628,6 +629,7 @@ impl HomePage {
         let searched = cx.subscribe_in(&search, window, Self::on_search);
         let mut this = Self {
             computer: false,
+            computer_view: SettingsStore::global(cx).read(cx).settings.computer_view,
             shell,
             recent: None,
             show_recent: true,
@@ -1269,6 +1271,7 @@ impl HomePage {
     /// with free space.
     fn drive_header() -> gpui::Div {
         div()
+            .debug_selector(|| "pc-table-header".to_owned())
             .w_full()
             .h(theme::h_row_side())
             .px(theme::s_8())
@@ -1293,6 +1296,7 @@ impl HomePage {
     }
 
     fn place_card(
+        &self,
         id: (&'static str, usize),
         selected: bool,
         icon: Icon,
@@ -1331,16 +1335,41 @@ impl HomePage {
                 1. - free as f32 / total as f32
             }
         });
+        let view = self.computer_view;
+        use crate::settings::BrowseLayout;
         let drive = id.0 == "home-drive";
+        let icons = match (drive, view) {
+            (true, BrowseLayout::Icons(size)) => Some(size.tile()),
+            _ => None,
+        };
+        let row = drive
+            && matches!(
+                view,
+                BrowseLayout::Details | BrowseLayout::Content | BrowseLayout::List
+            );
         let card = div()
             .id(id)
             .a11y_lazy(gpui::Role::Button, || {
                 crate::a11y::item_label(&text, &[detail.as_deref().unwrap_or_default()])
             })
-            .when(drive, |d| {
-                d.w_full().h(theme::h_row_side()).px(theme::s_8())
+            .when(row, |d| {
+                d.when(view == BrowseLayout::List, |d| d.w(theme::scaled_px(210.)))
+                    .when(view != BrowseLayout::List, |d| d.w_full())
+                    .h(if view == BrowseLayout::Content {
+                        theme::scaled_px(64.)
+                    } else {
+                        theme::h_row()
+                    })
+                    .px(theme::s_8())
             })
-            .when(!drive, |d| {
+            .when_some(icons, |d, tile| {
+                d.w(tile.w)
+                    .h(tile.h)
+                    .flex_col()
+                    .justify_center()
+                    .text_center()
+            })
+            .when(!row && icons.is_none(), |d| {
                 d.w(place_w())
                     .h(place_h())
                     .px(theme::s_16())
@@ -1357,10 +1386,39 @@ impl HomePage {
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
             .child(crate::assets::tinted(
                 icon,
-                if drive { theme::icon() } else { card_icon() },
+                if let Some(tile) = icons {
+                    tile.icon
+                } else if row && view != BrowseLayout::Content {
+                    theme::icon()
+                } else {
+                    card_icon()
+                },
                 theme::text_muted(),
             ));
-        let card = if drive {
+        let card = if icons.is_some() {
+            card.child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .line_clamp(2)
+                    .child(card_label(label)),
+            )
+        } else if drive && view == BrowseLayout::Content {
+            card.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::s_4())
+                    .child(card_label(label))
+                    .children(
+                        detail.map(|s| div().truncate().text_color(theme::text_muted()).child(s)),
+                    ),
+            )
+        } else if drive && view == BrowseLayout::List {
+            card.child(div().flex_1().min_w_0().truncate().child(card_label(label)))
+        } else if drive && view == BrowseLayout::Details {
             let bytes = |n: Option<u64>| n.map_or_else(|| "—".to_owned(), format_size);
             card.child(div().flex_1().min_w_0().truncate().child(card_label(label)))
                 .child(
@@ -1818,6 +1876,7 @@ impl Render for HomePage {
             .settings
             .is_hidden(SidebarSection::Network);
         let places = Arc::clone(&self.places);
+        let drive_view = self.computer_view;
         let mut drives: Vec<AnyElement> = places
             .iter()
             .filter(|_| self.computer)
@@ -1826,7 +1885,7 @@ impl Render for HomePage {
             .map(|(ix, (p, space))| {
                 let id = ("home-drive", ix);
                 let path = p.path.clone();
-                let card = Self::place_card(
+                let card = self.place_card(
                     id,
                     self.card_picked(id),
                     Icon::Drive,
@@ -1853,7 +1912,7 @@ impl Render for HomePage {
             .collect();
         if !self.computer && !SettingsStore::global(cx).read(cx).settings.recycle_pinned {
             let id = ("home-recycle", 0);
-            let card = Self::place_card(
+            let card = self.place_card(
                 id,
                 self.card_picked(id),
                 Icon::Trash,
@@ -1914,7 +1973,7 @@ impl Render for HomePage {
                     && crate::place_names::drive_letter(&path).is_none())
                 .then(|| path.display().to_string());
                 let id = ("home-net", ix);
-                let card = Self::place_card(
+                let card = self.place_card(
                     id,
                     self.card_picked(id),
                     Icon::NetDrive,
@@ -1984,16 +2043,15 @@ impl Render for HomePage {
             .child(
                 div()
                     .w_full()
-                    .px(theme::s_16())
+                    .px(if self.computer { theme::list_inset() } else { theme::s_16() })
                     // The first section's own top space is enough below the path bar.
                     .pt(theme::s_4())
                     .pb(theme::s_32())
                     .flex()
-                    .justify_center()
+                    .items_start()
                     .child(
                         div()
                             .w_full()
-
                             .flex()
                             .flex_col()
                             // No heading: the path bar above the page already says "Home" (#479).
@@ -2002,8 +2060,9 @@ impl Render for HomePage {
                                     .child(cards(quick))
                             })
                             .when(self.computer || !drives.is_empty(), |d| d
-                                .when(self.computer, |d| d.child(Self::drive_header()))
-                                .child(if self.computer { div().flex().flex_col().children(drives) } else { cards(drives) }))
+                                .when(self.computer && drive_view == crate::settings::BrowseLayout::Tiles, |d| d.child(Self::section(t!("home.drives"))))
+                                .when(self.computer && drive_view == crate::settings::BrowseLayout::Details, |d| d.child(Self::drive_header()))
+                                .child(if self.computer && matches!(drive_view, crate::settings::BrowseLayout::Content | crate::settings::BrowseLayout::Details) { div().flex().flex_col().children(drives) } else if self.computer && drive_view != crate::settings::BrowseLayout::Tiles { div().flex().flex_wrap().children(drives) } else { cards(drives) }))
                             .when(has_net, |d| {
                                 d.child(Self::section(t!("home.network"))).child(cards(net))
                             })

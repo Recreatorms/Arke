@@ -973,7 +973,8 @@ impl Sidebar {
     fn panel_contents(&self, width: Pixels, progress: f32, cx: &mut Context<Self>) -> Div {
         self.label_opacity.set(progress);
         let rows = div()
-            .w(theme::sidebar_full_width())
+            .w(width)
+            .min_w_0()
             .h_full()
             .flex()
             .flex_col()

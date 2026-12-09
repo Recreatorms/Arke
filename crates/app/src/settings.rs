@@ -205,6 +205,51 @@ pub(crate) enum TabStripPlace {
     TitleBar,
 }
 
+/// Layouts shared by folders and This PC. Old drive-view names keep their serialized form.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BrowseLayout {
+    Icons(IconSize),
+    Content,
+    Details,
+    List,
+    #[default]
+    Tiles,
+}
+
+impl BrowseLayout {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Icons(IconSize::EXTRA_LARGE),
+        Self::Icons(IconSize::LARGE),
+        Self::Icons(IconSize::MEDIUM),
+        Self::Icons(IconSize::SMALL),
+        Self::List,
+        Self::Details,
+        Self::Tiles,
+        Self::Content,
+    ];
+
+    pub(crate) const fn mode(self) -> ViewMode {
+        match self {
+            Self::Icons(_) => ViewMode::Icons,
+            Self::Details => ViewMode::Details,
+            Self::List => ViewMode::List,
+            Self::Tiles => ViewMode::Tiles,
+            Self::Content => ViewMode::Content,
+        }
+    }
+
+    pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Icons(size) => size.label(),
+            Self::Details => rust_i18n::t!("menu.view_details"),
+            Self::List => rust_i18n::t!("settings.list"),
+            Self::Tiles => rust_i18n::t!("computer.tiles"),
+            Self::Content => rust_i18n::t!("view.content"),
+        }
+    }
+}
+
 /// What Ctrl+T and the New tab buttons do (#90).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -864,6 +909,7 @@ pub(crate) struct Settings {
     pub(crate) one_tab_per_folder: bool,
     /// What Ctrl+T does (#90).
     pub(crate) new_tab: NewTabAction,
+    pub(crate) computer_view: BrowseLayout,
     /// What closing the last tab does (#253, #255).
     pub(crate) last_tab: LastTabAction,
     pub(crate) density: Density,
@@ -1200,6 +1246,7 @@ impl Default for Settings {
             tab_strip_place: TabStripPlace::default(),
             one_tab_per_folder: true,
             new_tab: NewTabAction::default(),
+            computer_view: BrowseLayout::default(),
             last_tab: LastTabAction::default(),
             density: Density::default(),
             preview_pane: false,

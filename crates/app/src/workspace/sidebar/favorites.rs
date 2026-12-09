@@ -301,7 +301,7 @@ impl Sidebar {
                     .is_none_or(|m| m.area == PinArea::List && m.ix == end);
             pinned_rows.push(
                 div()
-                    .id("recycle-drop")
+                    .id("recycle-drop").w_full()
                     .debug_selector(|| "recycle-drop".to_owned())
                     .relative()
                     .child(self.render_recycle_row(cx))
@@ -475,7 +475,7 @@ impl Sidebar {
         ];
         let row_menu = menu.clone();
         let row = div()
-            .id("open-recycle")
+            .id("open-recycle").w_full()
             .debug_selector(|| "open-recycle".to_owned())
             .a11y(gpui::Role::TreeItem, t!("recycle.title"))
             .aria_selected(open)
@@ -483,8 +483,8 @@ impl Sidebar {
             .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_4())
-            .pl(theme::s_4())
+            .gap(theme::s_8())
+            .pl(theme::s_8())
             .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
@@ -492,11 +492,9 @@ impl Sidebar {
             .relative()
             .when(open, |d| d.bg(theme::selection()))
             .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
-            // Same width as a tree chevron, so the icon lines up with the folders above.
-            .child(div().size(theme::s_20()).flex_none())
             .child(
                 svg()
-                    .path(Icon::Trash.path())
+                    .path(Icon::Trash.path()).debug_selector(|| "sidebar-trash-icon".to_owned())
                     .size(theme::icon())
                     .flex_none()
                     .text_color(theme::text_muted()),
@@ -506,7 +504,7 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .pl(theme::s_4())
+                    .opacity(self.label_opacity.get())
                     .child(t!("recycle.title").into_owned()),
             )
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {

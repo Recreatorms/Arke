@@ -22,6 +22,9 @@ use crate::theme;
 pub(in crate::workspace) enum DefaultView {
     Details,
     Icons(IconSize),
+    List,
+    Tiles,
+    Content,
     Columns,
     /// The photo wall (#289), its pictures at the icon size's width.
     Photos,
@@ -32,6 +35,9 @@ impl DefaultView {
     /// hand) matches no option.
     pub(in crate::workspace) const fn of(s: &Settings) -> Self {
         match s.default_view {
+            ViewMode::List => Self::List,
+            ViewMode::Tiles => Self::Tiles,
+            ViewMode::Content => Self::Content,
             ViewMode::Details => Self::Details,
             ViewMode::Icons => Self::Icons(s.default_icon_size),
             ViewMode::Columns => Self::Columns,
@@ -43,6 +49,9 @@ impl DefaultView {
     /// back when icons are picked again.
     pub(in crate::workspace) const fn store(self, s: &mut Settings) {
         match self {
+            Self::List => s.default_view = ViewMode::List,
+            Self::Tiles => s.default_view = ViewMode::Tiles,
+            Self::Content => s.default_view = ViewMode::Content,
             Self::Details => s.default_view = ViewMode::Details,
             Self::Icons(size) => {
                 s.default_view = ViewMode::Icons;
@@ -55,7 +64,7 @@ impl DefaultView {
 }
 
 /// The views a folder can open in.
-pub(super) fn default_view_options() -> [(DefaultView, Cow<'static, str>); 7] {
+pub(super) fn default_view_options() -> [(DefaultView, Cow<'static, str>); 10] {
     [
         (DefaultView::Details, t!("settings.view_details")),
         (
@@ -74,6 +83,9 @@ pub(super) fn default_view_options() -> [(DefaultView, Cow<'static, str>); 7] {
             DefaultView::Icons(IconSize::SMALL),
             t!("menu.view_icons_small"),
         ),
+        (DefaultView::List, t!("settings.list")),
+        (DefaultView::Tiles, t!("computer.tiles")),
+        (DefaultView::Content, t!("view.content")),
         (DefaultView::Columns, t!("settings.view_columns")),
         (DefaultView::Photos, t!("settings.view_photos")),
     ]

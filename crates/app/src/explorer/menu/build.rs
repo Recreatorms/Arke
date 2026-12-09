@@ -401,38 +401,62 @@ impl Explorer {
         let mode = self.view_mode;
         let label = t!("menu.view");
         let access = own_access("view", &label, None);
+        use super::super::IconSize;
+        use crate::settings::BrowseLayout;
+        let mut views = Vec::new();
+        for layout in BrowseLayout::ALL {
+            let (key, keys) = match layout {
+                BrowseLayout::Details => ("view_details", Some("Ctrl+Shift+6")),
+                BrowseLayout::Icons(IconSize::EXTRA_LARGE) => {
+                    ("view_icons_xl", Some("Ctrl+Shift+1"))
+                }
+                BrowseLayout::Icons(IconSize::LARGE) => ("view_icons", Some("Ctrl+Shift+2")),
+                BrowseLayout::Icons(IconSize::MEDIUM) => {
+                    ("view_icons_medium", Some("Ctrl+Shift+3"))
+                }
+                BrowseLayout::Icons(_) => ("view_icons_small", Some("Ctrl+Shift+4")),
+                BrowseLayout::List => ("view_list", None),
+                BrowseLayout::Tiles => ("view_tiles", None),
+                BrowseLayout::Content => ("view_content", None),
+            };
+            let checked = layout.mode() == mode
+                && match layout {
+                    BrowseLayout::Icons(size) => size == self.icons.size,
+                    _ => true,
+                };
+            let command = if layout == BrowseLayout::Details {
+                C::ViewDetails
+            } else {
+                C::ViewPreset(layout)
+            };
+            views.push(checked_item(
+                lab(key, layout.label()),
+                keys,
+                command,
+                checked,
+            ));
+        }
+        views.extend([
+            checked_item(
+                lab("view_columns", t!("settings.view_columns")),
+                None,
+                C::ViewColumns,
+                mode == ViewMode::Columns,
+            ),
+            checked_item(
+                lab("view_photos", t!("view.photos")),
+                Some("Ctrl+Shift+9"),
+                C::ViewPhotos,
+                mode == ViewMode::Photos,
+            ),
+        ]);
         MenuEntry::Submenu {
             label: label.into(),
             access,
             enabled: true,
             icon: None,
             glyph: None,
-            children: vec![
-                checked_item(
-                    lab("view_details", t!("menu.view_details")),
-                    Some("Ctrl+Shift+6"),
-                    C::ViewDetails,
-                    mode == ViewMode::Details,
-                ),
-                checked_item(
-                    lab("view_icons", t!("view.icons")),
-                    None,
-                    C::ViewIcons,
-                    mode == ViewMode::Icons,
-                ),
-                checked_item(
-                    lab("view_columns", t!("settings.view_columns")),
-                    None,
-                    C::ViewColumns,
-                    mode == ViewMode::Columns,
-                ),
-                checked_item(
-                    lab("view_photos", t!("view.photos")),
-                    Some("Ctrl+Shift+9"),
-                    C::ViewPhotos,
-                    mode == ViewMode::Photos,
-                ),
-            ],
+            children: views,
             shell: false,
             lazy: None,
             key: Some("view"),
@@ -1083,8 +1107,8 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             C::Properties => Some("properties"),
             C::SetBackground => Some("set_background"),
             C::ImportSettings => Some("import_settings"),
-            C::ViewDetails
-            | C::ViewIcons
+            C::ViewPreset(_)
+            | C::ViewDetails
             | C::ViewColumns
             | C::ViewPhotos
             | C::SortBy(_)

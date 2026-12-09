@@ -101,7 +101,7 @@ impl Sidebar {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .child(section_label(id, section_icon(section), title))
+                    .child(section_label(id, section_icon(section), title, self.label_opacity.get()))
                     .child(
                         div().id((id, 0usize)).debug_selector(move || format!("{id}-fold"))
                             .when(section == SidebarSection::ThisPc, |d| d.on_click(cx.listener(move |s, _: &ClickEvent, _, cx| { cx.stop_propagation(); s.toggle_section(section, cx); })))
@@ -113,10 +113,10 @@ impl Sidebar {
                             .when(!collapsed, |d| {
                                 d.invisible().group_hover(id, gpui::Styled::visible)
                             })
-                            .child(glyph),
+                            .when(self.label_opacity.get() == 0., |d| d.invisible()).child(glyph),
                     ),
             )
-            .when(!buttons.is_empty(), |d| {
+            .when(!buttons.is_empty() && self.label_opacity.get() > 0.5, |d| {
                 d.child(
                     div()
                         .flex()
@@ -176,10 +176,12 @@ pub(super) fn section_label(
     id: &'static str,
     icon: Icon,
     text: impl Into<SharedString>,
+    progress: f32,
 ) -> impl IntoElement {
     let text: SharedString = text.into();
     div()
-        .flex_none()
+        .min_w_0()
+        .overflow_hidden()
         .h(theme::h_row_side())
         .flex()
         .items_center()
@@ -200,7 +202,7 @@ pub(super) fn section_label(
                 .size(theme::icon())
                 .text_color(theme::text_muted()),
         )
-        .child(text)
+        .when(progress > 0., |d| d.child(div().min_w_0().truncate().opacity(progress).child(text)))
 }
 
 /// The hairline that sets a section apart from what is above it. Not part of the heading, so
@@ -272,7 +274,11 @@ fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
 /// where it can (R-2), then the menu of the sidebar's empty space, so a hidden section can be
 /// brought back from any heading (#465).
 pub(in crate::workspace) fn section_menu(section: SidebarSection, cx: &App) -> Vec<SidebarRow> {
-    item_menu(Item::of_section(section), cx)
+    let mut items = item_menu(Item::of_section(section), cx);
+    if section == SidebarSection::Network {
+        items.insert(0, row(t!("sidebar.add_location"), SidebarAction::MapDrive));
+    }
+    items
 }
 
 /// [`section_menu`] for any of the sidebar's sections, the tabs too.

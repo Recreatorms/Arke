@@ -59,7 +59,7 @@ fn tail_items(item: Pixels) -> usize {
 }
 
 /// Scrollbar width (subtracted when computing grid columns)
-fn scrollbar_gutter() -> gpui::Pixels {
+pub(in crate::explorer) fn scrollbar_gutter() -> gpui::Pixels {
     crate::theme::scaled_px(12.)
 }
 
@@ -714,8 +714,8 @@ impl Explorer {
                     move || format!("name:{name}")
                 })
                 .w_full()
-                .text_center()
-                .line_clamp(2)
+                .when(!self.view_mode.horizontal_items(), |d| d.text_center().line_clamp(2))
+                .when(self.view_mode.horizontal_items(), |d| d.truncate())
                 // Two lines can't fit (long name with no break points): ellipsize the second line
                 // rather than clipping the sides.
                 .text_ellipsis()
@@ -784,7 +784,7 @@ impl Explorer {
         let names = names_in(&entries, start..end);
         let cut = self.cut_flags(&names, cx);
         let flash = self.copy_flash_flags(&names, cx);
-        let images = self.media_for(&entries, start..end, true, cx);
+        let images = self.media_for(&entries, start..end, self.view_mode != ViewMode::List, cx);
         let known_folders = self.known_folders(self.current_path(), &entries, start..end, cx);
         let cursor = self.cursor;
         let shares = lists_shares(self.current_path());
@@ -836,9 +836,8 @@ impl Explorer {
                             .h(tile.h)
                             .flex_none()
                             .flex()
-                            .flex_col()
+                            .when(!self.view_mode.horizontal_items(), |d| d.flex_col().pt(theme::s_4()))
                             .items_center()
-                            .pt(theme::s_4())
                             .px(theme::s_4())
                             .gap(theme::s_4())
                             .when(entry.is_hidden(), |d| d.text_color(theme::text_subtle()))
@@ -877,7 +876,18 @@ impl Explorer {
                                     })
                                     .children(play),
                             )
-                            .child(label)
+                            .child(if self.view_mode.horizontal_items() {
+                                let mut text = div().flex_1().min_w_0().flex().flex_col().child(label);
+                                if matches!(self.view_mode, ViewMode::Content | ViewMode::Tiles) {
+                                    let mut meta = vec![arke_core::format::type_label(entry)];
+                                    if !entry.is_dir_like() { meta.push(format_size(entry.size)); }
+                                    if self.view_mode == ViewMode::Content && let Some(date) = entry.modified {
+                                        meta.push(self.services.shell.format_time(date));
+                                    }
+                                    text = text.child(div().truncate().text_size(theme::fs_12()).text_color(theme::text_muted()).child(meta.join(" · ")));
+                                }
+                                text.into_any_element()
+                            } else { label })
                             // Last: GPUI paints in order, so they cover the thumbnail (#746).
                             .children(check)
                             .children(badge)
@@ -905,7 +915,11 @@ impl Explorer {
         let side = scrollbar_gutter();
         let cols = (((width - side * 2.) / tile.w).floor() as usize).max(1);
         self.measured.grid_cols = cols;
-        self.measured.grid_left = ((width - tile.w * cols as f32) / 2.).max(px(0.));
+        self.measured.grid_left = if self.view_mode.horizontal_items() {
+            side
+        } else {
+            ((width - tile.w * cols as f32) / 2.).max(px(0.))
+        };
         if std::mem::take(&mut self.icons.recenter)
             && let Some(ix) = self.cursor
         {
@@ -1430,7 +1444,7 @@ impl Explorer {
                 ),
                 Some(_) if view_len == Some(0) => message(t!("info.loading").to_string().into()),
                 Some(_) if self.view_mode == ViewMode::Photos => self.photos_list(focused, cx),
-                Some(_) if self.view_mode == ViewMode::Icons => {
+                Some(_) if self.view_mode.grid() => {
                     self.grid_list(view_len.unwrap_or(0), focused, cx)
                 }
                 Some(_) => {

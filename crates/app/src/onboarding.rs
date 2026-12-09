@@ -285,6 +285,9 @@ impl Item {
                     t!("settings.ascending")
                 }
             )),
+            Self::View(ViewMode::List) => t!("settings.list"),
+            Self::View(ViewMode::Tiles) => t!("computer.tiles"),
+            Self::View(ViewMode::Content) => t!("view.content"),
             Self::View(ViewMode::Details) => t!("settings.view_details"),
             Self::View(ViewMode::Icons) => t!("settings.view_icons"),
             Self::View(ViewMode::Columns) => t!("settings.view_columns"),

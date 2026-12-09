@@ -89,7 +89,7 @@ impl super::sidebar::Sidebar {
                     .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
             })
             .child(crate::assets::tinted(Icon::KfHome, theme::icon(), theme::text()))
-            .child(div().opacity(self.label_opacity.get()).child(t!("home.title").into_owned()))
+            .when(self.label_opacity.get() > 0., |d| d.child(div().flex_1().min_w_0().truncate().opacity(self.label_opacity.get()).child(t!("home.title").into_owned())))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 // Home while it is shown stays: closing it would close the tab that was
                 // opened for it (#581), and File Explorer's Home doesn't toggle either.
@@ -579,6 +579,10 @@ impl Workspace {
             home.set_locations(places, &settings.net_places);
             home.set_favorites(favorites);
             home.set_names(&settings.place_names, rename);
+            if home.computer && home.computer_view != settings.computer_view {
+                home.computer_view = settings.computer_view;
+                cx.notify();
+            }
         });
     }
 
@@ -678,7 +682,7 @@ impl Workspace {
             .filter(|_| in_title)
             .map(IntoElement::into_any_element);
         let path_row = view.update(cx, |e, cx| {
-            e.render_home_path_row(focus, in_row, window, cx)
+            e.render_home_path_row(focus, in_row, page.computer, window, cx)
         });
         let top_bar = (!in_title).then(|| {
             let middle = Self::page_title_middle(

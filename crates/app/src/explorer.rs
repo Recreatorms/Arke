@@ -547,10 +547,22 @@ pub(crate) enum ViewMode {
     Details,
     /// Large icons: grid with thumbnails for images.
     Icons,
+    List,
+    Tiles,
+    Content,
     /// Columns: parent | current folder | preview.
     Columns,
     /// The photo wall (#289): pictures at their own shapes in a masonry, with a timeline.
     Photos,
+}
+
+impl ViewMode {
+    pub(crate) const fn horizontal_items(self) -> bool {
+        matches!(self, Self::List | Self::Tiles | Self::Content)
+    }
+    pub(crate) const fn grid(self) -> bool {
+        matches!(self, Self::Icons) || self.horizontal_items()
+    }
 }
 
 /// Events handled by the tab strip (`Workspace`).

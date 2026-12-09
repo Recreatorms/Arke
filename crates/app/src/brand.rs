@@ -20,11 +20,11 @@ fn png(bytes: &'static [u8]) -> Arc<Image> {
 
 /// Sidebar mark: 16 px, centered on the sidebar's icon column (the Home row and the tree icons
 /// below it), with a little more room before the back button than between the nav buttons.
-pub(crate) fn sidebar_mark() -> impl IntoElement {
+pub(crate) fn sidebar_mark(progress: f32) -> impl IntoElement {
     div()
         .flex_none()
         .ml(theme::s_4())
-        .mr(theme::s_8())
+        .mr(theme::s_8() * progress)
         .child(img(SMALL.clone()).size(theme::icon()))
 }
 

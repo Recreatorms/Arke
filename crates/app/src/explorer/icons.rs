@@ -2,8 +2,7 @@
 //! large, picked with the slider in the view options flyout (`explorer/viewopts.rs`).
 //!
 //! - Ctrl+Shift+1/2/3/4 jump to extra large, large, medium and small icons (Explorer's keys).
-//! - Ctrl+mouse wheel over the list steps through [`IconSize::LADDER`]; past small icons it goes on
-//!   to Details, and from Details it comes back to small icons, as in Explorer.
+//! - Ctrl+wheel moves through the view menu. Pinch and the slider also support intermediate sizes.
 //! - The size is remembered per folder together with the view (`folder_views.rs`). The four named
 //!   sizes are stored by name, as before sizes became continuous, so older builds still read them.
 //! - Thumbnails are decoded at a size matching the tile and the display scale
@@ -19,6 +18,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::{Explorer, ViewIcons, ViewIconsExtraLarge, ViewIconsMedium, ViewIconsSmall, ViewMode};
+use crate::settings::{BrowseLayout, SettingsStore};
 use crate::theme;
 
 /// Icon size of the Icons view: the edge of a tile's image area in logical pixels, a multiple of
@@ -40,6 +40,74 @@ pub(crate) enum ZoomTarget {
     Details,
     /// The photo wall at this size: it stays the wall.
     Photos(IconSize),
+}
+
+/// A wheel detent selects the next layout. The photo wall keeps its own zoom levels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WheelView {
+    Preset(BrowseLayout),
+    Columns,
+    Photos(IconSize),
+}
+
+impl WheelView {
+    fn from_folder(mode: ViewMode, size: IconSize) -> Self {
+        match mode {
+            ViewMode::Columns => Self::Columns,
+            ViewMode::Photos => Self::Photos(size),
+            ViewMode::Icons => Self::Preset(BrowseLayout::Icons(size)),
+            ViewMode::List => Self::Preset(BrowseLayout::List),
+            ViewMode::Details => Self::Preset(BrowseLayout::Details),
+            ViewMode::Tiles => Self::Preset(BrowseLayout::Tiles),
+            ViewMode::Content => Self::Preset(BrowseLayout::Content),
+        }
+    }
+
+    fn step(self, larger: bool, computer: bool) -> Self {
+        use BrowseLayout as L;
+        match self {
+            Self::Columns if larger => Self::Preset(L::Content),
+            Self::Columns => self,
+            Self::Photos(size) if larger => Self::Photos(size.larger().unwrap_or(size)),
+            Self::Photos(size) => size
+                .smaller()
+                .map(Self::Photos)
+                .unwrap_or(Self::Preset(L::Icons(IconSize::EXTRA_LARGE))),
+            Self::Preset(L::Icons(size)) => {
+                // A custom slider value lands on the next named size in the wheel's direction.
+                let sizes = L::ALL.into_iter().filter_map(|p| match p {
+                    L::Icons(s) => Some(s),
+                    _ => None,
+                });
+                let next = if larger {
+                    sizes.rev().find(|&s| s > size)
+                } else {
+                    sizes.into_iter().find(|&s| s < size)
+                };
+                match next {
+                    Some(s) => Self::Preset(L::Icons(s)),
+                    None if !larger => Self::Preset(L::List),
+                    None if !computer => Self::Photos(IconSize::SMALL),
+                    None => self,
+                }
+            }
+            Self::Preset(layout) => {
+                let at = L::ALL
+                    .iter()
+                    .position(|&p| p == layout)
+                    .expect("named layout");
+                if larger {
+                    Self::Preset(L::ALL[at - 1])
+                } else if let Some(&next) = L::ALL.get(at + 1) {
+                    Self::Preset(next)
+                } else if computer {
+                    self
+                } else {
+                    Self::Columns
+                }
+            }
+        }
+    }
 }
 
 /// The four sizes Explorer names and the largest, smallest first, with their tile metrics.
@@ -255,7 +323,7 @@ impl<'de> serde::Deserialize<'de> for IconSize {
 pub(crate) fn zoom(view: ViewMode, size: IconSize, steps: i32) -> Option<ZoomTarget> {
     // Details sits one notch below small icons (`None` here).
     let start = match view {
-        ViewMode::Details => None,
+        ViewMode::Details | ViewMode::Content | ViewMode::List | ViewMode::Tiles => None,
         ViewMode::Icons => Some(size),
         ViewMode::Columns => return None,
         // The photo wall zooms within itself, from the smallest size to the largest.
@@ -288,6 +356,36 @@ impl Explorer {
     /// closer together, like File Explorer's compact view (#438): the tile loses the room left
     /// under its two name lines (they still fit).
     pub(crate) fn tile(&self) -> theme::Tile {
+        let row = |w, h, glyph| theme::Tile {
+            w,
+            h,
+            icon: glyph,
+            image: glyph,
+        };
+        match self.view_mode {
+            ViewMode::List => return row(theme::scaled_px(210.), theme::h_row(), theme::icon()),
+            ViewMode::Tiles => {
+                return row(
+                    theme::scaled_px(248.),
+                    theme::scaled_px(68.),
+                    theme::scaled_px(36.),
+                );
+            }
+            ViewMode::Content => {
+                let width = self.list_bounds.get().size.width;
+                let width = if width > px(0.) {
+                    width
+                } else {
+                    self.measured.pane_width - super::layout::paper_margin()
+                };
+                return row(
+                    (width - super::view::grid_side() * 2.).max(px(1.)),
+                    theme::scaled_px(64.),
+                    theme::scaled_px(36.),
+                );
+            }
+            _ => {}
+        }
         let tile = self.icons.size.tile();
         if self.display.density == crate::settings::Density::Compact {
             theme::Tile {
@@ -366,7 +464,37 @@ impl Explorer {
             ScrollDelta::Lines(p) => p.y,
             ScrollDelta::Pixels(p) => f32::from(p.y) / PIXELS_PER_STEP,
         };
-        self.zoom_by_notches(notches, cx)
+        self.wheel_views(notches, cx)
+    }
+
+    fn wheel_views(&mut self, notches: f32, cx: &mut Context<Self>) -> bool {
+        let computer = self.page() == Some(arke_core::NavPage::ThisPc);
+        if !computer && (self.quick_look.open || self.search.mode) {
+            return false;
+        }
+        let start = if computer {
+            WheelView::Preset(SettingsStore::global(cx).read(cx).settings.computer_view)
+        } else {
+            WheelView::from_folder(self.view_mode, self.icons.size)
+        };
+        self.icons.wheel += notches;
+        let whole = self.icons.wheel.trunc();
+        self.icons.wheel -= whole;
+        let mut next = start;
+        for _ in 0..whole.abs().min(32.) as usize {
+            next = next.step(whole > 0., computer);
+        }
+        if next != start {
+            match next {
+                WheelView::Preset(layout) => self.apply_browse_layout(layout, cx),
+                WheelView::Columns => self.pick_view_mode(ViewMode::Columns, cx),
+                WheelView::Photos(size) => {
+                    self.pick_view_mode(ViewMode::Photos, cx);
+                    self.pick_photo_size(size, cx);
+                }
+            }
+        }
+        true
     }
 
     /// A pinch on a precision touchpad (Direct Manipulation reports it as a pinch, not as a
@@ -376,6 +504,9 @@ impl Explorer {
         if event.phase == TouchPhase::Started {
             // A gesture starts from nothing, whatever a wheel left over.
             self.icons.wheel = 0.;
+        }
+        if self.page() == Some(arke_core::NavPage::ThisPc) {
+            return self.wheel_views(event.delta / PINCH_PER_STEP, cx);
         }
         self.zoom_by_notches(event.delta / PINCH_PER_STEP, cx)
     }
@@ -407,7 +538,7 @@ impl Explorer {
     }
 
     /// Invisible layer over the list that takes Ctrl+wheel before the list scrolls (capture phase).
-    pub(super) fn render_zoom_capture(cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_zoom_capture(cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         canvas(
             |bounds, _, _| bounds,
@@ -466,6 +597,35 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wheel_reaches_every_preset_in_both_directions() {
+        let views = BrowseLayout::ALL.map(WheelView::Preset);
+        for computer in [true, false] {
+            for pair in views.windows(2) {
+                assert_eq!(pair[0].step(false, computer), pair[1]);
+                assert_eq!(pair[1].step(true, computer), pair[0]);
+            }
+        }
+        let first = views[0];
+        let last = views[views.len() - 1];
+        assert_eq!(first.step(true, true), first);
+        assert_eq!(last.step(false, true), last);
+        assert_eq!(last.step(false, false), WheelView::Columns);
+        assert_eq!(WheelView::Columns.step(true, false), last);
+        let wall = WheelView::Photos(IconSize::SMALL);
+        assert_eq!(first.step(true, false), wall);
+        assert_eq!(wall.step(false, false), first);
+        let custom = WheelView::from_folder(ViewMode::Icons, IconSize(76));
+        assert_eq!(
+            custom.step(false, false),
+            WheelView::Preset(BrowseLayout::Icons(IconSize::MEDIUM))
+        );
+        assert_eq!(
+            custom.step(true, false),
+            WheelView::Preset(BrowseLayout::Icons(IconSize::LARGE))
+        );
+    }
 
     #[test]
     fn wheel_steps_through_the_ladder_and_into_details() {

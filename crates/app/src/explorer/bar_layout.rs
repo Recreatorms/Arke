@@ -163,7 +163,15 @@ impl Explorer {
                         ),
                         cx,
                     ),
-                    _ => self.bar_item(Item::EditLayout, edit_layout_button(), cx),
+                    _ => div()
+                        .flex()
+                        .items_center()
+                        .when(
+                            !editing && !theme::sidebar_gone() && self.pane.active,
+                            |d| d.child(crate::workspace::Workspace::sidebar_toggle()),
+                        )
+                        .child(self.bar_item(Item::EditLayout, edit_layout_button(), cx))
+                        .into_any_element(),
                 };
                 if self.display.bar.shows(item) {
                     el

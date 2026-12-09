@@ -422,7 +422,7 @@ impl Sidebar {
                             .child(section_label(
                                 "tabs-header",
                                 Icon::TabsSide,
-                                t!("sidebar.tabs"),
+                                t!("sidebar.tabs"), self.label_opacity.get(),
                             ))
                             .children(
                                 super::super::saved::workspace_label_of(

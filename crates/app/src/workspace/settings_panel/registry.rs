@@ -672,6 +672,13 @@ pub(super) static ROWS: &[Row] = &[
         "arrange",
         "customize",
     ]),
+    Row::new(
+        (P::Appearance, G::Type, 45),
+        "show-edit-button",
+        "settings.show_edit_button",
+        appearance::edit_button,
+    )
+    .sub(),
     // Browsing.
     Row::new(
         (P::Browsing, G::Shown, 10),

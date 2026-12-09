@@ -2166,6 +2166,19 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     advance(cx, 100);
     assert_eq!(width(cx), crate::theme::rail_w());
     assert_eq!(anchors(cx), initial);
+    let rail = cx.debug_bounds("sidebar-column").unwrap();
+    let home = cx.debug_bounds("open-home").unwrap();
+    assert!(home.left() > rail.left() && home.right() < rail.right());
+    assert!(cx.debug_bounds("sidebar-toggle").unwrap().right() <= rail.right());
+    change(cx, |s| {
+        crate::layout::set_hidden(s, crate::layout::Item::EditLayout, true)
+    });
+    let button = cx.debug_bounds("sidebar-toggle").unwrap();
+    assert!(button.right() <= cx.debug_bounds("sidebar-column").unwrap().right());
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    advance(cx, 0);
+    advance(cx, 100);
+    assert_eq!(width(cx), crate::theme::sidebar_full_width());
     crate::motion::force_for_test(false);
 }
 
@@ -2204,6 +2217,31 @@ fn this_pc_navigation_and_tab_preferences(cx: &mut TestAppContext) {
         view.read_with(cx, |e, _| e.page()),
         Some(arke_core::NavPage::ThisPc)
     );
+    use crate::settings::BrowseLayout;
+    assert_eq!(settings(cx).computer_view, BrowseLayout::Tiles);
+    use crate::explorer::IconSize;
+    for (selector, mode) in [
+        ("vo-xl", BrowseLayout::Icons(IconSize::EXTRA_LARGE)),
+        ("vo-icons", BrowseLayout::Icons(IconSize::LARGE)),
+        ("vo-medium", BrowseLayout::Icons(IconSize::MEDIUM)),
+        ("vo-small", BrowseLayout::Icons(IconSize::SMALL)),
+        ("vo-list", BrowseLayout::List),
+        ("vo-details", BrowseLayout::Details),
+        ("vo-content", BrowseLayout::Content),
+        ("vo-tiles", BrowseLayout::Tiles),
+    ] {
+        let button = cx.debug_bounds("view-options").unwrap().center();
+        cx.simulate_click(button, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let button = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(button, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(settings(cx).computer_view, mode);
+        assert_eq!(
+            cx.debug_bounds("pc-table-header").is_some(),
+            mode == BrowseLayout::Details
+        );
+    }
     cx.simulate_keystrokes("alt-left");
     wait_until(cx, &view, "back to folder", |e| e.page().is_none());
     change(cx, |s| {

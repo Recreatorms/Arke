@@ -350,6 +350,11 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .opacity(if horizontal {
+                        1.
+                    } else {
+                        self.label_opacity.get()
+                    })
                     .child(title)
                     .into_any_element(),
             };

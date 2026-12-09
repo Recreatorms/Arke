@@ -471,7 +471,7 @@ impl Explorer {
 
     /// Grouped grid layout, or `None` when not grouping.
     pub(crate) fn grid_groups(&self) -> Option<Rc<GridGroups>> {
-        if !(self.display.group_rows && self.view_mode == ViewMode::Icons && !self.search.mode) {
+        if !(self.display.group_rows && self.view_mode.grid() && !self.search.mode) {
             return None;
         }
         let view = self.view()?;

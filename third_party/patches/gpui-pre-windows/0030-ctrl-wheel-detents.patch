@@ -1,0 +1,77 @@
+Pass physical detents for Ctrl+wheel regardless of scroll settings.
+
+diff --git a/src/events.rs b/src/events.rs
+index 79bc9caf13fdc87ce8cd446d45441c8bd5ff659a..1d05eb4816177d9102dd5b34b3d0a77bd15e3136 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -426,8 +426,14 @@ impl WindowsWindowInner {
+             (MK_LBUTTON, MouseButton::Left),
+             (MK_RBUTTON, MouseButton::Right),
+             (MK_MBUTTON, MouseButton::Middle),
+-            (MK_XBUTTON1, MouseButton::Navigate(NavigationDirection::Back)),
+-            (MK_XBUTTON2, MouseButton::Navigate(NavigationDirection::Forward)),
++            (
++                MK_XBUTTON1,
++                MouseButton::Navigate(NavigationDirection::Back),
++            ),
++            (
++                MK_XBUTTON2,
++                MouseButton::Navigate(NavigationDirection::Forward),
++            ),
+         ]
+         .into_iter()
+         .filter(|(flag, _)| down.contains(*flag))
+@@ -839,8 +845,13 @@ impl WindowsWindowInner {
+                 .get(),
+         };
+ 
+-        let wheel_distance =
+-            (wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_amount as f32;
++        // A Ctrl+wheel gesture reports physical detents, independently of Windows' lines-per-notch preference.
++        let detents = wparam.signed_hiword() as f32 / WHEEL_DELTA as f32;
++        let wheel_distance = if modifiers.control && !modifiers.shift && !modifiers.alt {
++            detents
++        } else {
++            detents * wheel_scroll_amount as f32
++        };
+         let mut cursor_point = POINT {
+             x: lparam.signed_loword().into(),
+             y: lparam.signed_hiword().into(),
+@@ -1163,16 +1174,11 @@ impl WindowsWindowInner {
+ 
+         // Arke: noted as told only when it was; a borrowed adapter is told on the next tree
+         // update instead (`a11y_tree_update`).
+-        let events = self
+-            .state
+-            .a11y
+-            .try_borrow_mut()
+-            .ok()
+-            .and_then(|mut a11y| {
+-                let a11y = a11y.as_mut()?;
+-                a11y.told_focused = activated;
+-                a11y.adapter.update_window_focus_state(activated)
+-            });
++        let events = self.state.a11y.try_borrow_mut().ok().and_then(|mut a11y| {
++            let a11y = a11y.as_mut()?;
++            a11y.told_focused = activated;
++            a11y.adapter.update_window_focus_state(activated)
++        });
+         if let Some(events) = events {
+             events.raise();
+         }
+@@ -2267,14 +2273,7 @@ fn get_frame_thicknessy(dpi: u32) -> i32 {
+ pub(crate) const fn is_resize_border(hit: u32) -> bool {
+     matches!(
+         hit,
+-        HTLEFT
+-            | HTRIGHT
+-            | HTTOP
+-            | HTTOPLEFT
+-            | HTTOPRIGHT
+-            | HTBOTTOM
+-            | HTBOTTOMLEFT
+-            | HTBOTTOMRIGHT
++        HTLEFT | HTRIGHT | HTTOP | HTTOPLEFT | HTTOPRIGHT | HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT
+     )
+ }
+ 

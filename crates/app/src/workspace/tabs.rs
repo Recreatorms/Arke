@@ -827,7 +827,7 @@ impl Workspace {
         // the tab stays.
         self.drop_shown_page();
         let view = self.active_view().clone();
-        view.update(cx, |e, cx| e.navigate(path, NavKind::New, cx));
+        view.update(cx, |e, cx| e.open_requested_folder(path, cx));
         self.focus_active(window, cx);
     }
 

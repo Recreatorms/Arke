@@ -179,9 +179,9 @@ pub(crate) enum MenuCommand {
     /// Path bar: clear visited-folder history (used by Ctrl+T and path autocomplete).
     ClearHistory,
     Refresh,
+    ViewPreset(crate::settings::BrowseLayout),
     ViewDetails,
     /// Icons view at the folder's icon size.
-    ViewIcons,
     ViewColumns,
     /// The photo wall (#289).
     ViewPhotos,
@@ -296,8 +296,8 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::OpenTerminal => Icon::Terminal,
         C::Compress => Icon::Zip,
         C::Refresh => Icon::Refresh,
+        C::ViewPreset(layout) => super::viewopts::view_icon(layout.mode()),
         C::ViewDetails => Icon::ViewList,
-        C::ViewIcons => Icon::ViewGrid,
         C::ViewColumns => Icon::ViewColumns,
         C::ViewPhotos => Icon::ViewPhotos,
         C::RevealInExplorer => Icon::Explorer,

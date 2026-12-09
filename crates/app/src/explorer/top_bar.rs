@@ -670,6 +670,7 @@ impl Explorer {
         &mut self,
         home: FocusHandle,
         search: Option<AnyElement>,
+        computer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -697,6 +698,9 @@ impl Explorer {
             .pr(theme::s_12())
             .child(up)
             .child(div().flex().flex_1().min_w(path_min()).h_full().child(path))
+            .when(computer, |d| {
+                d.child(self.render_view_options(false, window, cx))
+            })
             .children(search.map(crate::page_filter::title_slot))
             .children(overlays);
         match nav {

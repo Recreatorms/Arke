@@ -129,7 +129,7 @@ impl Explorer {
     }
 
     pub(super) fn grid_active(&self) -> bool {
-        self.view_mode == ViewMode::Icons && !self.search.mode
+        self.view_mode.grid() && !self.search.mode
     }
 
     /// Scrolls to item `ix` (converted to a row in grid view).
@@ -169,7 +169,7 @@ impl Explorer {
         self.photos_view_changed(mode);
         // Grouped by a date, folders go into the date sections only outside column view.
         self.ensure_sorted(cx);
-        self.icons.recenter |= mode == ViewMode::Icons;
+        self.icons.recenter |= mode.grid();
         if mode != ViewMode::Details {
             self.tree_clear();
         }

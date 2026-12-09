@@ -22,10 +22,10 @@ use gpui::{
 use rust_i18n::t;
 
 use super::toolbar::{Choice, Mark, ToolbarStop as _, ViewSwitch};
-use super::{Explorer, IconSize, ViewColumns, ViewDetails, ViewMode, ViewPhotos};
+use super::{Explorer, IconSize, ViewColumns, ViewMode, ViewPhotos};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::settings::{Density, Settings};
+use crate::settings::{BrowseLayout, Density, Settings, SettingsStore};
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
 
@@ -72,12 +72,11 @@ impl Explorer {
     /// on the current layout.
     fn toggle_view_options_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_view_options(cx);
-        let at = match self.view_mode {
-            ViewMode::Details => 0,
-            ViewMode::Icons => 1,
-            ViewMode::Columns => 2,
-            ViewMode::Photos => 3,
-        };
+        let at = self
+            .view_choices()
+            .iter()
+            .position(|choice| self.layout_selected(*choice, cx))
+            .unwrap_or(0);
         self.flyout_by_key(self.view_options.open, at, "view-options", window, cx);
     }
 
@@ -85,22 +84,21 @@ impl Explorer {
     /// (Details, not in split panes, whose rows are tighter unless compact), then the switches.
     pub(super) fn view_choices(&self) -> Vec<Choice> {
         let mode = self.view_mode;
-        let mut choices: Vec<Choice> = [
-            ViewMode::Details,
-            ViewMode::Icons,
-            ViewMode::Columns,
-            ViewMode::Photos,
-        ]
-        .into_iter()
-        .map(Choice::Layout)
-        .collect();
+        let mut choices: Vec<_> = BrowseLayout::ALL.into_iter().map(Choice::Preset).collect();
+        if self.page() == Some(arke_core::NavPage::ThisPc) {
+            return choices;
+        }
+        choices.extend([
+            Choice::Layout(ViewMode::Columns),
+            Choice::Layout(ViewMode::Photos),
+        ]);
         match mode {
             // The photo wall's picture size is the icon size's slider (#289).
             ViewMode::Icons | ViewMode::Photos => choices.push(Choice::IconSize),
             ViewMode::Details if !self.pane.split => {
                 choices.extend(DENSITIES.map(Choice::Density));
             }
-            ViewMode::Details | ViewMode::Columns => {}
+            _ => {}
         }
         // The photo wall has its timeline instead of groups.
         if !matches!(mode, ViewMode::Columns | ViewMode::Photos) {
@@ -114,6 +112,58 @@ impl Explorer {
             Choice::Switch(ViewSwitch::ShowExtensions),
         ]);
         choices
+    }
+
+    fn current_layout(&self, cx: &App) -> (ViewMode, IconSize) {
+        if self.page() == Some(arke_core::NavPage::ThisPc) {
+            let layout = SettingsStore::try_global(cx)
+                .map(|store| store.read(cx).settings.computer_view)
+                .unwrap_or_default();
+            return (
+                layout.mode(),
+                match layout {
+                    BrowseLayout::Icons(size) => size,
+                    _ => IconSize::default(),
+                },
+            );
+        }
+        (self.view_mode, self.icons.size)
+    }
+
+    fn layout_selected(&self, choice: Choice, cx: &App) -> bool {
+        let (mode, size) = self.current_layout(cx);
+        match choice {
+            Choice::Preset(BrowseLayout::Icons(s)) => mode == ViewMode::Icons && s == size,
+            Choice::Preset(layout) => layout.mode() == mode,
+            Choice::Layout(m) => m == mode,
+            _ => false,
+        }
+    }
+
+    pub(in crate::explorer) fn pick_layout(
+        &mut self,
+        layout: BrowseLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_browse_layout(layout, cx);
+        if self.page() == Some(arke_core::NavPage::ThisPc) {
+            self.close_view_options(cx);
+            self.flyout_return("view-options", window, cx);
+        }
+    }
+
+    pub(super) fn apply_browse_layout(&mut self, layout: BrowseLayout, cx: &mut Context<Self>) {
+        if self.page() == Some(arke_core::NavPage::ThisPc) {
+            SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|s| s.computer_view = layout, cx)
+            });
+            cx.notify();
+        } else if let BrowseLayout::Icons(size) = layout {
+            self.pick_icon_size(size, cx);
+        } else {
+            self.pick_view_mode(layout.mode(), cx);
+        }
     }
 
     /// Opens or closes the flyout.
@@ -181,7 +231,7 @@ impl Explorer {
                     .rounded(theme::r_8())
                     .child(
                         svg()
-                            .path(view_icon(self.view_mode).path())
+                            .path(view_icon(self.current_layout(cx).0).path())
                             .size(theme::icon())
                             .text_color(theme::text_subtle()),
                     )
@@ -268,7 +318,6 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let mode = self.view_mode;
         let settings = crate::settings::SettingsStore::global(cx)
             .read(cx)
             .settings
@@ -276,36 +325,45 @@ impl Explorer {
         let choices = self.view_choices();
         let mark =
             |choice: Choice| self.flyout_mark(choices.iter().position(|c| *c == choice), window);
-        let layouts = crate::components::Segmented::new()
-            .into_div()
-            .child(layout_tile(
-                "vo-details",
-                (ViewMode::Details, mode),
-                t!("menu.view_details"),
-                mark(Choice::Layout(ViewMode::Details)),
-                cx.listener(|this, _: &ClickEvent, w, cx| this.view_details(&ViewDetails, w, cx)),
-            ))
-            .child(layout_tile(
-                "vo-icons",
-                (ViewMode::Icons, mode),
-                t!("view.icons"),
-                mark(Choice::Layout(ViewMode::Icons)),
-                cx.listener(|this, _: &ClickEvent, _, cx| this.show_icons(cx)),
-            ))
-            .child(layout_tile(
-                "vo-columns",
-                (ViewMode::Columns, mode),
-                t!("settings.view_columns"),
-                mark(Choice::Layout(ViewMode::Columns)),
-                cx.listener(|this, _: &ClickEvent, w, cx| this.view_columns(&ViewColumns, w, cx)),
-            ))
-            .child(layout_tile(
-                "vo-photos",
-                (ViewMode::Photos, mode),
-                t!("view.photos"),
-                mark(Choice::Layout(ViewMode::Photos)),
-                cx.listener(|this, _: &ClickEvent, w, cx| this.view_photos(&ViewPhotos, w, cx)),
-            ));
+        let mut layout_rows: Vec<AnyElement> = Vec::new();
+        let layout_choices: Vec<_> = choices
+            .iter()
+            .copied()
+            .take_while(|c| matches!(c, Choice::Layout(_) | Choice::Preset(_)))
+            .collect();
+        for pair in layout_choices.chunks(2) {
+            let mut row = div().flex().gap(theme::s_4());
+            for &choice in pair {
+                let (id, icon, label) = match choice {
+                    Choice::Preset(p) => (preset_id(p), view_icon(p.mode()), p.label()),
+                    Choice::Layout(ViewMode::Columns) => {
+                        ("vo-columns", Icon::ViewColumns, t!("settings.view_columns"))
+                    }
+                    Choice::Layout(ViewMode::Photos) => {
+                        ("vo-photos", Icon::ViewPhotos, t!("view.photos"))
+                    }
+                    _ => continue,
+                };
+                row = row.child(layout_tile(
+                    id,
+                    icon,
+                    self.layout_selected(choice, cx),
+                    label,
+                    mark(choice),
+                    cx.listener(move |this, _: &ClickEvent, window, cx| match choice {
+                        Choice::Preset(layout) => this.pick_layout(layout, window, cx),
+                        Choice::Layout(ViewMode::Columns) => {
+                            this.view_columns(&ViewColumns, window, cx)
+                        }
+                        Choice::Layout(ViewMode::Photos) => {
+                            this.view_photos(&ViewPhotos, window, cx)
+                        }
+                        _ => {}
+                    }),
+                ));
+            }
+            layout_rows.push(row.into_any_element());
+        }
         let size_block = if choices.contains(&Choice::IconSize) {
             Some(self.icon_size_block(mark(Choice::IconSize), cx))
         } else if choices.contains(&Choice::Density(Density::Standard)) {
@@ -329,6 +387,8 @@ impl Explorer {
             .map(|d| self.flyout_keys(self.view_options.open, d, window, cx))
             .occlude()
             .w(panel_w())
+            .max_h((window.viewport_size().height - theme::h_bar() * 2.).max(theme::h_bar()))
+            .overflow_y_scroll()
             .p(theme::s_8())
             .flex()
             .flex_col()
@@ -339,9 +399,11 @@ impl Explorer {
             .text_size(theme::fs_14())
             .text_color(theme::text())
             .child(section_label(t!("view.layout")))
-            .child(layouts)
+            .children(layout_rows)
             .children(size_block)
-            .child(div().my(theme::s_4()).h(px(1.)).bg(theme::line()))
+            .when(!toggles.is_empty(), |d| {
+                d.child(div().my(theme::s_4()).h(px(1.)).bg(theme::line()))
+            })
             .children(toggles)
     }
 
@@ -432,8 +494,24 @@ impl Explorer {
     }
 }
 
-const fn view_icon(mode: ViewMode) -> Icon {
+const fn preset_id(layout: BrowseLayout) -> &'static str {
+    match layout {
+        BrowseLayout::Icons(IconSize::EXTRA_LARGE) => "vo-xl",
+        BrowseLayout::Icons(IconSize::MEDIUM) => "vo-medium",
+        BrowseLayout::Icons(IconSize::SMALL) => "vo-small",
+        BrowseLayout::Icons(_) => "vo-icons",
+        BrowseLayout::List => "vo-list",
+        BrowseLayout::Details => "vo-details",
+        BrowseLayout::Tiles => "vo-tiles",
+        BrowseLayout::Content => "vo-content",
+    }
+}
+
+pub(in crate::explorer) const fn view_icon(mode: ViewMode) -> Icon {
     match mode {
+        ViewMode::List => Icon::Menu,
+        ViewMode::Tiles => Icon::ViewGrid,
+        ViewMode::Content => Icon::Density,
         ViewMode::Details => Icon::ViewList,
         ViewMode::Icons => Icon::ViewGrid,
         ViewMode::Columns => Icon::ViewColumns,
@@ -454,12 +532,12 @@ pub(super) fn section_label(text: impl Into<String>) -> impl IntoElement {
 /// `(claim, ring)`: the keyboard is on it.
 fn layout_tile(
     id: &'static str,
-    (mode, current): (ViewMode, ViewMode),
+    icon: Icon,
+    active: bool,
     label: impl Into<String>,
     (claim, ring): Mark,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let active = mode == current;
     let label: String = label.into();
     div()
         .id(id)
@@ -472,11 +550,10 @@ fn layout_tile(
         )
         .flex_1()
         .min_w_0()
-        .h(theme::s_32() + theme::s_20())
+        .h(theme::h_ctl())
+        .px(theme::s_6())
         .flex()
-        .flex_col()
         .items_center()
-        .justify_center()
         .gap(theme::s_4())
         .cursor_pointer()
         .text_size(theme::fs_12())
@@ -485,7 +562,7 @@ fn layout_tile(
         .on_click(on_click)
         .child(
             svg()
-                .path(view_icon(mode).path())
+                .path(icon.path())
                 .size(theme::icon())
                 .text_color(if active {
                     theme::text()

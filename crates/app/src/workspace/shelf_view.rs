@@ -224,20 +224,11 @@ impl Sidebar {
             .flex_none()
             .items_center()
             .gap(theme::s_4())
-            .pl(theme::s_4())
+            .pl(theme::s_8())
             .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
             .hover(|s| s.bg(theme::wash()))
-            .child(
-                div()
-                    .size(theme::s_20())
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .child(glyph),
-            )
             .child(
                 svg()
                     .path(Icon::Shelf.path())
@@ -250,9 +241,18 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .pl(theme::s_4())
+                    .opacity(self.label_opacity.get())
                     .child(t!("shelf.title").into_owned()),
             )
+            .when(self.label_opacity.get() > 0., |d| d.child(
+                div().opacity(self.label_opacity.get())
+                    .size(theme::s_20())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph),
+            ))
             .when(!held.is_empty(), |d| {
                 d.child(
                     div()

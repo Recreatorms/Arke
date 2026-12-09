@@ -444,7 +444,11 @@ fn hide_label(name: &str) -> String {
 /// A section heading's menu, as drawn, with nothing hidden: Hide (`hide`), Move up and Move down
 /// where it can go (R-2), a line, then the rest of the menu of the sidebar's empty space (#465).
 fn heading_menu(hide: &str, up: bool, down: bool) -> Vec<String> {
-    let mut rows = vec![hide.to_owned()];
+    let mut rows = Vec::new();
+    if hide == hide_label("sidebar.network") {
+        rows.push(t!("sidebar.add_location").into_owned());
+    }
+    rows.push(hide.to_owned());
     if up {
         rows.push(format!("{} [Shift+Alt+↑]", t!("layout.move_up")));
     }
@@ -698,6 +702,22 @@ fn the_favorites_heading_opens_the_sections_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_network_heading_opens_the_sections_menu(cx: &mut TestAppContext) {
     heading_opens_the_sections_menu(cx, "network-header");
+}
+
+#[gpui::test]
+fn the_compact_network_icon_opens_add_location(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| {
+        st.sidebar_collapsed = true;
+        st.sidebar_peek = false;
+    });
+    refresh(cx);
+    let at = bounds(cx, "network-header-icon").center();
+    right_click(cx, at);
+    let add = t!("sidebar.add_location").into_owned();
+    assert_eq!(labels(cx).unwrap().first(), Some(&add));
+    pick(&ws, cx, &add);
+    assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test().is_some()));
 }
 
 #[gpui::test]

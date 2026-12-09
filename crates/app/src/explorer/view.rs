@@ -30,6 +30,7 @@ pub(super) mod buttons;
 pub(super) mod cells;
 mod context_bar;
 pub(super) mod list;
+pub(in crate::explorer) use list::scrollbar_gutter as grid_side;
 mod photo_scrubber;
 mod photos;
 pub(super) mod toasts;
