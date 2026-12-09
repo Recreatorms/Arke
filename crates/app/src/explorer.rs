@@ -625,6 +625,7 @@ pub(crate) enum ExplorerEvent {
     },
     /// Home picked from the path bar's drive menu: the workspace shows the Home page.
     OpenHome,
+    OpenThisPc,
     /// Up from a drive's root (#878): the workspace shows Home in this tab with the keyboard on
     /// this drive's card.
     UpToHome(PathBuf),

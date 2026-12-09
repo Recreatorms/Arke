@@ -27,8 +27,8 @@ fn listed(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(PathBuf, 
     let screen = screen::Screen::read(cx);
     assert!(
         screen
-            .with_role("Heading")
-            .any(|n| n.label() == t!("home.drives")),
+            .with_role("Group")
+            .any(|n| n.label() == t!("home.title")),
         "Home is open"
     );
     screen

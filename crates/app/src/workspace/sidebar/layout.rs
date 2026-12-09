@@ -474,6 +474,13 @@ impl Sidebar {
         }
         let current = self.here(cx);
         let places = Arc::clone(&view.read(cx).places);
+        let places = super::tree::visible_tree_places(
+            &places,
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .hide_profile_in_this_pc,
+        );
         // Places (pins, This PC, Network) and the vertical tab list each scroll on their own. When
         // they don't both fit, the tab list gives way first, down to three tabs, so opening many
         // tabs doesn't squeeze the places; only then do the places shrink too. The tabs never

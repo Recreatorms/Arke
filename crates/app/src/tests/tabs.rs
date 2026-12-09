@@ -2189,6 +2189,46 @@ fn panel_and_hidden_shortcuts_work_from_the_sidebar(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn this_pc_navigation_and_tab_preferences(cx: &mut TestAppContext) {
+    use crate::settings::{LastTabAction, NewTabAction, SidebarSection};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\work", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\work");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "folder", loaded(r"C:\work"));
+    let at = cx.debug_bounds("this-pc-header").unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |e, _| e.page()),
+        Some(arke_core::NavPage::ThisPc)
+    );
+    cx.simulate_keystrokes("alt-left");
+    wait_until(cx, &view, "back to folder", |e| e.page().is_none());
+    change(cx, |s| {
+        s.new_tab = NewTabAction::ThisPc;
+        s.last_tab = LastTabAction::ThisPc;
+    });
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |ws, cx| ws.active_view().read(cx).page()
+        == Some(arke_core::NavPage::ThisPc)));
+    cx.simulate_keystrokes("ctrl-w");
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |ws, cx| ws.active_view().read(cx).page()
+        == Some(arke_core::NavPage::ThisPc)));
+    change(cx, |s| {
+        s.new_tab = NewTabAction::Home;
+        s.set_hidden(SidebarSection::Home, true);
+    });
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |ws, cx| ws.active_view().read(cx).page()
+        == Some(arke_core::NavPage::ThisPc)));
+}
+
 fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings) + 'static) {
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx));
@@ -2222,10 +2262,10 @@ fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
     });
     // debug_bounds takes static names.
     let wanted: Vec<&'static str> = [
-        "rail work".to_owned(),
-        format!("rail {}", t!("recycle.title")),
-        format!("rail {}", t!("shelf.title")),
-        "rail Local Disk (C:)".to_owned(),
+        "sidebar work".to_owned(),
+        "open-recycle".to_owned(),
+        "shelf-row".to_owned(),
+        "sidebar Local Disk (C:)".to_owned(),
     ]
     .into_iter()
     .map(|s| &*Box::leak(s.into_boxed_str()))
@@ -2238,7 +2278,10 @@ fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     }
     // The pinned folder opens here.
-    let at = cx.debug_bounds("rail work").unwrap().center();
+    let at = gpui::point(
+        crate::theme::rail_w() - gpui::px(3.),
+        cx.debug_bounds("sidebar work").unwrap().center().y,
+    );
     cx.simulate_click(at, gpui::Modifiers::none());
     wait_until(cx, &view, "work", loaded(r"C:\work"));
 
@@ -2247,15 +2290,15 @@ fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
     let [_, bin, kept_shelf, letter] = wanted[..] else {
         unreachable!()
     };
-    let home: &'static str = Box::leak(format!("rail {}", t!("home.title")).into_boxed_str());
+    let home = "open-home";
     change(cx, |st| {
         st.favorites = Some(vec![p(r"C:\a")]);
         st.pinned = vec![p(r"C:\kept")];
     });
-    let pin = "rail kept";
+    let pin = "sidebar kept";
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
-    let tile = "rail a";
+    let tile = "tile a";
     assert!(cx.debug_bounds(home).is_some(), "home in the rail");
     assert!(cx.debug_bounds(tile).is_some(), "the tile in the rail");
     change(cx, |st| {
@@ -4422,16 +4465,20 @@ fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppCont
     };
     let settings = t!("settings.title").into_owned();
     let home = t!("home.title").into_owned();
-    for (collapsed, home_at) in [
-        (false, "open-home".to_owned()),
-        (true, format!("rail {home}")),
-    ] {
-        // The tabs are read where the open sidebar lists them.
+    for collapsed in [false, true] {
         let before = tab_names(cx).len();
         set_collapsed(cx, collapsed);
-        // The selectors are leaked: a test's few strings, and `debug_bounds` wants 'static.
-        let home_at: &'static str = Box::leak(home_at.into_boxed_str());
-        middle_click(cx, home_at);
+        if collapsed {
+            let at = gpui::point(
+                crate::theme::rail_w() - gpui::px(4.),
+                cx.debug_bounds("open-home").unwrap().center().y,
+            );
+            cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::none());
+            cx.run_until_parked();
+        } else {
+            middle_click(cx, "open-home");
+        }
         middle_click(cx, "open-settings");
         assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
         set_collapsed(cx, false);

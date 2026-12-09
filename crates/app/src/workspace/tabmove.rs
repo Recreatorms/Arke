@@ -35,6 +35,7 @@ pub(crate) struct MovedTab {
     name: Option<String>,
     synced: bool,
     home: bool,
+    computer: bool,
 }
 
 impl MovedTab {
@@ -359,6 +360,7 @@ impl Workspace {
             name: tab.name.clone().filter(|_| tab.pinned),
             synced: tab.synced && panes.len() > 1,
             home: self.tab_has_home(ix),
+            computer: self.tab_page(ix) == Some(crate::settings::SessionPage::ThisPc),
             panes,
         })
     }
@@ -439,9 +441,20 @@ impl Workspace {
         self.active = ix;
         if moved.home {
             // Its history already holds the page as the place it was left from.
-            self.active_view()
-                .update(cx, |e, _| e.set_page(Some(arke_core::NavPage::Home)));
-            self.open_home_fresh(false, false, window, cx);
+            self.active_view().update(cx, |e, _| {
+                e.set_page(Some(if moved.computer {
+                    arke_core::NavPage::ThisPc
+                } else {
+                    arke_core::NavPage::Home
+                }))
+            });
+            self.open_browser_page(
+                moved.computer || Self::home_disabled(cx),
+                false,
+                false,
+                window,
+                cx,
+            );
         }
         self.focus_active(window, cx);
         cx.notify();

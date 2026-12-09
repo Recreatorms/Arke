@@ -31,6 +31,7 @@ pub(super) struct ClosedTab {
 /// A page a closed tab was showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClosedPage {
+    ThisPc,
     Home,
     Settings,
     Recycle,
@@ -337,13 +338,13 @@ impl Workspace {
             // By default the last tab closes the window, like File Explorer and browsers (#98).
             // The session keeps it, Home included, for the next start. The setting can keep the
             // window and show Home instead (#253, #255).
-            if SettingsStore::global(cx).read(cx).settings.last_tab
-                == crate::settings::LastTabAction::Home
-            {
-                // Already on Home: there is nothing left to close.
-                if !self.home_open() {
+            let action = SettingsStore::global(cx).read(cx).settings.last_tab;
+            if action != crate::settings::LastTabAction::CloseWindow {
+                let computer =
+                    action == crate::settings::LastTabAction::ThisPc || Self::home_disabled(cx);
+                if !self.home_open() || self.computer_open() != computer {
                     self.remember_closed(ix, cx);
-                    self.open_home_fresh(false, true, window, cx);
+                    self.open_browser_page(computer, false, true, window, cx);
                 }
                 return;
             }
@@ -374,6 +375,7 @@ impl Workspace {
             return;
         }
         let page = match self.tab_page(ix) {
+            Some(crate::settings::SessionPage::ThisPc) => Some(ClosedPage::ThisPc),
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
             Some(crate::settings::SessionPage::Recycle) => Some(ClosedPage::Recycle),
             None => self.tab_has_home(ix).then_some(ClosedPage::Home),
@@ -436,6 +438,7 @@ impl Workspace {
         // A page tab comes back as that page (#660), in its place.
         self.active = at;
         match closed.page {
+            Some(ClosedPage::ThisPc) => self.open_browser_page(true, false, false, window, cx),
             Some(ClosedPage::Home) => self.open_home_fresh(false, false, window, cx),
             Some(ClosedPage::Settings) => self.show_settings(window, cx),
             Some(ClosedPage::Recycle) => {

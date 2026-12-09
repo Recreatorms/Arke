@@ -234,7 +234,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     change(cx, |st| st.pinned = vec![p("c")]);
     refresh(cx);
-    let at = bounds(cx, "this-pc-header").center();
+    let at = bounds(cx, "this-pc-header-fold").center();
     click(cx, at);
     let at = bounds(cx, "network-header").center();
     click(cx, at);
@@ -243,7 +243,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
         vec![SidebarSection::ThisPc, SidebarSection::Network]
     );
     assert!(drawn(cx, "pin-row-0"), "Favorites is still open");
-    let at = bounds(cx, "this-pc-header").center();
+    let at = bounds(cx, "this-pc-header-fold").center();
     click(cx, at);
     assert_eq!(
         current(cx).collapsed_sections,
@@ -286,7 +286,7 @@ fn a_click_during_the_drop_in_still_lands(cx: &mut TestAppContext) {
     let drive = "sidebar Local Disk (C:)";
     assert!(!drawn(cx, drive), "This PC starts collapsed");
 
-    let at = bounds(cx, "this-pc-header").center();
+    let at = bounds(cx, "this-pc-header-fold").center();
     click(cx, at);
     assert!(!collapsed(cx, SidebarSection::ThisPc));
     // Drawn mid-transition (the cue's clock is real time, so it is set going again here).

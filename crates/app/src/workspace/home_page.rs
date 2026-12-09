@@ -18,6 +18,7 @@ use crate::settings::SettingsStore;
 use crate::theme;
 
 pub(super) struct HomeView {
+    pub(super) computer: bool,
     view: Entity<HomePage>,
     /// Tab that owns the page.
     pub(super) owner: super::pages::Owner,
@@ -88,7 +89,7 @@ impl super::sidebar::Sidebar {
                     .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
             })
             .child(crate::assets::tinted(Icon::KfHome, theme::icon(), theme::text()))
-            .child(t!("home.title").into_owned())
+            .child(div().opacity(self.label_opacity.get()).child(t!("home.title").into_owned()))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 // Home while it is shown stays: closing it would close the tab that was
                 // opened for it (#581), and File Explorer's Home doesn't toggle either.
@@ -123,6 +124,18 @@ impl Workspace {
     /// Whether the active tab is showing Home.
     pub(super) fn home_open(&self) -> bool {
         self.home_here().is_some()
+    }
+
+    pub(super) fn computer_open(&self) -> bool {
+        self.home_here().is_some_and(|p| p.computer)
+    }
+
+    pub(super) fn home_disabled(cx: &App) -> bool {
+        SettingsStore::try_global(cx).is_some_and(|s| {
+            s.read(cx)
+                .settings
+                .is_hidden(crate::settings::SidebarSection::Home)
+        })
     }
 
     /// Removes the Home page the active tab shows and returns it.
@@ -221,7 +234,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_home(false, window, cx);
+        self.open_browser_page(true, false, false, window, cx);
         if let Some(page) = self.home_here() {
             page.view.update(cx, |home, cx| home.pick_drive(drive, cx));
         }
@@ -242,9 +255,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let computer = Self::home_disabled(cx);
         let existing = self
             .home_here()
-            .or_else(|| self.pages.homes.first())
+            .filter(|p| p.computer == computer)
+            .or_else(|| self.pages.homes.iter().find(|p| p.computer == computer))
             .map(|p| p.owner.clone());
         if self.go_to_page(existing.as_ref(), window, cx) {
             return;
@@ -260,14 +275,38 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_browser_page(Self::home_disabled(cx), new_tab, start, window, cx);
+    }
+
+    pub(super) fn open_browser_page(
+        &mut self,
+        computer: bool,
+        new_tab: bool,
+        start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !new_tab
+            && !start
+            && self
+                .home_here()
+                .is_some_and(|page| page.computer == computer)
+        {
+            return;
+        }
         if new_tab {
             self.open_page_tab(window, cx);
         } else {
             self.clear_pages_here();
         }
-        self.show_home(new_tab, window, cx);
+        self.show_browser_page(computer, new_tab, window, cx);
         let view = self.active_view().clone();
-        if view.update(cx, |e, _| e.enter_page(arke_core::NavPage::Home, start)) {
+        let location = if computer {
+            arke_core::NavPage::ThisPc
+        } else {
+            arke_core::NavPage::Home
+        };
+        if view.update(cx, |e, _| e.enter_page(location, start)) {
             self.note_navigation(view.entity_id(), cx);
         }
     }
@@ -283,7 +322,13 @@ impl Workspace {
 
     /// Shows the Home page over the active tab (`new_tab`: the tab was opened for it). The
     /// history is the caller's: this only draws the page.
-    pub(super) fn show_home(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_browser_page(
+        &mut self,
+        computer: bool,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let shell = Arc::clone(&self.services.shell);
         let places = Arc::clone(&self.active_view().read(cx).places);
         let shares = SettingsStore::global(cx)
@@ -295,6 +340,7 @@ impl Workspace {
         let under = crate::spring::Target::Explorer(self.active_view().downgrade());
         let view = cx.new(|cx| {
             let mut page = HomePage::new(shell, places, favorites, shares, window, cx);
+            page.computer = computer;
             page.set_drop_tab(under);
             page
         });
@@ -303,6 +349,7 @@ impl Workspace {
         // One page per tab: a page this tab already has is replaced.
         self.pages.homes.retain(|p| p.owner.view != owner.view);
         self.pages.homes.push(HomeView {
+            computer,
             view,
             owner,
             _events: events,
@@ -480,6 +527,26 @@ impl Workspace {
     /// Called before paint: closes each Home once its tab is gone or has navigated elsewhere.
     /// Also follows drive changes of the one shown (the others catch up when their tab shows).
     pub(super) fn home_follow_navigation(&mut self, cx: &mut App) {
+        if Self::home_disabled(cx) {
+            for page in self.pages.homes.iter_mut().filter(|p| !p.computer) {
+                page.computer = true;
+                page.view.update(cx, |home, cx| {
+                    home.computer = true;
+                    cx.notify();
+                });
+                for pane in self
+                    .tabs
+                    .iter()
+                    .flat_map(|t| &t.panes)
+                    .filter(|p| p.view.entity_id() == page.owner.view)
+                {
+                    pane.view.update(cx, |explorer, cx| {
+                        explorer.set_page(Some(arke_core::NavPage::ThisPc));
+                        cx.notify();
+                    });
+                }
+            }
+        }
         if self.pages.homes.is_empty() {
             return;
         }
@@ -615,8 +682,17 @@ impl Workspace {
         });
         let top_bar = (!in_title).then(|| {
             let middle = Self::page_title_middle(
-                t!("home.title").into_owned(),
-                Icon::KfHome,
+                if page.computer {
+                    t!("sidebar.this_pc")
+                } else {
+                    t!("home.title")
+                }
+                .into_owned(),
+                if page.computer {
+                    Icon::Drive
+                } else {
+                    Icon::KfHome
+                },
                 search.map(IntoElement::into_any_element),
                 ["home-drag", "home-drag-end"],
                 &cx.entity().downgrade(),

@@ -436,7 +436,7 @@ fn the_collapsed_sidebar_uses_the_name(cx: &mut TestAppContext) {
     rename(&ws, cx, DRIVE, DRIVE_ROW, "Backup");
     change(cx, |st| st.sidebar_collapsed = true);
     refresh(cx);
-    assert!(cx.debug_bounds("rail Backup (Z:)").is_some());
+    assert!(cx.debug_bounds("sidebar Backup (Z:)").is_some());
 }
 
 /// A local drive's menu has the drive things (copy path, Terminal, File Explorer, Format, Disk

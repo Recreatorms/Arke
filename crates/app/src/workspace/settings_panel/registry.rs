@@ -985,6 +985,18 @@ pub(super) static ROWS: &[Row] = &[
     .holds(on_off!(single_window)),
     // Sidebar and Home.
     Row::new(
+        (P::SidebarHome, G::Sidebar, 7),
+        "profile-in-this-pc",
+        "settings.profile_in_this_pc",
+        tabs_sidebar::profile_in_this_pc,
+    ),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 5),
+        "show-home-page",
+        "settings.show_home_page",
+        tabs_sidebar::show_home,
+    ),
+    Row::new(
         (P::SidebarHome, G::Sidebar, 10),
         "sidebar-peek",
         "settings.sidebar_peek",

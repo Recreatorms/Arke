@@ -35,6 +35,7 @@ use crate::text_input::TextInput;
 use crate::theme;
 
 use favorites::FavoriteRename;
+use std::cell::Cell;
 use tree::Tree;
 
 #[cfg(test)]
@@ -53,7 +54,7 @@ mod tiles;
 mod tree;
 
 pub(super) use favorites::favorite_tiles;
-pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
+pub(super) use layout::SectionRuns;
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{section_hidden, section_menu};
 pub(super) use tabs::tab_layout_button;
@@ -226,6 +227,7 @@ pub(super) struct SidebarProps {
     reserved_width: Pixels,
     /// Home is showing: a place being renamed is renamed there, not in the sidebar.
     pub(super) home_open: bool,
+    pub(super) computer_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
     pub(super) recycle_open: bool,
     /// Settings is showing in the active tab: its button is marked, and clicking it closes it.
@@ -250,6 +252,7 @@ impl SidebarProps {
     pub(super) const fn page_shown(&self) -> bool {
         self.home_open
             || self.settings_open
+            || self.computer_open
             || self.recycle_open
             || self.whats_new_open
             || self.welcome_open
@@ -383,6 +386,7 @@ pub(crate) struct Sidebar {
     pub(super) shelf_open: bool,
     panel_motion: crate::motion::PanelMotion,
     hover_overlay: bool,
+    pub(super) label_opacity: Cell<f32>,
     /// The lists that scroll on their own: places (pins, This PC, Network) and tabs, in the full
     /// sidebar and in the column of icons.
     pub(super) places_scroll: gpui::ScrollHandle,
@@ -399,10 +403,7 @@ pub(crate) struct Sidebar {
     /// active one, once each time it changes or the list changes height).
     pub(super) tabs_bar: crate::scrollbar::ScrollbarDrag,
     pub(super) tabs_revealed: std::cell::Cell<Option<(usize, gpui::Pixels)>>,
-    pub(super) rail_places_scroll: gpui::ScrollHandle,
-    pub(super) rail_tabs_scroll: gpui::ScrollHandle,
     /// The column of icons' buttons for the sections arranged below the tabs.
-    pub(super) rail_below_scroll: gpui::ScrollHandle,
     /// The mapped drive or network place being renamed in place.
     pub(super) place_rename: Option<super::place_rename::PlaceRename>,
     /// The favorite being renamed in place (#259).
@@ -486,6 +487,7 @@ impl Sidebar {
             shelf_open: false,
             panel_motion: Default::default(),
             hover_overlay: false,
+            label_opacity: Cell::new(1.),
             places_scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             places_bar: crate::scrollbar::ScrollbarDrag::default(),
@@ -494,9 +496,6 @@ impl Sidebar {
             placed_below: std::cell::Cell::new((false, false)),
             tabs_bar: crate::scrollbar::ScrollbarDrag::default(),
             tabs_revealed: std::cell::Cell::new(None),
-            rail_places_scroll: ScrollHandle::new(),
-            rail_tabs_scroll: ScrollHandle::new(),
-            rail_below_scroll: ScrollHandle::new(),
             place_rename: None,
             favorite_rename: None,
             tab_rename: None,
@@ -764,6 +763,9 @@ pub(super) fn display_name(path: &Path) -> String {
 pub(super) fn location_name(loc: &arke_core::Location) -> String {
     match loc {
         arke_core::Location::Folder(path) => display_name(path),
+        arke_core::Location::Page(arke_core::NavPage::ThisPc) => {
+            rust_i18n::t!("sidebar.this_pc").into_owned()
+        }
         arke_core::Location::Page(arke_core::NavPage::Home) => {
             rust_i18n::t!("home.title").into_owned()
         }
@@ -936,7 +938,8 @@ impl Workspace {
         };
         SidebarProps {
             reserved_width: self.sidebar_drawn_width,
-            home_open: self.home_open(),
+            home_open: self.home_open() && !self.computer_open(),
+            computer_open: self.computer_open(),
             recycle_open: self.recycle_open(),
             settings_open: self.settings_open(),
             whats_new_open: self.whats_new_open(),
@@ -968,22 +971,18 @@ impl Sidebar {
 
     /// Only the changing rows fade. The mark and Settings keep their own layout and opacity.
     fn panel_contents(&self, width: Pixels, progress: f32, cx: &mut Context<Self>) -> Div {
-        let rows = if progress < 0.5 {
-            self.render_rail(cx).into_any_element()
-        } else {
-            div()
-                .w(theme::sidebar_full_width())
-                .h_full()
-                .flex()
-                .flex_col()
-                .children(
-                    Self::home_sticky(cx)
-                        .then(|| self.render_home_button(false, cx))
-                        .flatten(),
-                )
-                .child(self.render_places_and_tabs(cx))
-                .into_any_element()
-        };
+        self.label_opacity.set(progress);
+        let rows = div()
+            .w(theme::sidebar_full_width())
+            .h_full()
+            .flex()
+            .flex_col()
+            .children(
+                Self::home_sticky(cx)
+                    .then(|| self.render_home_button(false, cx))
+                    .flatten(),
+            )
+            .child(self.render_places_and_tabs(cx));
         div()
             .w(width)
             .h_full()
@@ -991,14 +990,7 @@ impl Sidebar {
             .flex_col()
             .overflow_hidden()
             .children(self.render_brand_row(progress, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .opacity((2. * progress - 1.).abs())
-                    .child(rows),
-            )
+            .child(div().flex_1().min_h_0().overflow_hidden().child(rows))
             .child(self.render_settings_button(progress, cx))
     }
 }
@@ -1044,6 +1036,8 @@ impl Render for Sidebar {
             .debug_selector(move || {
                 if open {
                     "sidebar-peek".into()
+                } else if collapsed {
+                    "sidebar-rail".into()
                 } else {
                     "sidebar-surface".into()
                 }

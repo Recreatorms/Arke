@@ -118,6 +118,7 @@ enum Go {
     Folder(PathBuf),
     /// Arke's Home page (the workspace opens it).
     Home,
+    ThisPc,
     /// Not a place: forgets the recent locations.
     ClearHistory,
 }
@@ -167,7 +168,7 @@ impl PopupItem {
     fn path(&self) -> Option<&Path> {
         match &self.go {
             Go::Folder(path) => Some(path),
-            Go::Home | Go::ClearHistory => None,
+            Go::ThisPc | Go::Home | Go::ClearHistory => None,
         }
     }
 }
@@ -516,12 +517,28 @@ impl Explorer {
     fn root_items(&self, cx: &mut App) -> Vec<PopupItem> {
         use crate::shell::{KnownFolder, PlaceKind};
         let mut items = vec![PopupItem {
-            name: t!("home.title").into_owned(),
-            go: Go::Home,
-            icon: Some(Icon::KfHome),
+            name: t!("sidebar.this_pc").into_owned(),
+            go: Go::ThisPc,
+            icon: Some(Icon::Drive),
             detail: None,
             group: false,
         }];
+        if !crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .is_hidden(crate::settings::SidebarSection::Home)
+        {
+            items.insert(
+                0,
+                PopupItem {
+                    name: t!("home.title").into_owned(),
+                    go: Go::Home,
+                    icon: Some(Icon::KfHome),
+                    detail: None,
+                    group: false,
+                },
+            );
+        }
         if let Some(docs) = self
             .places
             .iter()
@@ -656,6 +673,7 @@ impl Explorer {
         self.close_path_popup(window, cx);
         match target {
             Some(Go::Folder(target)) => self.open_from_path_bar(target, cx),
+            Some(Go::ThisPc) => cx.emit(super::ExplorerEvent::OpenThisPc),
             Some(Go::Home) => cx.emit(super::ExplorerEvent::OpenHome),
             Some(Go::ClearHistory) => {
                 // The same history "Clear history" in the bar's right-click menu forgets.
@@ -1168,7 +1186,7 @@ impl Explorer {
         // tag; the leading › still lists the drives and places to jump to.
         let on_home = self.path_bar.on_home();
         let crumbs = if on_home {
-            vec![home_crumb()]
+            vec![home_crumb(self.page() == Some(arke_core::NavPage::ThisPc))]
         } else {
             self.crumb_elements(compact, window, cx)
         };
@@ -1730,7 +1748,7 @@ fn path_tag_element(label: String, filter: bool, cx: &mut Context<Explorer>) -> 
 
 /// Home's one breadcrumb (#479), drawn as the current folder's is. It is no link: a click on it
 /// edits the path, as on the bar's blank end.
-fn home_crumb() -> AnyElement {
+fn home_crumb(computer: bool) -> AnyElement {
     div()
         .debug_selector(|| "crumb-home".to_owned())
         .flex()
@@ -1746,7 +1764,14 @@ fn home_crumb() -> AnyElement {
                 .text_size(theme::fs_15())
                 .font_weight(theme::FW_STRONG)
                 .text_color(theme::text())
-                .child(t!("home.title").into_owned()),
+                .child(
+                    if computer {
+                        t!("sidebar.this_pc")
+                    } else {
+                        t!("home.title")
+                    }
+                    .into_owned(),
+                ),
         )
         .into_any_element()
 }

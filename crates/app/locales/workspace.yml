@@ -1421,6 +1421,39 @@ cmd.toggle_sidebar:
   ru: "Свернуть или развернуть боковую панель"
   fr: "Réduire ou développer la barre latérale"
   ko: "사이드바 접기 또는 펼치기"
+computer.free:
+  en: Free space
+  ru: Свободно
+  zh-TW: 可用空間
+  zh-CN: 可用空间
+  de: Freier Speicher
+  es: Espacio libre
+  pt-BR: Espaço livre
+  ja: 空き領域
+  fr: Espace libre
+  ko: 사용 가능한 공간
+settings.profile_in_this_pc:
+  en: Show the user folder under This PC
+  ru: Показывать папку пользователя в разделе «Этот компьютер»
+  de: Benutzerordner unter „Dieser PC“ anzeigen
+  zh-TW: 在本機中顯示使用者資料夾
+  zh-CN: 在此电脑中显示用户文件夹
+  es: Mostrar la carpeta de usuario en Este equipo
+  pt-BR: Mostrar a pasta do usuário em Este Computador
+  ja: PC にユーザーフォルダーを表示
+  fr: Afficher le dossier utilisateur dans Ce PC
+  ko: 내 PC에 사용자 폴더 표시
+settings.show_home_page:
+  en: Show Home page
+  ru: Показывать страницу «Главная»
+  de: Startseite anzeigen
+  zh-TW: 顯示首頁
+  zh-CN: 显示主页
+  es: Mostrar la página de inicio
+  pt-BR: Mostrar a página inicial
+  ja: ホームページを表示
+  fr: Afficher la page d’accueil
+  ko: 홈 페이지 표시
 cmd.toggle_preview_pane:
   en: Show or hide the preview pane
   zh-TW: 顯示或隱藏預覽窗格

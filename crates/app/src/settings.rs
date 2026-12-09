@@ -209,6 +209,7 @@ pub(crate) enum TabStripPlace {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NewTabAction {
+    ThisPc,
     /// The "Go to folder" box.
     #[default]
     GoToFolder,
@@ -222,6 +223,7 @@ pub(crate) enum NewTabAction {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LastTabAction {
+    ThisPc,
     /// The window closes, as in File Explorer and browsers (#98).
     #[default]
     CloseWindow,
@@ -413,6 +415,7 @@ pub(crate) struct SessionTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SessionPage {
+    ThisPc,
     Settings,
     Recycle,
 }
@@ -919,6 +922,7 @@ pub(crate) struct Settings {
     /// only opens where the user opens it (#299). Off for new installs, as in File Explorer
     /// (#416); a settings file that stores a value keeps it.
     pub(crate) sidebar_follow: bool,
+    pub(crate) hide_profile_in_this_pc: bool,
     /// Sidebar sections collapsed to their heading. Before 0.8 only This PC could collapse
     /// (`this_pc_collapsed`, see [`Settings::migrate_this_pc_collapsed`]).
     pub(crate) collapsed_sections: Vec<SidebarSection>,
@@ -1224,6 +1228,7 @@ impl Default for Settings {
             sidebar_collapsed: false,
             sidebar_peek: false,
             sidebar_follow: false,
+            hide_profile_in_this_pc: false,
             collapsed_sections: Vec::new(),
             hidden_sections: Vec::new(),
             sidebar_order: Vec::new(),

@@ -103,7 +103,8 @@ impl Sidebar {
                     .items_center()
                     .child(section_label(id, section_icon(section), title))
                     .child(
-                        div()
+                        div().id((id, 0usize)).debug_selector(move || format!("{id}-fold"))
+                            .when(section == SidebarSection::ThisPc, |d| d.on_click(cx.listener(move |s, _: &ClickEvent, _, cx| { cx.stop_propagation(); s.toggle_section(section, cx); })))
                             .h(theme::h_row_side())
                             .ml(-theme::s_4())
                             .flex()
@@ -125,8 +126,14 @@ impl Sidebar {
                         .children(buttons),
                 )
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.toggle_section(section, cx);
+            .when(section == SidebarSection::ThisPc, |d| d.on_mouse_down(MouseButton::Middle, self.on_window(|ws, e: &MouseDownEvent, window, cx| ws.open_page_in_background(super::super::pages::PageKind::ThisPc, e.modifiers.control, window, cx))))
+            .when(section == SidebarSection::ThisPc && self.props.computer_open, |d| d.bg(theme::selection()))
+            .on_click(self.on_window(move |ws, e: &ClickEvent, window, cx| {
+                if section == SidebarSection::ThisPc {
+                    if !ws.ctrl_clicked_page(super::super::pages::PageKind::ThisPc, e.modifiers(), window, cx) {
+                        ws.open_browser_page(true, false, false, window, cx);
+                    }
+                } else { ws.toggle_section(section, cx); }
             }))
             // Hide it, move it among the sections, or bring back a hidden one (#323, #387,
             // #465), as a right click elsewhere on the sidebar does.
@@ -243,7 +250,13 @@ fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
     NavRow {
         depth: 0,
         expanded: Some(!collapsed),
-        open: Rc::new(move |this, _, cx| this.toggle_section(section, cx)),
+        open: Rc::new(move |ws, window, cx| {
+            if section == SidebarSection::ThisPc {
+                ws.open_browser_page(true, false, false, window, cx)
+            } else {
+                ws.toggle_section(section, cx)
+            }
+        }),
         expand: Some(Rc::new(move |this, want, cx| {
             if want == collapsed {
                 this.toggle_section(section, cx);

@@ -356,7 +356,7 @@ impl Sidebar {
         };
         // A drive: what the number on the right is, as File Explorer's navigation pane tells.
         let space_tip = space.as_ref().map(|s| s.bytes);
-        let indent = tree_indent() * depth as f32;
+        let indent = tree_indent() * depth as f32 * self.label_opacity.get();
         let key = tree_key(favorite, depth, path);
         if !here
             && let Some(current) = current
@@ -409,7 +409,7 @@ impl Sidebar {
                 })
                 .child(match renaming {
                     Some(input) => crate::place_names::rename_box(input),
-                    None => tree_label(label, space).into_any_element(),
+                    None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space)).into_any_element(),
                 })
                 // A favorite's own row takes drops where it is drawn in the list
                 // (`Self::pin_list_row`), which knows its place there.
@@ -859,6 +859,21 @@ fn list_subfolders(
 
 /// The places listed under This PC. Network drives go under Network, unless Network is hidden
 /// (`mapped`): then they stay in reach under This PC, as File Explorer lists them (#387).
+pub(super) fn visible_tree_places(
+    places: &[Place],
+    hide_profile: bool,
+) -> std::borrow::Cow<'_, [Place]> {
+    if hide_profile {
+        places
+            .iter()
+            .filter(|p| p.kind != PlaceKind::Folder(KnownFolder::Profile))
+            .cloned()
+            .collect()
+    } else {
+        std::borrow::Cow::Borrowed(places)
+    }
+}
+
 const fn in_this_pc(kind: PlaceKind, mapped: bool) -> bool {
     match kind {
         PlaceKind::Drive { remote: true, .. } => mapped,
@@ -1126,6 +1141,7 @@ impl Workspace {
         };
         let places = Arc::clone(&self.active_view().read(cx).places);
         let settings = &SettingsStore::global(cx).read(cx).settings;
+        let places = visible_tree_places(&places, settings.hide_profile_in_this_pc);
         let mapped = settings.is_hidden(SidebarSection::Network);
         let off = settings.is_collapsed(SidebarSection::ThisPc)
             || settings.is_hidden(SidebarSection::ThisPc)

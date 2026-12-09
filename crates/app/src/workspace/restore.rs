@@ -142,7 +142,7 @@ impl Workspace {
                 tab.synced = saved.synced && tab.is_split();
             }
             ids.push(self.tabs.get(tab_ix).map(|t| t.id));
-            if saved.home {
+            if saved.home && saved.page != Some(crate::settings::SessionPage::ThisPc) {
                 // Home over its folder, as it was left; back shows the folder.
                 self.active = tab_ix;
                 self.open_home_fresh(false, false, window, cx);
@@ -150,6 +150,10 @@ impl Workspace {
             // Settings and the Recycle Bin were tabs of their own: they come back as such, in
             // their place (#598).
             match saved.page {
+                Some(crate::settings::SessionPage::ThisPc) => {
+                    self.active = tab_ix;
+                    self.open_browser_page(true, false, false, window, cx);
+                }
                 Some(crate::settings::SessionPage::Settings) => {
                     self.active = tab_ix;
                     self.show_settings(window, cx);
