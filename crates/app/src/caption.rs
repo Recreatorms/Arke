@@ -7,20 +7,10 @@
 //! the top edge (and for Close, out to the right edge), registered as the same window control, so
 //! the system hit test (`WM_NCHITTEST`) answers `HTCLOSE` there.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use gpui::{
     Bounds, DispatchPhase, HitboxBehavior, IntoElement, MouseMoveEvent, Pixels, Size, Styled,
     WindowControlArea, canvas, fill, point, px,
 };
-
-/// The pointer is in Close's extra area (outside the button), so its icon turns light as on hover.
-static CLOSE_EDGE_HOVERED: AtomicBool = AtomicBool::new(false);
-
-/// Whether Close shows its hover look because the pointer is in its extra area.
-pub(crate) fn close_edge_hovered() -> bool {
-    CLOSE_EDGE_HOVERED.load(Ordering::Relaxed)
-}
 
 /// How far from an edge a button may sit and still be stretched to it: the title bar's padding.
 /// A button further in (not in the window's top-right corner) keeps its own size.
@@ -72,24 +62,15 @@ pub(crate) fn edge_hit(area: WindowControlArea, last: bool, gap: Pixels) -> impl
             .map(|b| window.insert_hitbox(b, HitboxBehavior::Normal))
         },
         move |button, hitbox, window, _| {
-            let Some(hitbox) = hitbox else {
-                if last && CLOSE_EDGE_HOVERED.swap(false, Ordering::Relaxed) {
-                    window.refresh();
-                }
-                return;
-            };
+            let Some(hitbox) = hitbox else { return };
             let edge = hitbox.clone();
             let in_edge = move |window: &gpui::Window| {
                 edge.is_hovered(window) && !button.contains(&window.mouse_position())
             };
             let lit = in_edge(window);
-            // Close's icon color is chosen at render: draw once more when this changes it.
-            if last && CLOSE_EDGE_HOVERED.swap(lit, Ordering::Relaxed) != lit {
-                window.refresh();
-            }
             if lit {
                 let color = if last {
-                    crate::theme::danger()
+                    crate::theme::danger_wash(true)
                 } else {
                     crate::theme::wash_strong()
                 };

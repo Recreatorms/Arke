@@ -213,7 +213,6 @@ impl Workspace {
             .on_drop(cx.listener(Self::drop_tab_at_end))
             // Without the sidebar's column, what its top row had first: the mark and Settings.
             .when(theme::sidebar_gone(), |d| d.child(Self::window_lead(cx)))
-            .child(drag_area("title-start", cx).flex_none().w(theme::s_8()).h_full())
             .when(fold.workspaces, |d| {
                 d.child(Self::workspaces_button(cx.entity().downgrade()))
                     .child(drag_area("title-ws-end", cx).flex_none().w(theme::s_4()).h_full())

@@ -1065,7 +1065,7 @@ impl WindowsWindowInner {
             (*params).rgrc[0].top = saved_top;
             if self.state.is_maximized() {
                 let dpi = GetDpiForWindow(handle);
-                (*params).rgrc[0].top += get_frame_thicknessx(dpi);
+                (*params).rgrc[0].top += get_frame_thicknessy(dpi);
             }
             Some(result.0 as isize)
         }
@@ -1271,17 +1271,20 @@ impl WindowsWindowInner {
             monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
             if unsafe { GetMonitorInfoW(monitor, &mut monitor_info) }.as_bool() {
                 let work_area = monitor_info.rcWork;
-                let width = work_area.right - work_area.left;
-                let height = work_area.bottom - work_area.top;
+                let frame_x = get_frame_thicknessx(new_dpi as u32);
+                let frame_y = get_frame_thicknessy(new_dpi as u32);
+                let width = work_area.right - work_area.left + 2 * frame_x;
+                let height = work_area.bottom - work_area.top + 2 * frame_y;
 
-                // Update the window size to match the new monitor work area
-                // This will trigger WM_SIZE which will handle the size change
+                // The work area is the maximized client rectangle. The window rectangle also
+                // includes resize margins off the monitor; sizing it to the work area leaves
+                // those margins visible along the edges of the application.
                 unsafe {
                     SetWindowPos(
                         handle,
                         None,
-                        work_area.left,
-                        work_area.top,
+                        work_area.left - frame_x,
+                        work_area.top - frame_y,
                         width,
                         height,
                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
@@ -1290,10 +1293,16 @@ impl WindowsWindowInner {
                     .log_err();
                 }
 
-                // SetWindowPos may not send WM_SIZE for maximized windows in some cases,
-                // so we manually update the size to ensure proper rendering
-                let device_size = size(DevicePixels(width), DevicePixels(height));
-                self.handle_size_change(device_size, new_scale_factor, true);
+                // A position-only move can skip WM_SIZE. Use the actual client area so the swap
+                // chain and the hit targets agree, including with taskbar reservations.
+                let mut client = RECT::default();
+                if unsafe { GetClientRect(handle, &mut client) }.is_ok() {
+                    let device_size = size(
+                        DevicePixels(client.right - client.left),
+                        DevicePixels(client.bottom - client.top),
+                    );
+                    self.handle_size_change(device_size, new_scale_factor, true);
+                }
             }
         } else {
             // For non-maximized windows, use the suggested RECT from the system

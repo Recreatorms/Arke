@@ -625,7 +625,6 @@ impl Workspace {
         } else {
             strip
                 .h(theme::h_bar())
-                .pl(theme::s_8())
                 .pr(theme::s_8())
                 .flex_none()
         };

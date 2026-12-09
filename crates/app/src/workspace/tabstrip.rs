@@ -42,10 +42,9 @@ pub(super) fn drag_min() -> Pixels {
     theme::scaled_px(48.)
 }
 
-/// The title row's room besides its controls, with the tabs in it: the drag spaces at its start
-/// and between its groups.
+/// The title row's room besides its controls, with the tabs in it: the spaces between groups.
 pub(super) fn title_chrome() -> Pixels {
-    theme::s_8() + theme::s_4() * 2.
+    theme::s_4() * 2.
 }
 
 /// What rounding may leave of an offset at either end.
