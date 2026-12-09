@@ -42,6 +42,12 @@ impl Peek {
         self.open
     }
 
+    pub(super) fn reset(&mut self) {
+        self.bump();
+        self.open = false;
+        self.held = false;
+    }
+
     /// A hover change: a pending open or close from before it drops. Returns the change's
     /// ticket, which a pending open or close checks with [`Self::is_current`].
     const fn bump(&mut self) -> u64 {
@@ -59,13 +65,9 @@ impl Peek {
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
-use crate::settings::SettingsStore;
+use crate::settings::{SIDEBAR_PEEK_MAX_MS, SettingsStore};
 use crate::theme;
 
-/// How long the pointer must rest, still, on the column before the full sidebar opens over the
-/// content. Moving restarts it and a click cancels it: someone heading for a drive or a tab gets
-/// there and clicks without the sidebar opening under the pointer.
-const PEEK_OPEN: Duration = Duration::from_millis(500);
 /// How long the pointer can be outside the open sidebar before it closes (a slip past its edge
 /// doesn't close it).
 const PEEK_CLOSE: Duration = Duration::from_millis(200);
@@ -92,9 +94,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.sidebar.update(cx, |s, cx| {
-            s.peek.bump();
-            s.peek.held = false;
-            s.peek.open = false;
+            s.peek.reset();
             cx.notify();
         });
         let collapsing = !theme::sidebar_collapsed();
@@ -159,7 +159,8 @@ impl Workspace {
             return None;
         }
         let show_pen = !in_pane && (visible || editing);
-        Some(
+        let show_toggle = !settings.hide_sidebar_toggle;
+        (show_toggle || show_pen).then(|| {
             div()
                 .debug_selector(|| "sidebar-header-controls".to_owned())
                 .flex()
@@ -167,7 +168,7 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_4())
                 .px(theme::s_4())
-                .child(Self::sidebar_toggle())
+                .when(show_toggle, |d| d.child(Self::sidebar_toggle()))
                 .when(show_pen, |d| {
                     d.child(
                         marks::mark(div(), Mark::Item(pen))
@@ -181,8 +182,8 @@ impl Workspace {
                             .child(crate::explorer::edit_layout_button()),
                     )
                 })
-                .into_any_element(),
-        )
+                .into_any_element()
+        })
     }
 
     /// The button that collapses or expands the sidebar of window `ws`.
@@ -219,16 +220,19 @@ impl Workspace {
     /// leaving before then cancels it.
     fn rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         let ticket = self.sidebar.update(cx, |s, _| s.peek.bump());
-        if !hovered
-            || self.sidebar.read(cx).peek.open
-            || !SettingsStore::global(cx).read(cx).settings.sidebar_peek
-        {
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        if !hovered || self.sidebar.read(cx).peek.open || !settings.sidebar_peek {
             return;
         }
+        let delay = settings.sidebar_peek_delay_ms.min(SIDEBAR_PEEK_MAX_MS);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PEEK_OPEN).await;
+            cx.background_executor().timer(Duration::from_millis(u64::from(delay))).await;
             let _ = this.update(cx, |this, cx| {
-                if this.sidebar.read(cx).peek.is_current(ticket) && theme::sidebar_collapsed() {
+                let settings = &SettingsStore::global(cx).read(cx).settings;
+                if this.sidebar.read(cx).peek.is_current(ticket)
+                    && settings.sidebar_collapsed
+                    && settings.sidebar_peek
+                {
                     this.sidebar.update(cx, |s, cx| {
                         s.peek.open = true;
                         cx.notify();

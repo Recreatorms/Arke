@@ -216,6 +216,7 @@ pub(crate) struct SettingsPanel {
     backdrop: Option<appearance::BackdropThumb>,
     /// Whether the opacity slider is being dragged.
     slider_drag: Rc<Cell<bool>>,
+    sidebar_delay_drag: Rc<Cell<bool>>,
     /// "Remove Arke from this PC" confirmation, when open.
     #[cfg(windows)]
     pub(super) uninstall: Option<super::uninstall_page::UninstallAsk>,
@@ -377,9 +378,7 @@ impl super::sidebar::Sidebar {
                 d.text_color(theme::text()).child(super::sidebar::here_layer())
             })
             .when(!open, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-                    .child(super::sidebar::nav_hover_outline("open-settings"))
+                super::sidebar::nav_hover(d.text_color(theme::text_muted()), "open-settings")
             })
             .child(
                 svg()
@@ -803,6 +802,7 @@ impl SettingsPanel {
             dropdown_window,
             backdrop: None,
             slider_drag: Rc::default(),
+            sidebar_delay_drag: Rc::default(),
             #[cfg(windows)]
             uninstall: None,
             #[cfg(windows)]

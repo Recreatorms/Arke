@@ -397,10 +397,7 @@ impl Sidebar {
                     d.when(!glide.moving(), |d| d.child(super::place_layer()))
                         .child(glide.mark(super::place_look()))
                 })
-                .when(!here, |d| {
-                    d.hover(|s| s.bg(theme::wash()))
-                        .when(favorite_root, |d| d.child(super::nav_hover_outline(key.clone())))
-                })
+                .when(!here, |d| super::nav_hover(d, key.clone()))
                 .child(if let Some(letter) = compact_letter {
                     div().flex_none().w(theme::icon()).h(theme::h_row_side()).flex().items_center().justify_center().text_size(theme::fs_12()).child(format!("{letter}:")).into_any_element()
                 } else { match icon {

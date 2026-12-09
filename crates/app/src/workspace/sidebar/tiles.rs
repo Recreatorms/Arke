@@ -268,9 +268,7 @@ impl Sidebar {
             })
             // No background by default (six gray tiles look heavy), only on hover. The current location gets the paper surface.
             .when(!here, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-                    .child(super::nav_hover_outline(group))
+                super::nav_hover(d.text_color(theme::text_muted()), group)
             })
             .child(glyph)
             .when(self.label_opacity.get() > 0., |d| d.child(div().min_w_0().flex_1().opacity(self.label_opacity.get()).child(name)))

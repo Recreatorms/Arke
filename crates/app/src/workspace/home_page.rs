@@ -88,10 +88,9 @@ impl super::sidebar::Sidebar {
             .gap(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .when(open, |d| d.bg(theme::selection()).text_color(theme::text()))
+            .when(open, |d| d.text_color(theme::text()).child(super::sidebar::here_layer()))
             .when(!open, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                super::sidebar::nav_hover(d.text_color(theme::text_muted()), "open-home")
             })
             .child(crate::assets::tinted(Icon::KfHome, theme::icon(), theme::text()))
             .when(self.label_opacity.get() > 0., |d| d.child(div().flex_1().min_w_0().truncate().opacity(self.label_opacity.get()).child(t!("home.title").into_owned())))

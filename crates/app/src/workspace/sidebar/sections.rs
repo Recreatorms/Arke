@@ -122,9 +122,7 @@ impl Sidebar {
             .when(selected, |d| {
                 d.child(super::here_layer())
             })
-            .when(!selected, |d| {
-                d.hover(|s| s.bg(theme::wash())).child(super::nav_hover_outline(id))
-            })
+            .when(!selected, |d| super::nav_hover(d, id))
             // The chevron follows the title, so the heading's buttons keep the right edge and
             // line up across sections whether or not the chevron shows.
             .child(

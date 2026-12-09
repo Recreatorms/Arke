@@ -1021,6 +1021,9 @@ impl Render for Sidebar {
         }
         self.sections_flip.frame();
         let collapsed = theme::sidebar_collapsed();
+        if !collapsed {
+            self.peek.reset();
+        }
         let open = self.peek.is_open();
         let visual = self.panel_motion.fraction(!collapsed || open, window, cx);
         let rail = theme::rail_w();
@@ -1054,23 +1057,15 @@ impl Render for Sidebar {
         if collapsed && !open {
             surface = self.compact_sidebar_events(surface, cx);
         }
-        // Only the part floating over files needs a backing. The reserved column uses the
-        // window's actual frame, including Mica and the chosen tint, throughout a pinned toggle.
+        // The entire floating panel shares a single themed surface. Filling only the part
+        // covering the content would leave a seam where it meets the Mica of the reserved column.
         let surface = surface
             .when(overlay, |d| {
-                d.occlude()
+                d.bg(theme::frame_solid())
+                    .occlude()
                     .on_mouse_move(self.on_window(|ws, e: &gpui::MouseMoveEvent, _, cx| {
                         ws.peek_pointer_moved(e, cx);
                     }))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(reserved)
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .bg(theme::frame_solid()),
-                    )
             })
             .child(self.panel_contents(width, progress, cx));
         let column = if overlay {
@@ -1136,15 +1131,22 @@ fn highlight_layer(look: crate::motion::Look) -> AnyElement {
         .into_any_element()
 }
 
-/// Draws a hover outline without changing row dimensions or icon alignment.
-pub(super) fn nav_hover_outline(group: impl Into<SharedString>) -> gpui::Div {
-    div()
+/// A shared hover treatment for navigable rows. The outline doesn't affect their dimensions.
+pub(super) fn nav_hover(
+    row: gpui::Stateful<Div>,
+    group: impl Into<SharedString>,
+) -> gpui::Stateful<Div> {
+    let group = group.into();
+    let outline = div()
         .absolute()
         .inset_0()
         .rounded(theme::r_8())
         .border_1()
         .border_color(theme::clear())
-        .group_hover(group, |s| s.border_color(theme::line()))
+        .group_hover(group.clone(), |s| s.border_color(theme::line()));
+    row.group(group)
+        .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+        .child(outline)
 }
 
 /// How [`here_layer`] looks, for its highlight travelling between tiles and tabs.

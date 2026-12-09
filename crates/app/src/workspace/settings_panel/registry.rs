@@ -992,6 +992,21 @@ pub(super) static ROWS: &[Row] = &[
     .holds(on_off!(single_window)),
     // Sidebar and Home.
     Row::new(
+        (P::SidebarHome, G::Sidebar, 1),
+        "sidebar-expanded",
+        "settings.sidebar_expanded",
+        tabs_sidebar::sidebar_expanded,
+    )
+    .words(&["ctrl+b"])
+    .holds(plain!(sidebar_collapsed, |s| on_off(!s.sidebar_collapsed))),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 2),
+        "show-sidebar-toggle",
+        "settings.show_sidebar_toggle",
+        tabs_sidebar::show_sidebar_toggle,
+    )
+    .holds(plain!(hide_sidebar_toggle, |s| on_off(!s.hide_sidebar_toggle))),
+    Row::new(
         (P::SidebarHome, G::Sidebar, 7),
         "profile-in-this-pc",
         "settings.profile_in_this_pc",
@@ -1010,6 +1025,16 @@ pub(super) static ROWS: &[Row] = &[
         tabs_sidebar::sidebar_peek,
     )
     .holds(on_off!(sidebar_peek)),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 11),
+        "sidebar-peek-delay",
+        "settings.sidebar_peek_delay",
+        tabs_sidebar::sidebar_peek_delay,
+    )
+    .holds(plain!(sidebar_peek_delay_ms, |s| t!(
+        "settings.sidebar_peek_delay_value",
+        ms = s.sidebar_peek_delay_ms.min(crate::settings::SIDEBAR_PEEK_MAX_MS)
+    ))),
     Row::new(
         (P::SidebarHome, G::Sidebar, 20),
         "sidebar-follow",

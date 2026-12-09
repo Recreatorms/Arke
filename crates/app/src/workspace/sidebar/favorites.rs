@@ -490,8 +490,8 @@ impl Sidebar {
             .cursor_pointer()
             // Shown in the active tab: marked like the current folder in the tree above.
             .relative()
-            .when(open, |d| d.bg(theme::selection()))
-            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
+            .when(open, |d| d.child(super::place_layer()))
+            .when(!open, |d| super::nav_hover(d, "open-recycle"))
             .child(
                 svg()
                     .path(Icon::Trash.path()).debug_selector(|| "sidebar-trash-icon".to_owned())

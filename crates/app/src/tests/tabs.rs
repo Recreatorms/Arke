@@ -2484,9 +2484,13 @@ fn the_collapsed_sidebar_opens_while_the_pointer_rests_on_it(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(!peek(cx), "clicked, not rested");
 
-    // Resting, still, opens it over the content.
+    // The chosen delay replaces the default. Resting still opens it over the content.
+    change(cx, |st| st.sidebar_peek_delay_ms = 900);
     cx.simulate_mouse_move(rail + gpui::point(gpui::px(0.), gpui::px(8.)), None, none);
     cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    assert!(!peek(cx), "the default delay has passed but the chosen delay has not");
+    cx.executor().advance_clock(Duration::from_millis(350));
     cx.run_until_parked();
     assert!(peek(cx));
     assert!(cx.debug_bounds("sidebar-peek").is_some());
@@ -2521,7 +2525,7 @@ fn the_collapsed_sidebar_opens_while_the_pointer_rests_on_it(cx: &mut TestAppCon
     // Off: resting does nothing.
     change(cx, |st| st.sidebar_peek = false);
     cx.simulate_mouse_move(rail, None, none);
-    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.executor().advance_clock(Duration::from_millis(1000));
     cx.run_until_parked();
     assert!(!peek(cx));
 }

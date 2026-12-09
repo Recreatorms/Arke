@@ -1544,6 +1544,18 @@ settings.portable:
   ru: "Переносной режим: все хранится в папке данных рядом с arke.exe, поэтому параметры, которые записывали бы данные в Windows (меню «Пуск», автозапуск, обработка папок, служба поиска), отключены."
   fr: "Mode portable : tout reste dans le dossier de données à côté d'arke.exe ; les options qui écriraient dans Windows (menu Démarrer, démarrage, gestion des dossiers, service de recherche) sont donc désactivées."
   ko: "포터블 모드: 모든 파일이 arke.exe 옆의 data 폴더에 저장되므로 Windows에 기록하는 옵션(시작 메뉴, 시작 프로그램, 폴더 처리, 검색 서비스)은 꺼져 있습니다."
+settings.sidebar_expanded:
+  en: Expand the sidebar
+  ru: "Разворачивать боковую панель"
+settings.show_sidebar_toggle:
+  en: Show the sidebar toggle button
+  ru: "Показывать кнопку переключения боковой панели"
+settings.sidebar_peek_delay:
+  en: Sidebar opening delay
+  ru: "Задержка открытия боковой панели"
+settings.sidebar_peek_delay_value:
+  en: "%{ms} ms"
+  ru: "%{ms} мс"
 settings.sidebar_peek:
   en: Open the collapsed sidebar when the pointer rests on it
   zh-TW: 收起的側邊欄在滑鼠停住時展開
