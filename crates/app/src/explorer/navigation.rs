@@ -377,45 +377,28 @@ impl Explorer {
     }
 
     pub(super) fn launch_admin_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        // Remove the action while Windows owns the prompt to prevent duplicate clicks.
-        self.error_action = None;
         #[cfg(windows)]
         {
-            let previous = self.error.clone();
-            let original_failure = self.failed.as_ref().map(|f| f.path.clone());
-            let token = self.retry_token;
-            let (tx, rx) = flume::bounded(1);
-            let folder = path.clone();
-            spawn_thread("open-admin-folder", move || {
-                let _ = tx.send(crate::platform::windows::open_admin_folder(&folder));
-            });
-            cx.spawn(async move |this, cx| {
-                let Ok(result) = rx.recv_async().await else {
-                    return;
-                };
-                let _ = this.update(cx, |this, cx| {
-                    if this.retry_token != token
-                        || this.error != previous
-                        || this.failed.as_ref().map(|f| &f.path) != original_failure.as_ref()
-                    {
-                        return;
-                    }
-                    match result {
-                        Ok(()) => this.error = None,
-                        Err(err) => {
-                            if err.kind() != std::io::ErrorKind::Interrupted {
-                                this.error = Some(
-                                    t!("error.open_failed", name = path.display(), error = err)
-                                        .into_owned(),
-                                );
-                            }
-                            this.error_action = Some(ErrorAction::OpenAdmin(path));
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+            let previous = self.pending.take();
+            let kind = previous.as_ref().map_or(NavKind::New, |p| p.kind);
+            let select = previous
+                .as_ref()
+                .map_or_else(Vec::new, |p| p.select.clone());
+            if let Some(pending) = previous {
+                self.folder_view_on_fail(pending.folder_view, cx);
+            }
+            self.error = None;
+            self.error_action = None;
+            let source = path.clone();
+            self.go_to_using(
+                path,
+                kind,
+                select,
+                Some(Box::new(move |cancel| {
+                    crate::platform::windows::admin_listing::list(&source, cancel)
+                })),
+                cx,
+            );
         }
         #[cfg(not(windows))]
         let _ = (path, cx);

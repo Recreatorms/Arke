@@ -187,6 +187,21 @@ pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
     let args = text_args();
     #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some(platform::windows::admin_listing::ARG) {
+        let path = std::env::args_os().nth(4).map(std::path::PathBuf::from);
+        let owner = args.get(2).and_then(|v| v.parse().ok());
+        let request = args.get(3).and_then(|v| v.parse().ok());
+        return match (owner, request, path) {
+            (Some(owner), Some(request), Some(path))
+                if platform::windows::admin_listing::serve(owner, request, &path).is_ok() =>
+            {
+                std::process::ExitCode::SUCCESS
+            }
+            _ => std::process::ExitCode::FAILURE,
+        };
+    }
+
+    #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(INDEXD_ARG) {
         return arke_indexd::cli::run(args[2..].to_vec(), Some(INDEXD_ARG));
     }
