@@ -683,6 +683,108 @@ fn handler_string(path: &Path, what: windows::Win32::UI::Shell::ASSOCSTR) -> Opt
     (!text.is_empty()).then_some(text)
 }
 
+/// A permission check for an explicit document open. Open the handle without reading data or
+/// recalling cloud content. Only a genuine file access denial warrants asking for elevation.
+fn document_read_denied(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_NO_RECALL, FILE_READ_DATA};
+
+    path.is_absolute()
+        && !crate::shell::runs_itself(path)
+        && icons::is_local_disk(path)
+        && std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_DATA.0)
+            .custom_flags(FILE_FLAG_OPEN_NO_RECALL.0)
+            .open(path)
+            .is_err_and(|error| error.raw_os_error() == Some(5))
+}
+
+fn elevated_document_handler(path: &Path) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::FOLDERID_System;
+
+    let desktop = handler_exe(path).filter(|program| {
+        program.is_absolute()
+            && icons::is_local_disk(program)
+            && program
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            && program.file_name().is_some_and(|name| {
+                // These names describe general-purpose launchers, not document applications.
+                ![
+                    "rundll32.exe",
+                    "dllhost.exe",
+                    "explorer.exe",
+                    "OpenWith.exe",
+                    "cmd.exe",
+                    "powershell.exe",
+                    "pwsh.exe",
+                    "mshta.exe",
+                    "wscript.exe",
+                    "cscript.exe",
+                    "regedit.exe",
+                    "msiexec.exe",
+                ]
+                .iter()
+                .any(|host| name.eq_ignore_ascii_case(host))
+            })
+    });
+    desktop.or_else(|| {
+        // XML can be associated with an indirect Shell handler. A text editor can open the
+        // original in that case, without interpreting a registry command as an elevated action.
+        let text = path.extension().is_some_and(|ext| {
+            ["xml", "txt", "log", "ini", "cfg", "json", "csv"]
+                .iter()
+                .any(|name| ext.eq_ignore_ascii_case(name))
+        });
+        text.then(|| known_folder(&FOLDERID_System).map(|p| p.join("notepad.exe")))
+            .flatten()
+    })
+}
+
+fn open_document_as_admin(path: &Path) -> Result<(), ShellError> {
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_CANCELLED};
+    use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
+
+    let access_denied = || {
+        ShellError::Io(std::io::Error::from_raw_os_error(
+            ERROR_ACCESS_DENIED.0 as i32,
+        ))
+    };
+    let program = elevated_document_handler(path).ok_or_else(access_denied)?;
+    let argument = program_drop::arguments(&[long_path::shell_form(path).into_owned()]);
+    let argument = wide(argument);
+    let executable = wide(program.as_os_str());
+    let directory = program.parent().map(|dir| wide(dir.as_os_str()));
+    let verb = wide("runas");
+    // SAFETY: initializes STA on this worker before opening a document through the Shell.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(executable.as_ptr()),
+        lpParameters: PCWSTR(argument.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(PCWSTR::null(), |dir| PCWSTR(dir.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: all string pointers live through the synchronous call.
+    let result = unsafe { ShellExecuteExW(&raw mut info) };
+    if com.is_ok() {
+        // SAFETY: balances the successful call above on this thread.
+        unsafe { CoUninitialize() };
+    }
+    result.map_err(|error| {
+        if error.code() == ERROR_CANCELLED.to_hresult() {
+            access_denied()
+        } else {
+            ShellError::Os(error.into())
+        }
+    })
+}
+
 impl Shell for WinShell {
     fn quick_access_pinned(&self) -> Option<Vec<PathBuf>> {
         quick_access::read_pins()
@@ -810,6 +912,14 @@ impl Shell for WinShell {
             !arke_core::fs::is_ui_thread(),
             "open must not run on the UI thread"
         );
+        if document_read_denied(path) {
+            let result = if self.can_elevate(&[path.to_owned()]) {
+                open_document_as_admin(path)
+            } else {
+                Err(std::io::Error::from_raw_os_error(5).into())
+            };
+            return result;
+        }
         // Past `MAX_PATH` ShellExecuteEx cuts the path, and `…\abcdefg.zip` was opened as `…\ab`
         // (#645): it gets a form short enough that keeps the file's own name.
         let shown = long_path::shell_form(path);
@@ -930,7 +1040,10 @@ impl Shell for WinShell {
         // starts by itself (programs, scripts, shortcuts), and paths past `MAX_PATH` (which
         // `open` shortens), open one by one as before.
         let groups = crate::shell::open_groups(paths, |path| {
-            if crate::shell::runs_itself(path) || path.as_os_str().len() >= 240 {
+            if crate::shell::runs_itself(path)
+                || path.as_os_str().len() >= 240
+                || document_read_denied(path)
+            {
                 return None;
             }
             handler_progid(path).map(|progid| progid.to_lowercase())
