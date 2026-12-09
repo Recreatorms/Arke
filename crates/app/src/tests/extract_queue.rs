@@ -308,7 +308,9 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     let before = cx.update(|_, app| app.windows().len());
     menu_on(&view, cx, &["sample.ZIP"]);
     run_command(&view, cx, MenuCommand::Open);
-    cx.run_until_parked();
+    wait_until(cx, &view, "archive listed", |v| {
+        v.in_archive() && view_names(v) == ["src"]
+    });
     assert_eq!(cx.update(|_, app| app.windows().len()), before);
     assert_eq!(
         view.update(cx, |v, _| v.tab_title().to_string()),
@@ -316,7 +318,11 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     );
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
-    cx.simulate_keystrokes("down enter down ctrl-c");
+    cx.simulate_keystrokes("down enter");
+    wait_until(cx, &view, "archive folder listed", |v| {
+        view_names(v) == ["example.txt"]
+    });
+    cx.simulate_keystrokes("down ctrl-c");
     wait_until(cx, &view, "clipboard has extracted file", |_| {
         shell.clipboard.lock().is_some()
     });
@@ -329,9 +335,11 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     });
     assert_eq!(std::fs::read(&shell.opened.lock()[0]).unwrap(), b"hello");
     cx.simulate_keystrokes("backspace");
-    assert!(view.update(cx, |v, _| v.archive_view.is_some()));
+    wait_until(cx, &view, "back to archive root", |v| {
+        view_names(v) == ["src"]
+    });
     cx.simulate_keystrokes("backspace");
-    assert!(view.update(cx, |v, _| v.archive_view.is_none()));
+    wait_until(cx, &view, "back to real folder", |v| !v.in_archive());
     assert_eq!(std::fs::read(clipboard_file).unwrap(), b"hello");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

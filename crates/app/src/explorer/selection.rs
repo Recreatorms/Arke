@@ -540,7 +540,8 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if let Some(ix) = self.current_cursor()
-            && let Some((path, true)) = self.path_at(ix)
+            && let Some((path, is_dir)) = self.path_at(ix)
+            && let Some(path) = crate::archive_browser::folder_target(path, is_dir)
         {
             cx.emit(ExplorerEvent::OpenInNewTab {
                 path,
@@ -557,7 +558,8 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if let Some(ix) = self.current_cursor()
-            && let Some((path, true)) = self.path_at(ix)
+            && let Some((path, is_dir)) = self.path_at(ix)
+            && let Some(path) = crate::archive_browser::folder_target(path, is_dir)
         {
             cx.emit(ExplorerEvent::OpenInSplit { path });
         }
@@ -635,30 +637,21 @@ impl Explorer {
     pub(super) fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
-        if let Some(kind) = crate::archive_browser::kind(&path) {
-            if self.keeps_folder() {
-                cx.emit(ExplorerEvent::OpenInNewTab {
-                    path,
-                    activate: true,
-                });
-                return;
-            }
-            let title = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-                .into();
-            let browser = crate::archive_browser::Browser::open(
-                path,
-                kind,
-                self.services.fs.clone(),
-                self.services.shell.clone(),
-                self.list_focus.clone(),
+        if crate::archive_browser::Location::parse(&path).is_some() {
+            self.archive_members(
+                vec![(path, false)],
+                crate::archive_browser::Action::Open,
+                None,
                 cx,
             );
-            self.archive_view = Some((title, browser));
-            cx.notify();
+            return;
+        }
+        if crate::archive_browser::kind(&path).is_some() {
+            self.navigate(
+                crate::archive_browser::root(&path),
+                arke_core::NavKind::New,
+                cx,
+            );
             return;
         }
         let shell = Arc::clone(&self.services.shell);
@@ -693,6 +686,12 @@ impl Explorer {
         mut paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        if self.in_archive() {
+            if let Some(path) = paths.into_iter().next() {
+                self.open_file(path, cx);
+            }
+            return;
+        }
         if paths.len() < 2 {
             if let Some(path) = paths.pop() {
                 self.open_file(path, cx);
@@ -704,12 +703,19 @@ impl Explorer {
         let (individual, files): (Vec<_>, Vec<_>) = paths
             .into_iter()
             .partition(|p| is_shortcut(p) || crate::archive_browser::kind(p).is_some());
+        let mut archive_opened = false;
         for path in individual {
-            if self.archive_view.is_some() && crate::archive_browser::kind(&path).is_some() {
-                cx.emit(ExplorerEvent::OpenInNewTab {
-                    path,
-                    activate: false,
-                });
+            if crate::archive_browser::kind(&path).is_some() {
+                let root = crate::archive_browser::root(&path);
+                if archive_opened {
+                    cx.emit(ExplorerEvent::OpenInNewTab {
+                        path: root,
+                        activate: false,
+                    });
+                } else {
+                    self.open_file(path, cx);
+                    archive_opened = true;
+                }
             } else {
                 self.open_file(path, cx);
             }

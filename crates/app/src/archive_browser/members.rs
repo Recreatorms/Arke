@@ -10,7 +10,7 @@ pub(super) struct Retained(pub Arc<parking_lot::Mutex<Vec<TempDir>>>);
 impl gpui::Global for Retained {}
 
 #[derive(Clone, Copy)]
-pub(super) enum Action {
+pub(crate) enum Action {
     Open,
     Copy,
     Extract,
@@ -18,6 +18,7 @@ pub(super) enum Action {
 pub(super) enum Materialized {
     Message(String),
     Nested(PathBuf),
+    Copied(u32),
 }
 
 fn check(cancel: &AtomicBool) -> Result<(), String> {
@@ -123,10 +124,10 @@ pub(super) fn run(
             }
         }
         Action::Copy => {
-            shell
+            let seq = shell
                 .set_clipboard_files(&crate::shell::ClipboardFiles { paths, cut: false })
                 .map_err(|e| e.to_string())?;
-            Materialized::Message(String::new())
+            Materialized::Copied(seq)
         }
         Action::Extract => unreachable!(),
     };

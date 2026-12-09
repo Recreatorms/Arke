@@ -2481,6 +2481,13 @@ impl Explorer {
         is_move: bool,
         cx: &mut Context<Self>,
     ) {
+        if crate::archive_browser::Location::parse(&dest).is_some()
+            || sources
+                .iter()
+                .any(|p| crate::archive_browser::Location::parse(p).is_some())
+        {
+            return;
+        }
         // Not highlighted as a target, so no message either. A copy into the folder the items
         // are in already is what the drop menu offers there (#667): Windows names the copies.
         if !useful_drop(&sources, &dest) && (is_move || !already_in(&sources, &dest)) {

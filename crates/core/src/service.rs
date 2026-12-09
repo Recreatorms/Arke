@@ -129,10 +129,15 @@ pub struct ListTiming {
 /// Receives [`IoEvent`]s on background threads.
 pub type Sink = Arc<dyn Fn(IoEvent) + Send + Sync>;
 
+/// Supplies entries for a virtual directory and observes the current request's cancellation.
+pub type VirtualListing =
+    Box<dyn FnOnce(&std::sync::atomic::AtomicBool) -> std::io::Result<crate::fs::DirIter> + Send>;
+
 /// Lists and watches directories on background threads (see the module docs).
 pub struct DirService {
     fs: Arc<dyn Fs>,
     current: Arc<AtomicU64>,
+    virtual_cancel: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
     sink: Sink,
     probe: Option<Arc<dyn NetProbe>>,
     cache: Arc<Mutex<NetCache>>,
@@ -209,6 +214,7 @@ impl DirService {
         Self {
             fs,
             current: Arc::new(AtomicU64::new(0)),
+            virtual_cancel: Mutex::new(None),
             sink,
             probe: None,
             cache: Arc::default(),
@@ -241,14 +247,50 @@ impl DirService {
 
     /// Starts listing `path`. Returns the new generation immediately and does no I/O itself.
     pub fn navigate(&self, path: PathBuf, opts: ListOptions) -> Gen {
+        self.navigate_using(path, opts, None)
+    }
+
+    /// Lists a read-only virtual directory through the ordinary directory pipeline.
+    pub fn navigate_virtual(
+        &self,
+        path: PathBuf,
+        opts: ListOptions,
+        listing: VirtualListing,
+    ) -> Gen {
+        self.navigate_using(
+            path,
+            ListOptions {
+                watch: false,
+                follow_shortcut: false,
+                ..opts
+            },
+            Some(listing),
+        )
+    }
+
+    fn navigate_using(
+        &self,
+        path: PathBuf,
+        opts: ListOptions,
+        listing: Option<VirtualListing>,
+    ) -> Gen {
         let generation = self.current.fetch_add(1, Ordering::AcqRel) + 1;
         self.stop_threads();
+        let listing = listing.map(|load| {
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            *self.virtual_cancel.lock() = Some(cancel.clone());
+            (load, cancel)
+        });
         let job = Job {
             generation,
             fs: Arc::clone(&self.fs),
             current: Arc::clone(&self.current),
             sink: Arc::clone(&self.sink),
-            probe: self.probe.clone(),
+            probe: if listing.is_none() {
+                self.probe.clone()
+            } else {
+                None
+            },
             cache: Arc::clone(&self.cache),
             recheck: Arc::clone(&self.recheck),
             watch_stop: Arc::clone(&self.watch_stop),
@@ -265,7 +307,7 @@ impl DirService {
                 let failed = job.clone();
                 let shown = path.clone();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    job.list_dir(path, opts, requested_at);
+                    job.list_dir(path, opts, requested_at, listing);
                 }));
                 if result.is_err() {
                     failed.send(IoEvent::ListFailed {
@@ -291,6 +333,9 @@ impl DirService {
     /// Stops the previous folder's watch and wakes its recheck thread to quit (call after bumping
     /// the generation: a watch that registers later sees it is stale and stops by itself).
     fn stop_threads(&self) {
+        if let Some(cancel) = self.virtual_cancel.lock().take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         // Dropping the sender ends the recheck thread's wait.
         drop(self.recheck.lock().take());
         let stop = self.watch_stop.lock().take();
@@ -516,7 +561,13 @@ impl Job {
         clippy::too_many_lines,
         reason = "one pass: list, watch, snapshot, sort, answer"
     )]
-    fn list_dir(self, path: PathBuf, opts: ListOptions, requested_at: Instant) {
+    fn list_dir(
+        self,
+        path: PathBuf,
+        opts: ListOptions,
+        requested_at: Instant,
+        virtual_listing: Option<(VirtualListing, Arc<std::sync::atomic::AtomicBool>)>,
+    ) {
         let generation = self.generation;
         let unc = self.probe.as_ref().and_then(|p| p.unc(&path));
         let network = unc.is_some();
@@ -529,8 +580,24 @@ impl Job {
             self.fail(path, error, kind);
             return;
         }
-        let Some((iter, shares)) = self.open_listing(&path, network) else {
-            return;
+        let (iter, shares) = if let Some((load, cancel)) = virtual_listing {
+            match load(&cancel) {
+                Ok(iter) => (iter, false),
+                Err(error) => {
+                    let (message, kind) = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                        crate::net::describe(&error, false)
+                    } else {
+                        (error.to_string(), FailKind::Other)
+                    };
+                    self.fail(path, message, kind);
+                    return;
+                }
+            }
+        } else {
+            let Some(listing) = self.open_listing(&path, network) else {
+                return;
+            };
+            listing
         };
         if self.is_stale() || !self.claim_listing() {
             return;
@@ -900,6 +967,46 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         false
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn TestNavigateVirtual() {
+        let (service, events) = service(FakeFs::new());
+        let (started_tx, started_rx) = flume::bounded(1);
+        let (check_tx, check_rx) = flume::bounded(1);
+        let (cancelled_tx, cancelled_rx) = flume::bounded(1);
+        let first = service.navigate_virtual(
+            PathBuf::from("first"),
+            opts(true),
+            Box::new(move |cancel| {
+                started_tx.send(()).unwrap();
+                check_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                cancelled_tx.send(cancel.load(Ordering::Relaxed)).unwrap();
+                Ok(Box::new(std::iter::empty()))
+            }),
+        );
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let second = service.navigate_virtual(
+            PathBuf::from("second"),
+            opts(true),
+            Box::new(|_| {
+                Ok(Box::new(
+                    [Ok(Entry::new("folder", EntryKind::Dir, 0, None, 0))].into_iter(),
+                ))
+            }),
+        );
+        check_tx.send(()).unwrap();
+        assert!(cancelled_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(e,
+            IoEvent::Listing {generation,entries,complete:true,..} if *generation==second && entries[0].is_dir_like()
+        )));
+        assert!(
+            !events
+                .lock()
+                .iter()
+                .any(|e| matches!(e,IoEvent::Listing{generation,..} if *generation==first))
+        );
     }
 
     fn complete_listing_of(events: &Events, path: &Path) -> Option<usize> {

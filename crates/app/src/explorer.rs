@@ -993,7 +993,7 @@ pub(crate) struct Explorer {
     /// out (`menu.rs` keeps it).
     pub(crate) context_menu: menu::Menus,
     /// This tab's archive jobs and its place in the archive queue (`menu/archive.rs` keeps them).
-    pub(crate) archive_view: Option<(SharedString, Entity<crate::archive_browser::Browser>)>,
+    archive_cache: crate::archive_browser::Cache,
     pub(crate) archives: menu::Archives,
     /// What file operations wait to see in the listing (`ops.rs` keeps it).
     awaited: ops::Awaited,
@@ -1362,7 +1362,7 @@ impl Explorer {
             renaming: None,
             rename_in_flight: None,
             context_menu: menu::Menus::default(),
-            archive_view: None,
+            archive_cache: Default::default(),
             archives: menu::Archives::new(),
             awaited: ops::Awaited::new(),
             vanished_selection: None,

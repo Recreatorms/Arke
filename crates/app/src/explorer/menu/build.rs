@@ -260,7 +260,39 @@ impl Explorer {
         extended: bool,
         cx: &mut Context<Self>,
     ) -> ContextMenu {
+        use MenuCommand as C;
         let targets = self.menu_targets();
+        if self.in_archive() {
+            let entries = if targets.is_empty() {
+                vec![self.sort_submenu()]
+            } else {
+                let mut entries = vec![item(t!("menu.open"), Some("Enter"), C::Open)];
+                if matches!(targets.as_slice(), [(_, true)]) {
+                    entries.extend([
+                        item(
+                            t!("menu.open_in_new_tab"),
+                            Some("Ctrl+Enter"),
+                            C::OpenInNewTab,
+                        ),
+                        item(t!("menu.open_in_split"), None, C::OpenInSplit),
+                        item(t!("menu.open_new_window"), None, C::OpenInNewWindow),
+                    ]);
+                }
+                entries.push(item(t!("menu.copy"), Some("Ctrl+C"), C::Copy));
+                if self.pane.peer.as_ref().is_some_and(|p| {
+                    crate::archive_browser::Location::parse(p).is_none()
+                        && !arke_core::remote::is_remote(p)
+                }) {
+                    entries.push(item(
+                        t!("menu.copy_to_other_pane"),
+                        Some("Alt+C"),
+                        C::CopyToPeer,
+                    ));
+                }
+                entries
+            };
+            return ContextMenu::new(position, entries, cx.focus_handle(), targets);
+        }
         let pinned = {
             let store = SettingsStore::global(cx);
             let settings = &store.read(cx).settings;
@@ -637,16 +669,19 @@ impl Explorer {
         }
         let single = targets.len() == 1;
         let (path, is_dir) = &targets[0];
+        let folder_like = single && (*is_dir || is_archive(path));
         // Inside this folder, as at the top of VS Code's explorer menu. A server's shares are
         // only listed, so nothing can be made in `\\server` itself.
         let new_in = single && *is_dir && arke_core::net::bare_server(path).is_none();
         let mut entries = vec![item(lab("open", t!("menu.open")), Some("Enter"), C::Open)];
-        if single && *is_dir {
+        if folder_like {
             entries.push(item(
                 lab("open_tab", t!("menu.open_in_new_tab")),
                 Some("Ctrl+Enter"),
                 C::OpenInNewTab,
             ));
+        }
+        if single && *is_dir {
             entries.push(MenuEntry::Separator);
             if new_in {
                 entries.push(Self::new_submenu(vec![
@@ -769,7 +804,7 @@ impl Explorer {
             ));
         }
         entries.push(MenuEntry::Separator);
-        if single && *is_dir {
+        if folder_like {
             entries.push(item(
                 lab("new_window", t!("menu.open_new_window")),
                 None,

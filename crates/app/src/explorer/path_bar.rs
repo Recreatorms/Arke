@@ -874,9 +874,12 @@ impl Explorer {
 
     /// The folder's breadcrumbs, a renamed drive or network place under its name.
     fn display_crumbs(&self) -> Vec<(String, PathBuf)> {
-        let mut crumbs = self
-            .display_path()
-            .map_or_default(arke_core::path::breadcrumbs);
+        let mut crumbs = self.display_path().map_or_else(Vec::new, |path| {
+            match crate::archive_browser::Location::parse(path) {
+                Some(archive) => archive.crumbs(),
+                None => arke_core::path::breadcrumbs(path),
+            }
+        });
         for (label, path) in &mut crumbs {
             if let Some(name) = crate::place_names::shown_name(&self.display.place_names, path) {
                 *label = name;
