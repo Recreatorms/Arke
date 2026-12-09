@@ -1011,6 +1011,8 @@ pub(crate) struct Settings {
     pub(crate) ui_scale: u32,
     /// Dragged sidebar width at 100% scale; 0 is the default width.
     pub(crate) sidebar_width: f32,
+    /// User width of the Settings category list at 100% scale, or automatic.
+    pub(crate) settings_nav_width: Option<f32>,
     /// Height of the sidebar's places (favorites, This PC, Network) above the tabs, dragged on the
     /// line between them, at 100% scale; 0 shares the room by itself (the tabs give way first).
     pub(crate) sidebar_split: f32,
@@ -1290,6 +1292,7 @@ impl Default for Settings {
             background_opacity: 20,
             ui_scale: 100,
             sidebar_width: 0.,
+            settings_nav_width: None,
             sidebar_split: 0.,
             show_hidden: false,
             start_location: StartLocation::default(),

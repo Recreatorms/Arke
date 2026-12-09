@@ -655,3 +655,27 @@ fn the_pane_divider_wins_over_the_right_panes_list(cx: &mut TestAppContext) {
     release(cx, at + point(px(100.), px(0.)));
     assert!(!right.update(cx, |v, _| v.marquee_started_for_test()));
 }
+
+#[gpui::test]
+fn settings_categories_resize_and_remember_width(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\work", 1);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\work");
+    cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+    cx.simulate_keystrokes("ctrl-,");
+    cx.run_until_parked();
+    let before = cx.debug_bounds("settings-nav").unwrap().size.width;
+    let from = cx.debug_bounds("settings-nav-divider").unwrap().center();
+    let to = point(from.x + px(66.), from.y);
+    press(cx, from);
+    cx.run_until_parked();
+    drag_to(cx, to);
+    cx.run_until_parked();
+    release(cx, to);
+    let after = cx.debug_bounds("settings-nav").unwrap().size.width;
+    assert_eq!(after, before + px(66.));
+    assert!(settings(cx).settings_nav_width.is_some());
+    cx.simulate_keystrokes("escape ctrl-,");
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("settings-nav").unwrap().size.width, after);
+}

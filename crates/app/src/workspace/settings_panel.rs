@@ -154,6 +154,8 @@ pub(crate) struct SettingsPanel {
     pub(super) focus: FocusHandle,
     /// The categories, one tab stop: Up and Down pick the category (#322).
     nav_focus: FocusHandle,
+    // Pointer origin, initial width and live width, in logical window pixels.
+    nav_drag: Option<(Pixels, Pixels, Pixels)>,
     /// The theme tiles and the accent swatches, one tab stop each (#322).
     radios: [FocusHandle; 2],
     scroll: ScrollHandle,
@@ -757,6 +759,7 @@ impl SettingsPanel {
             shell,
             focus: cx.focus_handle(),
             nav_focus: stop_handle(cx),
+            nav_drag: None,
             radios: std::array::from_fn(|_| stop_handle(cx)),
             scroll: ScrollHandle::new(),
             scrollbar_drag: ScrollbarDrag::default(),
@@ -1064,14 +1067,63 @@ impl SettingsPanel {
             .child(crate::explorer::caption_buttons(window))
     }
 
+    fn nav_divider(&self, width: Pixels, limit: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        use crate::splitter::{DragEnd, Splitter};
+        let hit = div()
+            .absolute()
+            .left(width - theme::s_4())
+            .top_0()
+            .bottom_0()
+            .w(theme::s_8());
+        let line = div().w(theme::s_2()).h_full().mx_auto();
+        Splitter::new("settings-nav-divider", gpui::CursorStyle::ResizeColumn)
+            .dragging(self.nav_drag.is_some())
+            .on_start(cx.listener(move |panel, e: &gpui::MouseDownEvent, _, cx| {
+                panel.nav_drag = Some((e.position.x, width, width));
+                cx.notify();
+            }))
+            .on_drag(cx.listener(move |panel, e: &gpui::MouseMoveEvent, _, cx| {
+                if let Some((origin, start, live)) = &mut panel.nav_drag {
+                    *live = (*start + (e.position.x - *origin)).clamp(nav_w_compact(), limit);
+                    cx.notify();
+                }
+            }))
+            .on_end(cx.listener(|panel, _: &DragEnd, _, cx| {
+                if let Some((_, start, width)) = panel.nav_drag.take() {
+                    if start != width {
+                        let base = f32::from(width) * 100. / theme::scale_pct() as f32;
+                        SettingsStore::global(cx).update(cx, |store, cx| {
+                            store.update(|s| s.settings_nav_width = Some(base), cx)
+                        });
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_double_click(cx.listener(|panel, _: &gpui::MouseDownEvent, _, cx| {
+                panel.nav_drag = None;
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(|s| s.settings_nav_width = None, cx)
+                });
+                cx.notify();
+            }))
+            .render(hit, line)
+            .into_any_element()
+    }
+
     /// The category list on the left of the paper.
-    fn render_nav(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_nav(
+        &self,
+        width: Pixels,
+        compact: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = self.category.min(PAGES.len() - 1);
         let nav_held = self.nav_focus.is_focused(window);
         // The ring goes on the selected category rather than round the whole column.
         let nav_ring = nav_held && window.last_input_was_keyboard();
         div()
-            .id("settings-nav")
+            .id("settings-nav").debug_selector(|| "settings-nav".to_owned())
             .a11y(gpui::Role::TabList, t!("settings.title"))
             .track_focus(&self.nav_focus)
             .key_stop_plain()
@@ -1082,7 +1134,7 @@ impl SettingsPanel {
                 }
             }))
             .flex_none()
-            .w(if compact { nav_w_compact() } else { nav_w() })
+            .w(width)
             .h_full()
             .p(theme::s_8())
             .flex()
@@ -1282,7 +1334,24 @@ impl Render for SettingsPanel {
         #[cfg(not(windows))]
         let uninstall_dialog: Option<AnyElement> = None;
         let reset_dialog = self.reset_dialog(cx);
-        let compact = window.viewport_size().width < nav_compact_below();
+        let viewport = window.viewport_size().width;
+        let sidebar = self
+            .workspace
+            .upgrade()
+            .map_or(px(0.), |ws| ws.read(cx).sidebar_drawn_width);
+        let limit = ((viewport - sidebar - theme::paper_gap()) * 0.55).max(nav_w_compact());
+        let auto_width = if viewport < nav_compact_below() {
+            nav_w_compact()
+        } else {
+            nav_w()
+        };
+        let width = self
+            .nav_drag
+            .map(|(_, _, live)| live)
+            .or_else(|| s.settings_nav_width.map(theme::scaled_px))
+            .unwrap_or(auto_width)
+            .clamp(nav_w_compact(), limit);
+        let compact = width < theme::scaled_px(124.);
         // The control with the focus went (a row's button that closed with what it did): the page
         // takes the focus, so the keys keep working (#322).
         if window.focused(cx).is_none() {
@@ -1294,7 +1363,7 @@ impl Render for SettingsPanel {
             });
         }
         crate::keynav::set_view(Some(self.scroll.clone()));
-        let nav = self.render_nav(compact, window, cx);
+        let nav = self.render_nav(width, compact, window, cx);
         let content = self.render_content(&s, window, cx);
         let body = div()
             .id("settings-scroll")
@@ -1368,6 +1437,7 @@ impl Render for SettingsPanel {
                                 .child(div().flex_1().min_h_0().child(body)),
                         ),
                     )
+                    .child(self.nav_divider(width, limit, cx))
                     .child(crate::scrollbar::scrollbar(
                         self.scroll.clone(),
                         Rc::clone(&self.scrollbar_drag),
