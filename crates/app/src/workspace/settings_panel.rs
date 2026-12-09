@@ -198,6 +198,7 @@ pub(crate) struct SettingsPanel {
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
     archive_associations: startup::ArchiveAssociationStatus,
+    archive_policy: startup::ArchivePolicyStatus,
     /// Open dropdown.
     dropdown: Option<rows::Dropdown>,
     /// Scroll position of a long dropdown list (fonts), so the open list can show the selection.
@@ -789,6 +790,7 @@ impl SettingsPanel {
             shortcuts,
             backup: None,
             archive_associations: Default::default(),
+            archive_policy: Default::default(),
             dropdown: None,
             list_scroll: UniformListScrollHandle::new(),
             dropdown_panel: Rc::default(),

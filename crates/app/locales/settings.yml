@@ -4488,6 +4488,24 @@ settings.archive_associations_button:
 settings.archive_associations_error:
   en: "Couldn’t open archive settings. %{error}"
   ru: "Не удалось открыть настройки архивов. %{error}"
+settings.archive_policy:
+  en: Open archives in Arke for all users
+  ru: "Открывать архивы в Arke для всех пользователей"
+settings.archive_policy_desc:
+  en: With administrator approval, installs a shared archive handler and sets computer policy. Applies at sign-in to Windows.
+  ru: "С подтверждением администратора устанавливает общий обработчик архивов и включает политику компьютера. Применяется при входе в Windows."
+settings.archive_policy_enabled:
+  en: The computer policy is enabled. Archive defaults are applied at Windows sign-in.
+  ru: "Политика компьютера включена. Ассоциации архивов применяются при входе в Windows."
+settings.archive_policy_removed:
+  en: The policy was removed. Windows keeps the defaults already set for each account.
+  ru: "Политика снята. Windows сохраняет ассоциации, которые уже назначены каждому пользователю."
+settings.archive_policy_conflict:
+  en: Another computer policy already specifies the default apps.
+  ru: "На компьютере уже настроена другая политика приложений по умолчанию."
+settings.archive_policy_failed:
+  en: Windows could not save the computer policy or install the shared archive handler.
+  ru: "Windows не смогла сохранить политику компьютера или установить общий обработчик архивов."
 uninstall.step_archive_association:
   en: Remove Arke archive registration
   ru: "Убрать регистрацию Arke для архивов"

@@ -75,6 +75,80 @@ impl SettingsPanel {
     }
 }
 
+#[derive(Default)]
+pub(super) struct ArchivePolicyStatus {
+    busy: bool,
+    updated: Option<bool>,
+    error: Option<String>,
+}
+
+pub(super) fn archive_policy(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let status = &p.panel.archive_policy;
+    let enabled = status.updated.unwrap_or_else(|| {
+        #[cfg(windows)]
+        return crate::platform::windows::archive_policy::enabled();
+        #[cfg(not(windows))]
+        false
+    });
+    let description = match status.error.as_ref() {
+        Some(error) => t!("settings.archive_associations_error", error = error.as_str()),
+        None if status.updated == Some(false) => t!("settings.archive_policy_removed"),
+        None if enabled => t!("settings.archive_policy_enabled"),
+        None => t!("settings.archive_policy_desc"),
+    };
+    #[cfg(all(windows, not(test)))]
+    let owner = cx.weak_entity();
+    #[cfg(any(not(windows), test))]
+    let _ = cx;
+    let toggle = crate::components::Switch::new("archive-policy", enabled)
+        .label(t!("settings.archive_policy"))
+        .key_stop()
+        .disabled(status.busy || crate::paths::is_portable())
+        .on_toggle(move |next, _, cx| {
+            #[cfg(all(windows, not(test)))]
+            let _ = owner.update(cx, |panel, cx| panel.change_archive_policy(next, cx));
+            #[cfg(any(not(windows), test))]
+            let _ = (next, cx);
+        });
+    unless_portable(card(
+        Icon::Folder,
+        t!("settings.archive_policy"),
+        Some(description),
+        toggle.into_any_element(),
+    ))
+}
+
+#[cfg(all(windows, not(test)))]
+impl SettingsPanel {
+    fn change_archive_policy(&mut self, enable: bool, cx: &mut Context<Self>) {
+        if self.archive_policy.busy || crate::paths::is_portable() {
+            return;
+        }
+        self.archive_policy.busy = true;
+        self.archive_policy.error = None;
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("archive-policy", move || {
+            let _ = tx.send(crate::platform::windows::archive_policy::change(enable));
+        });
+        cx.spawn(async move |panel, cx| {
+            let error = match rx.recv_async().await {
+                Ok(result) => result.err(),
+                Err(error) => Some(error.to_string()),
+            };
+            let _ = panel.update(cx, |panel, cx| {
+                let status = &mut panel.archive_policy;
+                status.busy = false;
+                if error.is_none() {
+                    status.updated = Some(enable);
+                }
+                status.error = error;
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+}
+
 /// `row`, dimmed in a portable copy.
 fn unless_portable(row: AnyElement) -> AnyElement {
     needs(!crate::paths::is_portable(), row)

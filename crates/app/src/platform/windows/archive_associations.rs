@@ -22,13 +22,13 @@ const CAPABILITIES: &str = r"Software\Classes\Arke.Archive\Capabilities";
 
 // Claim archive-specific extensions. Windows uses the last extension, so claiming .gz or .xz
 // would also affect standalone compressed files that Arke does not treat as tar archives.
-const EXTENSIONS: &[&str] = &[
+pub(super) const EXTENSIONS: &[&str] = &[
     ".zip", ".7z", ".rar", ".tar", ".tgz", ".txz", ".tbz", ".tbz2", ".tzst",
 ];
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn command(exe: &Path) -> io::Result<String> {
+pub(super) fn command(exe: &Path) -> io::Result<String> {
     let path = exe.to_str().ok_or(io::ErrorKind::InvalidData)?;
     Ok(format!(r#""{path}" --open-archive "%1""#))
 }
@@ -141,7 +141,7 @@ pub(crate) fn remove(exe: &Path) -> Result<()> {
     Ok(())
 }
 
-fn refresh() {
+pub(super) fn refresh() {
     // SAFETY: an association change takes no path or item arguments.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }

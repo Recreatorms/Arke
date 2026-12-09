@@ -4,6 +4,7 @@
 
 pub(crate) mod folder_com;
 pub(crate) mod archive_associations;
+pub(crate) mod archive_policy;
 pub(crate) mod folder_handler;
 pub(crate) mod machine_class;
 pub(crate) mod pipe;
@@ -516,6 +517,9 @@ pub(crate) fn ask_for_clipboard_files() -> Option<virtual_drop::AskedFiles> {
 /// class for programs running as administrator (`machine_class.rs`). `None` for any other command
 /// line.
 pub(crate) fn run_helper(args: &[String]) -> Option<std::process::ExitCode> {
+    if let Some(code) = archive_policy::run_cli(args) {
+        return Some(code);
+    }
     if let Some(code) = machine_class::run_cli(args) {
         return Some(code);
     }

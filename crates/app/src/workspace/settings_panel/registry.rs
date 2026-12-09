@@ -1205,6 +1205,14 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["zip", "7z", "rar", "tar", "default"])
     .windows(),
     Row::new(
+        (P::Integration, G::WindowsShell, 36),
+        "archive-policy",
+        "settings.archive_policy",
+        startup::archive_policy,
+    )
+    .words(&["zip", "7z", "rar", "tar", "all users", "policy"])
+    .windows(),
+    Row::new(
         (P::Integration, G::WindowsShell, 20),
         "win-e",
         "settings.win_e",
