@@ -240,6 +240,10 @@ impl Explorer {
             watch: true,
             follow_shortcut: !self.shortcut_targets.iter().any(|t| same_folder(t, &path)),
         };
+        #[cfg(windows)]
+        let tried_admin = listing.is_some();
+        #[cfg(windows)]
+        let listing = listing.or_else(|| self.admin_listings.get(&path));
         let generation = if let Some(listing) = listing {
             self.dir_service
                 .navigate_virtual(path.clone(), opts, listing)
@@ -277,6 +281,8 @@ impl Explorer {
         self.probe_disc(&path, cx);
         self.pending = Some(PendingNav {
             explicit_open: false,
+            #[cfg(windows)]
+            tried_admin,
             generation,
             path,
             kind,
@@ -389,19 +395,29 @@ impl Explorer {
             }
             self.error = None;
             self.error_action = None;
-            let source = path.clone();
-            self.go_to_using(
-                path,
-                kind,
-                select,
-                Some(Box::new(move |cancel| {
-                    crate::platform::windows::admin_listing::list(&source, cancel)
-                })),
-                cx,
-            );
+            self.request_admin_listing(path, kind, select, cx);
         }
         #[cfg(not(windows))]
         let _ = (path, cx);
+    }
+
+    #[cfg(windows)]
+    fn request_admin_listing(
+        &mut self,
+        path: PathBuf,
+        kind: NavKind,
+        select: Vec<Arc<str>>,
+        cx: &mut Context<Self>,
+    ) {
+        let source = path.clone();
+        let cache = self.admin_listings.clone();
+        self.go_to_using(
+            path,
+            kind,
+            select,
+            Some(Box::new(move |cancel| cache.request(&source, cancel))),
+            cx,
+        );
     }
 
     /// Opens again (refreshes if it's the same location, without adding a history entry).
@@ -806,6 +822,15 @@ impl Explorer {
         }
         self.folder_sizes.invalidate();
         self.revisit_cloud_folder();
+        #[cfg(windows)]
+        if let Some(path) = self
+            .current_path()
+            .filter(|path| self.admin_listings.get(path).is_some())
+            .map(Path::to_owned)
+        {
+            self.request_admin_listing(path, NavKind::Refresh, Vec::new(), cx);
+            return;
+        }
         self.reload(cx);
         // Once the listing lands, the list shows it was refreshed (#612).
         self.await_refresh_flash();

@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -55,7 +56,51 @@ fn pipe_name(owner: u32, request: u32) -> String {
     format!(r"\\.\pipe\Arke.FolderList.{owner}.{request}")
 }
 
-pub(crate) fn list(path: &Path, cancel: &AtomicBool) -> io::Result<arke_core::fs::DirIter> {
+const MAX_CACHED_FOLDERS: usize = 16;
+
+#[derive(Clone, Default)]
+pub(crate) struct Cache(
+    Arc<parking_lot::Mutex<std::collections::VecDeque<(PathBuf, Arc<Vec<Entry>>)>>>,
+);
+
+impl Cache {
+    pub(crate) fn get(&self, path: &Path) -> Option<arke_core::service::VirtualListing> {
+        let mut cache = self.0.lock();
+        let index = cache.iter().position(|(key, _)| key == path)?;
+        let cached = cache.remove(index)?;
+        let entries = cached.1.clone();
+        cache.push_back(cached);
+        Some(Box::new(move |_| Ok(iter(entries))))
+    }
+
+    pub(crate) fn request(
+        &self,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> io::Result<arke_core::fs::DirIter> {
+        let entries = Arc::new(read(path, cancel)?);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let mut cache = self.0.lock();
+        cache.retain(|(key, _)| key != path);
+        let mut rows: usize = cache.iter().map(|(_, rows)| rows.len()).sum();
+        while cache.len() >= MAX_CACHED_FOLDERS || rows + entries.len() > MAX_ROWS {
+            let Some((_, removed)) = cache.pop_front() else {
+                break;
+            };
+            rows -= removed.len();
+        }
+        cache.push_back((path.to_owned(), entries.clone()));
+        Ok(iter(entries))
+    }
+}
+
+fn iter(entries: Arc<Vec<Entry>>) -> arke_core::fs::DirIter {
+    Box::new((0..entries.len()).map(move |index| Ok(entries[index].clone())))
+}
+
+fn read(path: &Path, cancel: &AtomicBool) -> io::Result<Vec<Entry>> {
     if !local_directory(path) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -127,18 +172,21 @@ pub(crate) fn list(path: &Path, cancel: &AtomicBool) -> io::Result<arke_core::fs
     let data = receive(*pipe, *helper, cancel)?;
     let result: Result<Vec<Row>, String> = serde_json::from_slice(&data)?;
     let rows = result.map_err(io::Error::other)?;
-    Ok(Box::new(rows.into_iter().map(|row| {
-        let kind = if row.link {
-            EntryKind::Link { is_dir: row.dir }
-        } else if row.dir {
-            EntryKind::Dir
-        } else {
-            EntryKind::File
-        };
-        let mut entry = Entry::new(row.name, kind, row.size, row.modified, row.attributes);
-        entry.created = row.created;
-        Ok(entry)
-    })))
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let kind = if row.link {
+                EntryKind::Link { is_dir: row.dir }
+            } else if row.dir {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            };
+            let mut entry = Entry::new(row.name, kind, row.size, row.modified, row.attributes);
+            entry.created = row.created;
+            entry
+        })
+        .collect())
 }
 
 fn receive(pipe: HANDLE, helper: HANDLE, cancel: &AtomicBool) -> io::Result<Vec<u8>> {

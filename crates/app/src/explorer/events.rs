@@ -450,7 +450,14 @@ impl Explorer {
     ) {
         #[cfg(windows)]
         if kind == FailKind::AccessDenied
-            && self.pending.as_ref().is_some_and(|p| p.explicit_open)
+            && self.pending.as_ref().is_some_and(|p| {
+                !p.tried_admin
+                    && (p.explicit_open
+                        || matches!(
+                            p.kind,
+                            NavKind::Back | NavKind::Forward | NavKind::Jump { .. }
+                        ))
+            })
             && self.services.shell.can_elevate(std::slice::from_ref(&path))
         {
             self.launch_admin_folder(path, cx);
