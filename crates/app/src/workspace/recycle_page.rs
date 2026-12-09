@@ -250,6 +250,11 @@ impl Workspace {
                 .gap(theme::s_2())
                 .pr(theme::s_8())
                 .children(Self::page_lead(cx))
+                .children(Self::compact_header_controls(
+                    false,
+                    cx.entity().downgrade(),
+                    cx,
+                ))
                 .children(middle)
                 .when(!pinned, |d| d.child(pin()))
                 .children(Self::page_caption(window, cx))

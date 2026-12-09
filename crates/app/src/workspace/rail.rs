@@ -138,6 +138,51 @@ impl Workspace {
         }
     }
 
+    /// Keep the rail one icon wide. Its controls occupy real space in the adjacent title row,
+    /// except when the user has put the same pair in the visible pane toolbar.
+    pub(super) fn compact_header_controls(
+        pane_nav: bool,
+        ws: gpui::WeakEntity<Self>,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        if !theme::sidebar_collapsed() {
+            return None;
+        }
+        let pen = crate::layout::Item::EditLayout;
+        let store = SettingsStore::try_global(cx)?;
+        let settings = &store.read(cx).settings;
+        let show_pen = !crate::layout::is_hidden(pen, settings);
+        if pane_nav
+            && show_pen
+            && !marks::on()
+            && crate::layout::nav_item_place(pen, settings) == crate::settings::NavPlace::PaneBar
+        {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(theme::s_4())
+                .px(theme::s_4())
+                .child(Self::sidebar_toggle())
+                .when(show_pen, |d| {
+                    d.child(
+                        marks::mark(div(), Mark::Item(pen))
+                            .on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, _, cx| {
+                                let _ = ws.update(cx, |ws, cx| {
+                                    let items = super::arrange::nav_item_menu(pen, cx);
+                                    ws.open_sidebar_menu(e.position, items, cx);
+                                });
+                            })
+                            .child(crate::explorer::edit_layout_button()),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
     /// The button that collapses or expands the sidebar of window `ws`.
     pub(crate) fn sidebar_toggle() -> gpui::Stateful<gpui::Div> {
         let label = if theme::sidebar_collapsed() {
@@ -325,7 +370,7 @@ impl Sidebar {
         let mark = |item| marks::mark(div(), Mark::Item(item));
         let mut buttons: Vec<AnyElement> = Vec::new();
         // Keep the permanent controls together, including at the narrow end of the animation.
-        let compact_control = theme::scaled_px(22.) + theme::scaled_px(10.) * progress;
+        let compact = self.compact();
         let pen_in_pane = !editing
             && (!props.page_shown() || props.home_open || props.computer_open)
             && SettingsStore::try_global(cx).is_some_and(|store| {
@@ -334,7 +379,7 @@ impl Sidebar {
                     == crate::settings::NavPlace::PaneBar
                     && !crate::layout::is_hidden(crate::layout::Item::EditLayout, s)
             });
-        let mut toggle = (!pen_in_pane).then(|| Workspace::sidebar_toggle().size(compact_control));
+        let mut toggle = (!compact && !pen_in_pane).then(Workspace::sidebar_toggle);
         if !here
             .iter()
             .any(|(i, _)| *i == crate::layout::Item::EditLayout)
@@ -372,36 +417,10 @@ impl Sidebar {
                     .into_any_element(),
             };
             if item == Item::EditLayout {
-                if let Some(toggle) = toggle.take() {
-                    // In the rail, both actions fit beside the logo, one above the other.
-                    // They return to the same horizontal row as the sidebar opens.
-                    let right = (theme::h_ctl() + theme::s_2()) * progress;
-                    let middle = (theme::h_bar() - compact_control) * 0.5;
-                    let offset = theme::s_12() * (1. - progress);
-                    buttons.push(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .w(compact_control + right)
-                            .h(theme::h_bar())
-                            .child(div().absolute().left_0().top(middle - offset).child(toggle))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(right)
-                                    .top(middle + offset)
-                                    .size(compact_control)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .overflow_hidden()
-                                    .when(hidden, |d| d.opacity(0.35))
-                                    .child(el),
-                            )
-                            .into_any_element(),
-                    );
+                if compact {
                     continue;
                 }
+                buttons.extend(toggle.take().map(IntoElement::into_any_element));
             } else if progress == 0. {
                 continue;
             }

@@ -1578,6 +1578,13 @@ impl Workspace {
             .as_ref()
             .filter(|p| self.shows(&p.owner))?;
         let top_bar = div()
+            .when(!Self::tabs_in_title(cx), |d| {
+                d.children(Self::compact_header_controls(
+                    false,
+                    cx.entity().downgrade(),
+                    cx,
+                ))
+            })
             .h(theme::h_bar())
             .flex_none()
             .flex()

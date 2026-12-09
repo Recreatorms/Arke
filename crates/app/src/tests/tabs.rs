@@ -2169,12 +2169,16 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     let rail = cx.debug_bounds("sidebar-column").unwrap();
     let home = cx.debug_bounds("open-home").unwrap();
     assert!(home.left() > rail.left() && home.right() < rail.right());
-    assert!(cx.debug_bounds("sidebar-toggle").unwrap().right() <= rail.right());
+    let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
+    let pen = cx.debug_bounds("edit-layout").unwrap();
+    assert!(toggle.left() >= rail.right());
+    assert_eq!(toggle.center().y, pen.center().y);
+    assert!(toggle.right() <= pen.left());
     change(cx, |s| {
         crate::layout::set_hidden(s, crate::layout::Item::EditLayout, true)
     });
     let button = cx.debug_bounds("sidebar-toggle").unwrap();
-    assert!(button.right() <= cx.debug_bounds("sidebar-column").unwrap().right());
+    assert!(button.left() >= cx.debug_bounds("sidebar-column").unwrap().right());
     cx.simulate_click(button.center(), gpui::Modifiers::none());
     advance(cx, 0);
     advance(cx, 100);
@@ -2207,7 +2211,16 @@ fn this_pc_navigation_and_tab_preferences(cx: &mut TestAppContext) {
     use crate::settings::{LastTabAction, NewTabAction, SidebarSection};
     let fs = FakeFs::new();
     fs.insert_many(r"C:\work", 1);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\work");
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(crate::shell::Place {
+        label: "Work (P:)".into(),
+        path: p(r"P:\"),
+        kind: crate::shell::PlaceKind::Drive {
+            remote: false,
+            space: Some((300, 1000)),
+        },
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\work");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "folder", loaded(r"C:\work"));
     let at = cx.debug_bounds("this-pc-header").unwrap().center();
@@ -2238,9 +2251,30 @@ fn this_pc_navigation_and_tab_preferences(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(settings(cx).computer_view, mode);
         assert_eq!(
+            cx.debug_bounds("pc-content-usage").is_some(),
+            mode == BrowseLayout::Content
+        );
+        assert_eq!(
             cx.debug_bounds("pc-table-header").is_some(),
             mode == BrowseLayout::Details
         );
+    }
+    let folder_mode = view.update(cx, |v, _| v.view_mode);
+    let pc = cx.debug_bounds("pc-drive-surface").unwrap().center();
+    for (delta, expected) in [
+        (-1., BrowseLayout::Content),
+        (1., BrowseLayout::Tiles),
+        (1., BrowseLayout::Details),
+    ] {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: pc,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0., delta)),
+            modifiers: gpui::Modifiers::control(),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(settings(cx).computer_view, expected);
+        assert_eq!(view.update(cx, |v, _| v.view_mode), folder_mode);
     }
     cx.simulate_keystrokes("alt-left");
     wait_until(cx, &view, "back to folder", |e| e.page().is_none());

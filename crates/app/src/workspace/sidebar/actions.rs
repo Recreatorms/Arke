@@ -258,6 +258,8 @@ impl Workspace {
                     );
                 });
             }
+            SidebarAction::ToggleSection(SidebarSection::Shelf) => self.toggle_shelf(cx),
+            SidebarAction::ToggleSection(section) => self.toggle_section(section, cx),
             SidebarAction::MapDrive => {
                 // Free drive letters (D to Z), derived from the drives already listed instead of asking the system.
                 let used: Vec<char> = self

@@ -447,6 +447,7 @@ fn heading_menu(hide: &str, up: bool, down: bool) -> Vec<String> {
     let mut rows = Vec::new();
     if hide == hide_label("sidebar.network") {
         rows.push(t!("sidebar.add_location").into_owned());
+        rows.push("-".to_owned());
     }
     rows.push(hide.to_owned());
     if up {
@@ -712,12 +713,47 @@ fn the_compact_network_icon_opens_add_location(cx: &mut TestAppContext) {
         st.sidebar_peek = false;
     });
     refresh(cx);
+    assert!(!drawn(cx, "network-header-fold"));
+    for (label, folded) in [
+        (t!("sidebar.collapse_section"), true),
+        (t!("sidebar.expand_section"), false),
+    ] {
+        let at = bounds(cx, "network-header-icon").center();
+        right_click(cx, at);
+        assert_eq!(
+            labels(cx).unwrap().first(),
+            Some(&t!("sidebar.add_location").into_owned())
+        );
+        pick(&ws, cx, &label);
+        assert_eq!(collapsed(cx, SidebarSection::Network), folded);
+    }
     let at = bounds(cx, "network-header-icon").center();
     right_click(cx, at);
     let add = t!("sidebar.add_location").into_owned();
     assert_eq!(labels(cx).unwrap().first(), Some(&add));
     pick(&ws, cx, &add);
     assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test().is_some()));
+}
+
+#[gpui::test]
+fn the_compact_shelf_folds_from_its_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.sidebar_collapsed = true);
+    cx.update(|_, cx| {
+        crate::shelf::ShelfStore::global(cx).update(cx, |s, cx| s.add([(p("a"), true)], cx));
+    });
+    refresh(cx);
+    for (command, open) in [
+        (t!("sidebar.expand_section"), true),
+        (t!("sidebar.collapse_section"), false),
+    ] {
+        let at = bounds(cx, "shelf-row").center();
+        right_click(cx, at);
+        pick(&ws, cx, &command);
+        refresh(cx);
+        assert_eq!(drawn(cx, "shelf-item-0"), open);
+        assert!(!drawn(cx, "shelf-copy-here"));
+    }
 }
 
 #[gpui::test]

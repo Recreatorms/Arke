@@ -2665,3 +2665,26 @@ view.content:
   ru: "Содержимое"
   fr: "Contenu"
   ko: "내용"
+
+sidebar.expand_section:
+  en: Expand section
+  ru: Развернуть раздел
+  de: Abschnitt erweitern
+  es: Expandir sección
+  fr: Développer la section
+  pt-BR: Expandir seção
+  ja: セクションを展開
+  ko: 섹션 펼치기
+  zh-CN: 展开分区
+  zh-TW: 展開區段
+sidebar.collapse_section:
+  en: Collapse section
+  ru: Свернуть раздел
+  de: Abschnitt einklappen
+  es: Contraer sección
+  fr: Réduire la section
+  pt-BR: Recolher seção
+  ja: セクションを折りたたむ
+  ko: 섹션 접기
+  zh-CN: 折叠分区
+  zh-TW: 收合區段

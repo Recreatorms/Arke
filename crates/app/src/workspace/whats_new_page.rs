@@ -1337,6 +1337,13 @@ impl Workspace {
             .gap(theme::s_2())
             .pr(theme::s_8())
             .children(Self::page_lead(cx))
+            .when(!Self::tabs_in_title(cx), |d| {
+                d.children(Self::compact_header_controls(
+                    false,
+                    cx.entity().downgrade(),
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .flex()

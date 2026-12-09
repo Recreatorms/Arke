@@ -399,7 +399,7 @@ impl Sidebar {
                 })
                 .when(!here, |d| d.hover(|s| s.bg(theme::wash())))
                 .child(if let Some(letter) = compact_letter {
-                    div().flex_none().text_size(theme::fs_12()).child(format!("{letter}:")).into_any_element()
+                    div().flex_none().w(theme::icon()).h(theme::h_row_side()).flex().items_center().justify_center().text_size(theme::fs_12()).child(format!("{letter}:")).into_any_element()
                 } else { match icon {
                     Some(icon) => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
                     None => kind_icon(FileKind::Folder, theme::icon()),

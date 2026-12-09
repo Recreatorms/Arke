@@ -413,13 +413,24 @@ impl Workspace {
         // Tabs in the title bar: the window's title row (tabs, window buttons) is over whatever
         // the tab shows, which then has no title row of its own (`title_bar.rs`).
         let content = if Self::tabs_in_title(cx) {
+            let props = &self.sidebar.read(cx).props;
+            let pane_nav = !props.page_shown() || props.home_open || props.computer_open;
+            let controls = Self::compact_header_controls(pane_nav, cx.entity().downgrade(), cx);
+            let strip = self.render_title_tabs(window, cx);
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(self.render_title_tabs(window, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .children(controls)
+                        .child(div().flex_1().min_w_0().child(strip)),
+                )
                 .child(div().flex().flex_1().min_h_0().child(content))
                 .into_any_element()
         } else {

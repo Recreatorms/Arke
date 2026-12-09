@@ -1412,6 +1412,11 @@ impl HomePage {
                     .flex_col()
                     .gap(theme::s_4())
                     .child(card_label(label))
+                    .children(used.map(|fraction| {
+                        usage_bar(fraction)
+                            .max_w(theme::scaled_px(240.))
+                            .debug_selector(|| "pc-content-usage".to_owned())
+                    }))
                     .children(
                         detail.map(|s| div().truncate().text_color(theme::text_muted()).child(s)),
                     ),

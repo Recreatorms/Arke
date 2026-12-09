@@ -22,6 +22,10 @@ use crate::workspace::arrange;
 use crate::workspace::sidebar_keys::NavRow;
 
 impl Sidebar {
+    pub(in crate::workspace) fn compact(&self) -> bool {
+        theme::sidebar_collapsed() && !self.peek.is_open()
+    }
+
     /// The rows of `section` from `start` on: just expanded by its heading, they drop in under it
     /// like a folder's in the tree.
     pub(in crate::workspace) fn drop_in(
@@ -53,6 +57,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (id, title) = section_id(section);
+        let compact = self.compact();
         let (cued, cue) = &self.section_cue;
         let turning = (*cued == Some(section) && cue.live_at(std::time::Instant::now()))
             .then(|| cue.serial());
@@ -102,7 +107,7 @@ impl Sidebar {
                     .flex()
                     .items_center()
                     .child(section_label(id, section_icon(section), title, self.label_opacity.get()))
-                    .child(
+                    .when(!compact, |d| d.child(
                         div().id((id, 0usize)).debug_selector(move || format!("{id}-fold"))
                             .when(section == SidebarSection::ThisPc, |d| d.on_click(cx.listener(move |s, _: &ClickEvent, _, cx| { cx.stop_propagation(); s.toggle_section(section, cx); })))
                             .h(theme::h_row_side())
@@ -113,8 +118,8 @@ impl Sidebar {
                             .when(!collapsed, |d| {
                                 d.invisible().group_hover(id, gpui::Styled::visible)
                             })
-                            .when(self.label_opacity.get() == 0., |d| d.invisible()).child(glyph),
-                    ),
+                            .child(glyph),
+                    )),
             )
             .when(!buttons.is_empty() && self.label_opacity.get() > 0.5, |d| {
                 d.child(
@@ -133,7 +138,7 @@ impl Sidebar {
                     if !ws.ctrl_clicked_page(super::super::pages::PageKind::ThisPc, e.modifiers(), window, cx) {
                         ws.open_browser_page(true, false, false, window, cx);
                     }
-                } else { ws.toggle_section(section, cx); }
+                } else if !compact { ws.toggle_section(section, cx); }
             }))
             // Hide it, move it among the sections, or bring back a hidden one (#323, #387,
             // #465), as a right click elsewhere on the sidebar does.
@@ -275,10 +280,29 @@ fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
 /// brought back from any heading (#465).
 pub(in crate::workspace) fn section_menu(section: SidebarSection, cx: &App) -> Vec<SidebarRow> {
     let mut items = item_menu(Item::of_section(section), cx);
+    if theme::sidebar_collapsed()
+        && matches!(
+            section,
+            SidebarSection::Favorites | SidebarSection::Network | SidebarSection::ThisPc
+        )
+    {
+        let collapsed = SettingsStore::try_global(cx)
+            .is_some_and(|s| s.read(cx).settings.is_collapsed(section));
+        items.insert(0, fold_row(section, collapsed));
+    }
     if section == SidebarSection::Network {
         items.insert(0, row(t!("sidebar.add_location"), SidebarAction::MapDrive));
     }
     items
+}
+
+pub(in crate::workspace) fn fold_row(section: SidebarSection, collapsed: bool) -> SidebarRow {
+    let label = if collapsed {
+        t!("sidebar.expand_section")
+    } else {
+        t!("sidebar.collapse_section")
+    };
+    row(label, SidebarAction::ToggleSection(section))
 }
 
 /// [`section_menu`] for any of the sidebar's sections, the tabs too.
@@ -325,7 +349,11 @@ impl Workspace {
 
     /// Collapses a section or expands it again. This PC expanded again catches up with the
     /// current folder.
-    fn toggle_section(&mut self, section: SidebarSection, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn toggle_section(
+        &mut self,
+        section: SidebarSection,
+        cx: &mut Context<Self>,
+    ) {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.toggle_section(section, cx));
         cx.notify();

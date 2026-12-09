@@ -711,6 +711,11 @@ impl Workspace {
                 .gap(theme::s_2())
                 .pr(theme::s_8())
                 .children(Self::page_lead(cx))
+                .children(Self::compact_header_controls(
+                    true,
+                    cx.entity().downgrade(),
+                    cx,
+                ))
                 .children(middle)
                 .children(Self::page_caption(window, cx))
         });
@@ -738,7 +743,21 @@ impl Workspace {
                         .shadow(theme::workspace_paper_shadow())
                         .overflow_hidden()
                         .child(path_row)
-                        .child(div().flex().flex_1().min_h_0().child(page.view.clone())),
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_1()
+                                .min_h_0()
+                                .child(page.view.clone())
+                                .when(page.computer, |d| {
+                                    d.debug_selector(|| "pc-drive-surface".to_owned()).child(
+                                        view.update(cx, |_, cx| {
+                                            crate::explorer::Explorer::render_zoom_capture(cx)
+                                        }),
+                                    )
+                                }),
+                        ),
                 )
                 .into_any_element(),
         )

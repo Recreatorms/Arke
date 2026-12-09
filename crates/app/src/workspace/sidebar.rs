@@ -56,7 +56,7 @@ mod tree;
 pub(super) use favorites::favorite_tiles;
 pub(super) use layout::SectionRuns;
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
-pub(super) use sections::{section_hidden, section_menu};
+pub(super) use sections::{fold_row, section_hidden, section_menu};
 pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
 pub(super) use tree::place_default_name;
@@ -125,6 +125,7 @@ pub(super) enum SidebarAction {
     TabsToSide,
     /// Windows "Map network drive" dialog.
     MapDrive,
+    ToggleSection(crate::settings::SidebarSection),
     /// Windows "Disconnect network drive" dialog.
     DisconnectDrive(PathBuf),
     /// Eject a removable drive.
