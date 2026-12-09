@@ -9,7 +9,7 @@
 //!   home folder whose big subfolders are further down no longer walks them all on opening.
 //! - Results go in an app-wide cache ([`SharedSizes`]). A folder computed in the last
 //!   [`REUSE_FOR`] whose modified time is unchanged is not walked again: going back to a folder,
-//!   or opening the same one in another tab, shows its sizes right away. Older values are shown
+//!   opening it in another tab, or restarting Arke reuses the saved totals. Older values are shown
 //!   while recomputing. F5 recomputes everything.
 //! - A walk also records the totals of the folders up to [`SEED_DEPTH`] levels below each
 //!   subfolder, so opening one of those finds its subfolders already computed (same amount of
@@ -31,40 +31,44 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use arke_core::EntryKind;
 use arke_core::fs::Fs;
 use gpui::{App, Context, Global};
 use parking_lot::{Condvar, Mutex};
+use serde::{Deserialize, Serialize};
 
 use super::{AppEvent, Explorer, spawn_thread};
 
 /// How long a computed size is used as is when its folder's modified time hasn't changed.
-pub(crate) const REUSE_FOR: Duration = Duration::from_mins(10);
+pub(crate) const REUSE_FOR: Duration = Duration::from_hours(24);
 /// Levels below each subfolder whose totals a walk also keeps.
 const SEED_DEPTH: usize = 2;
 /// Folder walks running at once, app-wide (each is one low-priority thread).
 const WALKS_AT_ONCE: usize = 2;
 /// Cached sizes kept; beyond this the expired ones go, then all.
 const CACHE_MAX: usize = 100_000;
+const STORE_LIMIT: u64 = 32 << 20;
 
 /// A computed folder size.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 struct Known {
     bytes: u64,
     /// The folder's modified time when computed, as its parent lists it.
     modified: Option<SystemTime>,
-    at: Instant,
+    at: SystemTime,
     /// Something inside changed since: walk again, but show this meanwhile.
     outdated: bool,
 }
 
 impl Known {
     fn reusable(&self, modified: Option<SystemTime>) -> bool {
-        !self.outdated && self.modified == modified && self.at.elapsed() < REUSE_FOR
+        !self.outdated
+            && self.modified == modified
+            && self.at.elapsed().is_ok_and(|age| age < REUSE_FOR)
     }
 }
 
@@ -73,21 +77,116 @@ impl Known {
 pub(crate) struct SharedSizes {
     known: Mutex<HashMap<PathBuf, Known>>,
     /// Walks running right now.
-    walking: Mutex<usize>,
+    walking: Mutex<HashSet<PathBuf>>,
     walk_done: Condvar,
+    store: Option<SizeStore>,
+}
+
+struct SizeStore {
+    path: PathBuf,
+    loaded: OnceLock<()>,
+    changed: flume::Sender<()>,
+    dirty: AtomicBool,
+    writing: Mutex<()>,
+    // Watch notifications can arrive before lazy loading has merged the on-disk entries.
+    invalidated: Mutex<HashSet<PathBuf>>,
 }
 
 /// One of the [`WALKS_AT_ONCE`] walk slots; frees it when dropped.
-struct WalkSlot<'a>(&'a SharedSizes);
+struct WalkSlot<'a> {
+    shared: &'a SharedSizes,
+    path: PathBuf,
+}
 
 impl Drop for WalkSlot<'_> {
     fn drop(&mut self) {
-        *self.0.walking.lock() -= 1;
-        self.0.walk_done.notify_one();
+        self.shared.walking.lock().remove(&self.path);
+        self.shared.walk_done.notify_all();
     }
 }
 
 impl SharedSizes {
+    #[cfg(not(test))]
+    fn persistent(path: PathBuf) -> Arc<Self> {
+        let (changed, dirty) = flume::bounded(1);
+        let shared = Arc::new(Self {
+            store: Some(SizeStore {
+                path,
+                loaded: OnceLock::new(),
+                changed,
+                dirty: AtomicBool::new(false),
+                writing: Mutex::default(),
+                invalidated: Mutex::default(),
+            }),
+            ..Self::default()
+        });
+        let owner = Arc::downgrade(&shared);
+        spawn_thread("folder-size-cache", move || {
+            crate::platform::sys::lower_io_priority();
+            while dirty.recv().is_ok() {
+                // A whole batch of scans (including their seeded descendants) is written together.
+                std::thread::sleep(Duration::from_secs(30));
+                while dirty.try_recv().is_ok() {}
+                let Some(shared) = owner.upgrade() else {
+                    break;
+                };
+                if let Err(error) = shared.save() {
+                    log::debug!("folder size cache: {error}");
+                }
+            }
+        });
+        shared
+    }
+
+    fn load(&self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        store.loaded.get_or_init(|| {
+            let saved = read_sizes(&store.path);
+            // Use the same lock order (invalidated, known) as a watcher.
+            let mut invalidated = store.invalidated.lock();
+            let mut known = self.known.lock();
+            known.extend(
+                saved
+                    .into_iter()
+                    .filter(|(path, _)| !invalidated.contains(path)),
+            );
+            invalidated.clear();
+        });
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    fn save(&self) -> std::io::Result<()> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        let _writing = store.writing.lock();
+        if !store.dirty.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        self.load();
+        let snapshot: HashMap<PathBuf, Known> = self
+            .known
+            .lock()
+            .iter()
+            .filter(|(path, entry)| {
+                path.to_str().is_some()
+                    && entry.modified.is_some()
+                    && entry.reusable(entry.modified)
+            })
+            .map(|(path, entry)| (path.clone(), *entry))
+            .collect();
+        write_sizes(&store.path, &snapshot)
+    }
+
+    fn changed(&self) {
+        if let Some(store) = &self.store {
+            store.dirty.store(true, Ordering::Release);
+            let _ = store.changed.try_send(());
+        }
+    }
+
     fn get(&self, path: &Path) -> Option<Known> {
         self.known.lock().get(path).copied()
     }
@@ -102,7 +201,7 @@ impl SharedSizes {
     fn put(&self, path: PathBuf, bytes: u64, modified: Option<SystemTime>) {
         let mut known = self.known.lock();
         if known.len() >= CACHE_MAX && !known.contains_key(&path) {
-            known.retain(|_, k| k.at.elapsed() < REUSE_FOR);
+            known.retain(|_, k| k.reusable(k.modified));
             if known.len() >= CACHE_MAX {
                 known.clear();
             }
@@ -112,37 +211,59 @@ impl SharedSizes {
             Known {
                 bytes,
                 modified,
-                at: Instant::now(),
+                at: SystemTime::now(),
                 outdated: false,
             },
         );
+        drop(known);
+        self.changed();
     }
 
     /// Something in `dir` changed: its size and those of the folders above it are out of date.
     /// They stay as the last known values (shown, and sorted by) until walked again, so a folder
     /// keeps its place in a list sorted by size instead of dropping to zero meanwhile (#161).
     fn outdate_with_ancestors(&self, dir: &Path) {
+        let mut tracked = self.store.as_ref().map(|store| store.invalidated.lock());
         let mut known = self.known.lock();
+        let track = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.loaded.get().is_none());
+        let mut changed = false;
         for path in dir.ancestors() {
+            if track && let Some(paths) = tracked.as_mut() {
+                paths.insert(path.to_owned());
+            }
             if let Some(k) = known.get_mut(path) {
+                changed |= !k.outdated;
                 k.outdated = true;
             }
         }
+        drop(known);
+        drop(tracked);
+        if changed || track {
+            self.changed();
+        }
     }
 
-    /// Waits for a walk slot; `None` if cancelled meanwhile.
-    fn walk_slot(&self, cancel: &AtomicBool) -> Option<WalkSlot<'_>> {
+    /// Limits parallel scans and lets a second caller wait for the first scan of the same path.
+    fn walk_slot(&self, path: &Path, cancel: &AtomicBool) -> Option<WalkSlot<'_>> {
         let mut walking = self.walking.lock();
-        while *walking >= WALKS_AT_ONCE {
+        while walking.len() >= WALKS_AT_ONCE || walking.contains(path) {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
             self.walk_done
                 .wait_for(&mut walking, Duration::from_millis(250));
         }
-        *walking += 1;
-        drop(walking);
-        Some(WalkSlot(self))
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        walking.insert(path.to_owned());
+        Some(WalkSlot {
+            shared: self,
+            path: path.to_owned(),
+        })
     }
 
     /// The total size of the folder `path`, for a place that shows one folder's size whatever the
@@ -151,28 +272,97 @@ impl SharedSizes {
     /// [`WALKS_AT_ONCE`] slots, like the list's) and the totals found on the way are kept for the
     /// list. `None` if cancelled or the folder can't be read. Background thread.
     fn total_of(&self, fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<u64> {
+        self.load();
         // The folder's own time, as its parent lists it, which the cache compares.
         let modified = fs.stat(path).ok().and_then(|e| e.modified);
         if let Some(bytes) = self.reusable(path, modified) {
             return Some(bytes);
         }
-        let slot = self.walk_slot(cancel)?;
+        let slot = self.walk_slot(path, cancel)?;
+        if let Some(bytes) = self.reusable(path, modified) {
+            return Some(bytes);
+        }
         let size = arke_core::dirsize::dir_size_tree(fs, path, SEED_DEPTH, cancel, &mut |sub| {
             self.put(sub.path, sub.size.bytes, sub.modified);
         })?;
-        drop(slot);
         self.put(path.to_path_buf(), size.bytes, modified);
+        drop(slot);
         Some(size.bytes)
     }
 }
 
+fn read_sizes(path: &Path) -> HashMap<PathBuf, Known> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return HashMap::new();
+    };
+    if !file.metadata().is_ok_and(|meta| meta.len() <= STORE_LIMIT) {
+        return HashMap::new();
+    }
+    use std::io::Read;
+    let items: HashMap<PathBuf, Known> =
+        serde_json::from_reader(std::io::BufReader::new(file.take(STORE_LIMIT)))
+            .unwrap_or_default();
+    items
+        .into_iter()
+        .filter(|(path, entry)| {
+            path.is_absolute() && entry.modified.is_some() && entry.reusable(entry.modified)
+        })
+        .take(CACHE_MAX)
+        .collect()
+}
+
+fn write_sizes(path: &Path, sizes: &HashMap<PathBuf, Known>) -> std::io::Result<()> {
+    let Some(parent) = path.parent() else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    std::fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    let mut writer = std::io::BufWriter::new(temp.as_file_mut());
+    serde_json::to_writer(&mut writer, sizes)?;
+    use std::io::Write;
+    writer.flush()?;
+    drop(writer);
+    if temp.as_file().metadata()?.len() > STORE_LIMIT {
+        return Ok(());
+    }
+    temp.persist(path)?;
+    Ok(())
+}
+
 #[derive(Default)]
-struct SizeCache(Arc<SharedSizes>);
+struct SizeCache {
+    shared: Arc<SharedSizes>,
+    #[cfg(not(test))]
+    _quit: Option<gpui::Subscription>,
+}
 
 impl Global for SizeCache {}
 
 fn shared(cx: &mut App) -> Arc<SharedSizes> {
-    Arc::clone(&cx.default_global::<SizeCache>().0)
+    #[cfg(not(test))]
+    if !cx.has_global::<SizeCache>()
+        && let Some(path) = arke_platform::paths::local_dir()
+    {
+        let shared = SharedSizes::persistent(path.join("folder-sizes-v1.json"));
+        let saving = shared.clone();
+        let quit = cx.on_app_quit(move |app| {
+            let shared = saving.clone();
+            let executor = app.background_executor().clone();
+            async move {
+                executor
+                    .spawn(async move {
+                        let _ = shared.save();
+                    })
+                    .await;
+            }
+        });
+        cx.set_global(SizeCache {
+            shared: shared.clone(),
+            _quit: Some(quit),
+        });
+        return shared;
+    }
+    cx.default_global::<SizeCache>().shared.clone()
 }
 
 /// What a place that shows one folder's total size knows of it.
@@ -216,7 +406,9 @@ impl TotalWalk {
         let walk = Self {
             cancel: Arc::clone(&cancel),
         };
-        if arke_core::remote::is_remote(&path) {
+        if arke_core::remote::is_remote(&path)
+            || crate::archive_browser::Location::parse(&path).is_some()
+        {
             done(None);
             return walk;
         }
@@ -414,7 +606,7 @@ impl Explorer {
     /// Before each render: once the current folder is listed, look up what is known and hand
     /// what isn't to the worker (the ones on screen, selected, or all when sorting by size).
     pub(super) fn sync_folder_sizes(&mut self, cx: &mut Context<Self>) {
-        let on = enabled(cx) && !self.search.mode;
+        let on = enabled(cx) && !self.search.mode && !self.in_archive();
         let shown = self.model.as_ref().map(|m| m.path.as_path());
         // Folder changed (or turned off): drop the previous folder's sizes, or same-named
         // subfolders would show wrong values.
@@ -623,6 +815,7 @@ impl Explorer {
         };
         spawn_thread("folder-sizes", move || {
             worker.started = true;
+            shared.load();
             // Not in tests: a lowest-priority thread can starve for many seconds while the whole
             // suite saturates the CPU, and the tests wait on it with a wall-clock deadline.
             #[cfg(not(test))]
@@ -664,7 +857,7 @@ impl Explorer {
                     worker.send(name, Some(bytes));
                     continue;
                 }
-                let Some(slot) = shared.walk_slot(cancel) else {
+                let Some(slot) = shared.walk_slot(&full, cancel) else {
                     worker.finish();
                     return;
                 };
@@ -806,17 +999,64 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
+    #[allow(non_snake_case)]
+    fn TestReadSizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("folder-sizes.json");
+        let folder = dir.path().join("project");
+        let modified = Some(SystemTime::now());
+        let known = Known {
+            bytes: 42,
+            modified,
+            at: SystemTime::now(),
+            outdated: false,
+        };
+        let stale = dir.path().join("old");
+        let changed = dir.path().join("changed");
+        write_sizes(
+            &disk,
+            &HashMap::from([
+                (folder.clone(), known),
+                (
+                    stale,
+                    Known {
+                        at: SystemTime::now() - REUSE_FOR - Duration::from_secs(1),
+                        ..known
+                    },
+                ),
+                (
+                    changed,
+                    Known {
+                        outdated: true,
+                        ..known
+                    },
+                ),
+            ]),
+        )
+        .unwrap();
+        let restored = read_sizes(&disk);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[&folder].bytes, 42);
+        assert!(restored[&folder].reusable(modified));
+        assert!(!restored[&folder].reusable(None));
+        std::fs::write(&disk, b"{corrupt").unwrap();
+        assert!(read_sizes(&disk).is_empty());
+    }
+
+    #[test]
     fn walks_are_limited_app_wide() {
         let shared = Arc::new(SharedSizes::default());
         let running = Arc::new(AtomicUsize::new(0));
         let most = Arc::new(AtomicUsize::new(0));
         let threads: Vec<_> = (0..6)
-            .map(|_| {
+            .map(|n| {
                 let (shared, running, most) =
                     (Arc::clone(&shared), Arc::clone(&running), Arc::clone(&most));
                 std::thread::spawn(move || {
                     let never = AtomicBool::new(false);
-                    let _slot = shared.walk_slot(&never).unwrap();
+                    let _slot = shared
+                        .walk_slot(Path::new(&format!("dir{n}")), &never)
+                        .unwrap();
                     let now = running.fetch_add(1, Ordering::SeqCst) + 1;
                     most.fetch_max(now, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(50));
@@ -831,9 +1071,17 @@ mod tests {
 
         // A waiting walk gives up once its folder is left.
         let held: Vec<_> = (0..WALKS_AT_ONCE)
-            .map(|_| shared.walk_slot(&AtomicBool::new(false)).unwrap())
+            .map(|n| {
+                shared
+                    .walk_slot(Path::new(&format!("held{n}")), &AtomicBool::new(false))
+                    .unwrap()
+            })
             .collect();
-        assert!(shared.walk_slot(&AtomicBool::new(true)).is_none());
+        assert!(
+            shared
+                .walk_slot(Path::new("other"), &AtomicBool::new(true))
+                .is_none()
+        );
         drop(held);
     }
 
