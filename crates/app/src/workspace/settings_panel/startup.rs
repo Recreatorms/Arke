@@ -13,6 +13,68 @@ use super::{Page, SettingsPanel};
 use crate::assets::Icon;
 use crate::settings::StartLocation;
 
+#[derive(Default)]
+pub(super) struct ArchiveAssociationStatus {
+    busy: bool,
+    error: Option<String>,
+}
+
+pub(super) fn archive_associations(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let status = &p.panel.archive_associations;
+    let description = status.error.as_ref().map_or_else(
+        || t!("settings.archive_associations_desc"),
+        |error| t!("settings.archive_associations_error", error = error.as_str()),
+    );
+    let button = crate::components::Button::new(
+        "archive-associations",
+        t!("settings.archive_associations_button").into_owned(),
+    )
+    .in_row()
+    .key_stop()
+    .disabled(status.busy || crate::paths::is_portable())
+    .on_click(cx.listener(|panel, _: &gpui::ClickEvent, _, cx| {
+        #[cfg(all(windows, not(test)))]
+        panel.configure_archive_associations(cx);
+        #[cfg(any(not(windows), test))]
+        let _ = (panel, cx);
+    }));
+    unless_portable(card(
+        Icon::Folder,
+        t!("settings.archive_associations"),
+        Some(description),
+        button.into_any_element(),
+    ))
+}
+
+#[cfg(all(windows, not(test)))]
+impl SettingsPanel {
+    fn configure_archive_associations(&mut self, cx: &mut Context<Self>) {
+        if self.archive_associations.busy || crate::paths::is_portable() {
+            return;
+        }
+        self.archive_associations.busy = true;
+        self.archive_associations.error = None;
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("archive-associations", move || {
+            let result = crate::platform::windows::archive_associations::configure()
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+        cx.spawn(async move |panel, cx| {
+            let error = match rx.recv_async().await {
+                Ok(result) => result.err(),
+                Err(error) => Some(error.to_string()),
+            };
+            let _ = panel.update(cx, |panel, cx| {
+                panel.archive_associations.busy = false;
+                panel.archive_associations.error = error;
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+}
+
 /// `row`, dimmed in a portable copy.
 fn unless_portable(row: AnyElement) -> AnyElement {
     needs(!crate::paths::is_portable(), row)

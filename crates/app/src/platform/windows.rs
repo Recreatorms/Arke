@@ -3,6 +3,7 @@
 //! `windows` module, re-exported here so the app names it as before.
 
 pub(crate) mod folder_com;
+pub(crate) mod archive_associations;
 pub(crate) mod folder_handler;
 pub(crate) mod machine_class;
 pub(crate) mod pipe;

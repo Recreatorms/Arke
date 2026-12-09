@@ -197,6 +197,7 @@ pub(crate) struct SettingsPanel {
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
+    archive_associations: startup::ArchiveAssociationStatus,
     /// Open dropdown.
     dropdown: Option<rows::Dropdown>,
     /// Scroll position of a long dropdown list (fonts), so the open list can show the selection.
@@ -787,6 +788,7 @@ impl SettingsPanel {
             switch_input,
             shortcuts,
             backup: None,
+            archive_associations: Default::default(),
             dropdown: None,
             list_scroll: UniformListScrollHandle::new(),
             dropdown_panel: Rc::default(),

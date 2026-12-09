@@ -4475,3 +4475,19 @@ settings.reset_undo:
   ru: "Отменить"
   fr: "Annuler"
   ko: "실행 취소"
+
+settings.archive_associations:
+  en: Open archives in Arke
+  ru: "Открывать архивы в Arke"
+settings.archive_associations_desc:
+  en: Choose Arke in Windows Default apps for ZIP, 7z, RAR, TAR and related formats.
+  ru: "Выберите Arke в приложениях по умолчанию Windows для ZIP, 7z, RAR, TAR и связанных форматов."
+settings.archive_associations_button:
+  en: Set up
+  ru: "Настроить"
+settings.archive_associations_error:
+  en: "Couldn’t open archive settings. %{error}"
+  ru: "Не удалось открыть настройки архивов. %{error}"
+uninstall.step_archive_association:
+  en: Remove Arke archive registration
+  ru: "Убрать регистрацию Arke для архивов"

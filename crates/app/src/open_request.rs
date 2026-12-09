@@ -430,7 +430,8 @@ pub(crate) fn search_computer(cx: &mut App, text: String) {
 pub(crate) fn shell_window(args: &Args) -> Option<platform::takeover::ShowInFolder> {
     let folder = args.path.as_ref().filter(|p| p.is_absolute())?;
     // `--new-window` is Arke's own "Open in new window": no caller selects anything.
-    if args.background
+    if crate::archive_browser::Location::parse(folder).is_some()
+        || args.background
         || args.quit
         || args.new_window
         || args.page.is_some()

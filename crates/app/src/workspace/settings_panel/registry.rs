@@ -1197,6 +1197,14 @@ pub(super) static ROWS: &[Row] = &[
     .windows()
     .holds(on_off!(open_folders_in_arke)),
     Row::new(
+        (P::Integration, G::WindowsShell, 35),
+        "archive-associations",
+        "settings.archive_associations",
+        startup::archive_associations,
+    )
+    .words(&["zip", "7z", "rar", "tar", "default"])
+    .windows(),
+    Row::new(
         (P::Integration, G::WindowsShell, 20),
         "win-e",
         "settings.win_e",

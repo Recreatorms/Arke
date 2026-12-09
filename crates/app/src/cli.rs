@@ -94,6 +94,16 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
                 args.path = it.next().map(PathBuf::from);
                 break;
             }
+            Some("--open-archive") => {
+                args.path = it.next().map(|arg| {
+                    let path = path_arg(&arg);
+                    if crate::archive_browser::kind(&path).is_some() {
+                        crate::archive_browser::root(&path)
+                    } else {
+                        path
+                    }
+                });
+            }
             Some("--no-resident") => args.resident = false,
             Some("--quit") => args.quit = true,
             Some("--background") => args.background = true,
@@ -194,6 +204,17 @@ mod arg_tests {
     /// A folder whose name has a lone surrogate (valid on NTFS, not valid Unicode) no longer
     /// panics at startup: the flags are still read, the folder keeps its exact name.
     #[cfg(windows)]
+    #[test]
+    #[allow(non_snake_case)]
+    fn TestParseArchiveAssociation() {
+        let path = r"C:\Downloads\Project backup.zip";
+        let args = parse(&["--open-archive", path]);
+        let root = crate::archive_browser::root(std::path::Path::new(path));
+        assert_eq!(args.path, Some(root));
+        assert!(args.resident);
+        assert!(!args.new_window);
+    }
+
     #[test]
     fn a_folder_name_that_isnt_unicode_doesnt_stop_startup() {
         let mut wide: Vec<u16> = r"C:\a".encode_utf16().collect();
