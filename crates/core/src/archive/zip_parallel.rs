@@ -13,7 +13,7 @@
 //!   stops the others the same way. Of several errors, the first entry's is reported.
 //! - Progress is counted in one place, so it only grows.
 
-use super::split::{Reopen, Source};
+use super::split::Reopen;
 use super::{
     ArchiveError, ExtractOptions, ExtractProgress, ExtractSummary, Written, ZipEntryInfo,
     ZipOutcome, cancelled, extract_zip_entry,
@@ -164,8 +164,8 @@ impl Shared {
 /// Extracts `entries` of `zip` (its central directory read, the password checked) under `dest`
 /// on `workers` threads, this one included; the others open `archive` again. `progress`: the
 /// totals reported so far.
-pub(super) fn extract(
-    mut zip: zip::ZipArchive<BufReader<Source>>,
+pub(super) fn extract<R: Read + Seek>(
+    mut zip: zip::ZipArchive<R>,
     reopen: &Reopen<'_>,
     entries: &[ZipEntryInfo],
     dest: &Path,

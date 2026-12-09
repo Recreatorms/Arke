@@ -177,6 +177,10 @@ impl Explorer {
                     &dest,
                     kind,
                     &ExtractOptions {
+                        selection: None,
+                        max_zip_output: (kind == arke_core::archive::ArchiveKind::Zip).then(|| {
+                            crate::archive_browser::zip_output_budget(shell, &parent, false)
+                        }),
                         cancel: &ops.cancel,
                         progress,
                         decode_legacy: &decode,

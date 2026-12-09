@@ -973,3 +973,10 @@ io.net_down:
   ru: "Не удается подключиться к %{server} (возможно, он выключен или сеть либо VPN не работает)"
   fr: "Impossible d'atteindre %{server} (il est peut-être éteint, ou le réseau ou le VPN est coupé)"
   ko: "%{server}에 연결할 수 없습니다(전원이 꺼져 있거나 네트워크 또는 VPN이 중단되었을 수 있습니다)"
+
+archive.resource_limit:
+  en: "Archive stopped. Its directory, expanded size, or compression ratio exceeds the safety limit."
+  ru: "Обработка архива остановлена. Превышен лимит каталога, объёма распаковки или степени сжатия."
+archive.browse_cancelled:
+  en: "Cancelled"
+  ru: "Отменено"

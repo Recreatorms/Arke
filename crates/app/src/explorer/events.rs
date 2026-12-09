@@ -518,11 +518,15 @@ impl Explorer {
         }
         self.show_loading = false;
         self.loading_task = None;
+        let open_archive =
+            kind != NavKind::Refresh && crate::archive_browser::kind(&path).is_some();
         // A refresh of a folder that has since become a file only shows the folder around it.
         let kind = if kind == NavKind::Refresh {
             NavKind::New
         } else {
-            self.open_file(path.clone(), cx);
+            if !open_archive {
+                self.open_file(path.clone(), cx);
+            }
             kind
         };
         match (arke_core::path::parent(&path), path.file_name()) {
@@ -536,6 +540,9 @@ impl Explorer {
                     self.navigate(back, NavKind::Refresh, cx);
                 }
             }
+        }
+        if open_archive {
+            self.open_file(path, cx);
         }
         cx.notify();
     }

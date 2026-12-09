@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arke_core::{Entry, SearchHit, Selection};
-use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
+use gpui::{Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
 use super::{
     AppEvent, Escape, Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext,
@@ -632,10 +632,33 @@ impl Explorer {
     /// thread. Shortcuts (`.lnk`) to folders open in Arke instead of Explorer. A file whose type
     /// Windows opens with Arke itself isn't handed over: that would only start Arke with it again,
     /// over and over (#913); the tab says so instead.
-    pub(super) fn open_file(&self, path: PathBuf, cx: &mut App) {
+    pub(super) fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
-        if crate::archive_browser::open(&path, &self.services.fs, &self.services.shell, cx) {
+        if let Some(kind) = crate::archive_browser::kind(&path) {
+            if self.keeps_folder() {
+                cx.emit(ExplorerEvent::OpenInNewTab {
+                    path,
+                    activate: true,
+                });
+                return;
+            }
+            let title = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+                .into();
+            let browser = crate::archive_browser::Browser::open(
+                path,
+                kind,
+                self.services.fs.clone(),
+                self.services.shell.clone(),
+                self.list_focus.clone(),
+                cx,
+            );
+            self.archive_view = Some((title, browser));
+            cx.notify();
             return;
         }
         let shell = Arc::clone(&self.services.shell);
@@ -665,7 +688,11 @@ impl Explorer {
     /// call, as File Explorer hands them over, so three videos open as one playlist in one
     /// window. Shortcuts open one by one (one to a folder opens it in Arke). A single file
     /// takes [`Self::open_file`]'s way.
-    pub(in crate::explorer) fn open_files(&self, mut paths: Vec<PathBuf>, cx: &mut App) {
+    pub(in crate::explorer) fn open_files(
+        &mut self,
+        mut paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         if paths.len() < 2 {
             if let Some(path) = paths.pop() {
                 self.open_file(path, cx);
@@ -678,7 +705,14 @@ impl Explorer {
             .into_iter()
             .partition(|p| is_shortcut(p) || crate::archive_browser::kind(p).is_some());
         for path in individual {
-            self.open_file(path, cx);
+            if self.archive_view.is_some() && crate::archive_browser::kind(&path).is_some() {
+                cx.emit(ExplorerEvent::OpenInNewTab {
+                    path,
+                    activate: false,
+                });
+            } else {
+                self.open_file(path, cx);
+            }
         }
         if files.len() < 2 {
             for path in files {

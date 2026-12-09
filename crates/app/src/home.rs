@@ -464,7 +464,6 @@ pub(crate) struct HomePage {
     preview_motion: crate::motion::PanelMotion,
     pub(crate) preview_open: bool,
     pub(crate) computer_view: crate::settings::BrowseLayout,
-    fs: Arc<dyn arke_core::Fs>,
     shell: Arc<dyn Shell>,
     /// `None` while loading
     recent: Option<Vec<RecentFile>>,
@@ -656,7 +655,6 @@ impl HomePage {
             preview_open: SettingsStore::global(cx).read(cx).settings.preview_pane,
             computer_view: SettingsStore::global(cx).read(cx).settings.computer_view,
             shell: services.shell.clone(),
-            fs: services.fs.clone(),
             recent: None,
             show_recent: true,
             places,
@@ -870,9 +868,10 @@ impl HomePage {
         }
     }
 
-    fn open_file(&self, path: PathBuf, cx: &mut App) {
+    fn open_file(&self, path: PathBuf, cx: &mut Context<Self>) {
         crate::search_history::SearchHistory::record(&path, false, cx);
-        if crate::archive_browser::open(&path, &self.fs, &self.shell, cx) {
+        if crate::archive_browser::kind(&path).is_some() {
+            cx.emit(HomeEvent::OpenFolder(path));
             return;
         }
         let shell = Arc::clone(&self.shell);
