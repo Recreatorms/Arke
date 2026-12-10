@@ -1409,7 +1409,7 @@ impl Explorer {
             cloud: cloud::CloudStates::default(),
             measured: view::Measured::new(),
             refresh_flash: refresh_flash::RefreshFlash::default(),
-            show_loading: false,
+            show_loading: crate::archive_browser::Location::parse(&start_path).is_some(),
             error: None,
             failed: None,
             blank_disc: None,
