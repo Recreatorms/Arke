@@ -600,7 +600,11 @@ pub(in crate::workspace) fn all_favorite_folders(
     let mut paths = settings.tiles(places);
     let mut seen: std::collections::HashSet<_> = paths.iter().cloned().collect();
     paths.extend(
-        settings.pinned.iter().filter(|path| seen.insert((*path).clone())).cloned(),
+        settings
+            .pinned
+            .iter()
+            .filter(|path| seen.insert((*path).clone()))
+            .cloned(),
     );
     named_favorites(settings, places, paths)
 }

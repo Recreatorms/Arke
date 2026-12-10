@@ -28,7 +28,11 @@ pub(super) struct HomeView {
 
 /// The favorites as the sidebar's tiles show them: same list and order, a name of its own first
 /// (#259), otherwise the place's (mapped drives keep their custom name) or the folder's; same icons.
-fn sidebar_favorites(places: &[crate::shell::Place], location: NavPage, cx: &mut App) -> Vec<Favorite> {
+fn sidebar_favorites(
+    places: &[crate::shell::Place],
+    location: NavPage,
+    cx: &mut App,
+) -> Vec<Favorite> {
     match location {
         NavPage::Favorites => super::sidebar::all_favorite_folders(places, cx),
         NavPage::Home => super::sidebar::favorite_tiles(places, cx),
@@ -131,11 +135,13 @@ impl Workspace {
     }
 
     pub(super) fn computer_open(&self) -> bool {
-        self.home_here().is_some_and(|p| p.location == NavPage::ThisPc)
+        self.home_here()
+            .is_some_and(|p| p.location == NavPage::ThisPc)
     }
 
     pub(super) fn favorites_open(&self) -> bool {
-        self.home_here().is_some_and(|p| p.location == NavPage::Favorites)
+        self.home_here()
+            .is_some_and(|p| p.location == NavPage::Favorites)
     }
 
     pub(super) fn home_disabled(cx: &App) -> bool {
@@ -263,7 +269,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let location = if Self::home_disabled(cx) { NavPage::ThisPc } else { NavPage::Home };
+        let location = if Self::home_disabled(cx) {
+            NavPage::ThisPc
+        } else {
+            NavPage::Home
+        };
         let existing = self
             .home_here()
             .filter(|p| p.location == location)
@@ -294,11 +304,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let location = if computer { NavPage::ThisPc } else { NavPage::Home };
+        let location = if computer {
+            NavPage::ThisPc
+        } else {
+            NavPage::Home
+        };
         self.open_browser_location(location, new_tab, start, window, cx);
     }
 
-    pub(super) fn open_favorites(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_favorites(
+        &mut self,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_browser_location(NavPage::Favorites, new_tab, new_tab, window, cx);
     }
 
@@ -310,7 +329,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !new_tab && !start && self.home_here().is_some_and(|page| page.location == location) {
+        if !new_tab
+            && !start
+            && self
+                .home_here()
+                .is_some_and(|page| page.location == location)
+        {
             return;
         }
         if new_tab {
@@ -352,7 +376,15 @@ impl Workspace {
         let favorites = sidebar_favorites(&places, location, cx);
         let under = crate::spring::Target::Explorer(self.active_view().downgrade());
         let view = cx.new(|cx| {
-            let mut page = HomePage::new(&self.services, location, places, favorites, shares, window, cx);
+            let mut page = HomePage::new(
+                &self.services,
+                location,
+                places,
+                favorites,
+                shares,
+                window,
+                cx,
+            );
             page.set_drop_tab(under);
             page
         });
@@ -540,7 +572,12 @@ impl Workspace {
     /// Also follows drive changes of the one shown (the others catch up when their tab shows).
     pub(super) fn home_follow_navigation(&mut self, cx: &mut App) {
         if Self::home_disabled(cx) {
-            for page in self.pages.homes.iter_mut().filter(|p| p.location == NavPage::Home) {
+            for page in self
+                .pages
+                .homes
+                .iter_mut()
+                .filter(|p| p.location == NavPage::Home)
+            {
                 page.location = NavPage::ThisPc;
                 page.view.update(cx, |home, cx| {
                     home.computer = true;

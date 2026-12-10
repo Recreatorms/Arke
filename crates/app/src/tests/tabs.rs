@@ -2489,7 +2489,10 @@ fn the_collapsed_sidebar_opens_while_the_pointer_rests_on_it(cx: &mut TestAppCon
     cx.simulate_mouse_move(rail + gpui::point(gpui::px(0.), gpui::px(8.)), None, none);
     cx.executor().advance_clock(Duration::from_millis(600));
     cx.run_until_parked();
-    assert!(!peek(cx), "the default delay has passed but the chosen delay has not");
+    assert!(
+        !peek(cx),
+        "the default delay has passed but the chosen delay has not"
+    );
     cx.executor().advance_clock(Duration::from_millis(350));
     cx.run_until_parked();
     assert!(peek(cx));

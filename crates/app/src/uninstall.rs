@@ -135,7 +135,8 @@ impl Machine {
         Some(Self {
             others: other_copies(&exe),
             ours: Ours {
-                archive_handler: !sandbox && crate::platform::windows::archive_associations::registered_for(&exe),
+                archive_handler: !sandbox
+                    && crate::platform::windows::archive_associations::registered_for(&exe),
                 folder_handler: crate::platform::windows::folder_handler::handled_by_this_exe(),
                 start_menu: start_menu_ours,
                 startup: startup_ours,
@@ -616,8 +617,12 @@ fn run_step(step: &Step, exe: &Path) -> Outcome {
             Ok(n) => Outcome::Done(Some(tn!("uninstall.passwords_removed", n).into_owned())),
             Err(err) => Outcome::Failed(err.to_string()),
         },
-        Step::RemoveArchiveAssociation => crate::platform::windows::archive_associations::remove(exe)
-            .map_or_else(|error| Outcome::Failed(error.to_string()), |()| Outcome::Done(None)),
+        Step::RemoveArchiveAssociation => {
+            crate::platform::windows::archive_associations::remove(exe).map_or_else(
+                |error| Outcome::Failed(error.to_string()),
+                |()| Outcome::Done(None),
+            )
+        }
         Step::ClearJumpList => {
             crate::platform::windows::jumplist::clear(crate::platform::windows::taskbar_app_id())
                 .map_or_else(|e| Outcome::Failed(e.to_string()), |()| Outcome::Done(None))

@@ -347,7 +347,12 @@ pub(in crate::workspace) fn section_hidden(section: SidebarSection, cx: &App) ->
 }
 
 impl Workspace {
-    fn open_sidebar_section(&mut self, section: SidebarSection, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    fn open_sidebar_section(
+        &mut self,
+        section: SidebarSection,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         match section {
             SidebarSection::Favorites => self.open_favorites(false, window, cx),
             SidebarSection::ThisPc => self.open_browser_page(true, false, false, window, cx),

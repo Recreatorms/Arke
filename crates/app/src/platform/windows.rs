@@ -3,10 +3,10 @@
 //! `windows` module, re-exported here so the app names it as before.
 
 pub(crate) mod admin_listing;
-mod archive_drag;
-pub(crate) mod folder_com;
 pub(crate) mod archive_associations;
+mod archive_drag;
 pub(crate) mod archive_policy;
+pub(crate) mod folder_com;
 pub(crate) mod folder_handler;
 pub(crate) mod machine_class;
 pub(crate) mod pipe;

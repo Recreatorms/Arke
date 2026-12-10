@@ -332,7 +332,9 @@ fn TestHeaderSidebarControls(cx: &mut TestAppContext) {
         assert_eq!(edit.center().y, toggle.center().y);
     }
 
-    change(cx, |settings| crate::layout::set_hidden(settings, Item::EditLayout, true));
+    change(cx, |settings| {
+        crate::layout::set_hidden(settings, Item::EditLayout, true)
+    });
     assert!(drawn(cx, "sidebar-toggle"));
     assert!(!drawn(cx, "edit-layout"));
 }
