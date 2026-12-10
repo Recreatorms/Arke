@@ -903,10 +903,16 @@ fn section_headings_have_an_icon_and_follow_the_density(cx: &mut TestAppContext)
         for id in &headings[..3] {
             let rule = bounds(cx, &format!("{id}-rule"));
             let heading = bounds(cx, id);
+            let fold = bounds(cx, &format!("{id}-fold"));
             assert_eq!(rule.size.height, crate::theme::side_rule_h(), "{density:?}");
             assert!(
-                rule.bottom() <= heading.top() && heading.top() - rule.bottom() < px(4.),
+                rule.bottom() <= heading.top()
+                    && heading.top() - rule.bottom() <= crate::theme::s_4(),
                 "{density:?}: the rule is right above {id}: {rule:?} / {heading:?}"
+            );
+            assert!(
+                (heading.right() - fold.right() - crate::theme::s_8()).abs() < px(1.),
+                "{density:?}: the fold control is right aligned inside {id}"
             );
         }
         assert!(

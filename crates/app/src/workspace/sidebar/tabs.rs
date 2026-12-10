@@ -73,8 +73,8 @@ pub(in crate::workspace) fn tab_layout_button(horizontal: bool) -> Stateful<Div>
 impl Workspace {
     /// Height the vertical tab list keeps when the sidebar runs out of room: up to three tabs.
     pub(super) fn tab_list_min_height(tabs: usize) -> Pixels {
-        let shown = tabs.min(3) as f32;
-        (theme::h_row_side() + theme::s_2()) * shown
+        let shown = tabs.min(3);
+        theme::h_row_side() * shown as f32 + theme::s_4() * shown.saturating_sub(1) as f32
     }
 
     /// Drops a tab onto empty space in the tab strip or list: moves it to the end.

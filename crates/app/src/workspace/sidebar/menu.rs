@@ -61,7 +61,7 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::DiskCleanup(_) | A::EmptyRecycleBin => Icon::Trash,
         A::DisconnectDrive(_) => Icon::Power,
         A::MapDrive => Icon::NetDrive,
-        A::ToggleSection(_) => Icon::ChevronRight,
+        A::ToggleSection(_) | A::ToggleTreeFolder { .. } => Icon::ChevronRight,
         A::ToggleSearchNetwork(_) => Icon::Search,
         A::RequireSecure(_) => Icon::Globe,
         A::ForgetShare(_)
@@ -147,6 +147,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::OpenSettings => "settings",
         A::MapDrive
         | A::ToggleSection(_)
+        | A::ToggleTreeFolder { .. }
         | A::RemoveRecent(_)
         | A::SetSidebarPeek(_)
         | A::ToggleFollow(_)
@@ -228,7 +229,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::ShelfToHere { .. } => 9,
         A::ShelfClear | A::ShelfRemove(_) => 10,
         A::HistoryJump { .. } | A::TimelineStep { .. } => 11,
-        A::SetSidebarPeek(_) | A::ToggleSection(_) => 12,
+        A::SetSidebarPeek(_) | A::ToggleSection(_) | A::ToggleTreeFolder { .. } => 12,
         A::ToggleFollow(_) => 14,
         // The "All tabs" list: the tabs, then what the title row had no room for.
         A::SwitchToTab(_) => 16,

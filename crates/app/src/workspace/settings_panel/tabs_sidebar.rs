@@ -174,6 +174,17 @@ pub(super) fn show_sidebar_toggle(p: &Page<'_>, _: &mut Context<SettingsPanel>) 
     )
 }
 
+pub(super) fn sidebar_width_locked(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Sidebar,
+        t!("settings.sidebar_width_locked"),
+        None,
+        switch("sidebar-width-locked", p.s.sidebar_width_locked, |st| {
+            st.sidebar_width_locked = !st.sidebar_width_locked;
+        }),
+    )
+}
+
 pub(super) fn sidebar_peek_delay(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     use crate::a11y::A11yExt as _;
 

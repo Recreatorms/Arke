@@ -1566,6 +1566,17 @@ settings.show_sidebar_toggle:
   ko: "사이드바 전환 버튼 표시"
   en: Show the sidebar toggle button
   ru: "Показывать кнопку переключения боковой панели"
+settings.sidebar_width_locked:
+  zh-TW: "鎖定側邊欄寬度"
+  zh-CN: "锁定侧边栏宽度"
+  de: "Breite der Seitenleiste fixieren"
+  es: "Fijar el ancho de la barra lateral"
+  pt-BR: "Fixar a largura da barra lateral"
+  ja: "サイドバーの幅を固定"
+  fr: "Verrouiller la largeur de la barre latérale"
+  ko: "사이드바 너비 고정"
+  en: Lock sidebar width
+  ru: "Зафиксировать ширину боковой панели"
 settings.sidebar_peek_delay:
   zh-TW: "展開側邊欄前的延遲"
   zh-CN: "展开侧边栏前的延迟"

@@ -30,6 +30,7 @@ use crate::assets::Icon;
 use crate::explorer::drop_policy::Target as DropTarget;
 use crate::explorer::{Added, DropPlace, Explorer, TakesDrops as _};
 use crate::redraw::Stores;
+use crate::settings::SettingsStore;
 use crate::shell::{KnownFolder, PlaceKind};
 use crate::text_input::TextInput;
 use crate::theme;
@@ -158,6 +159,10 @@ pub(super) enum SidebarAction {
     SetRecyclePinned(bool),
     /// The collapsed sidebar opens over the content on hover (#122).
     SetSidebarPeek(bool),
+    ToggleTreeFolder {
+        path: PathBuf,
+        favorite: bool,
+    },
     /// "Expand to open folder" in the menu of the sidebar's empty space, checked while the tree
     /// follows the current folder (`true`): picked, it is turned off or on (#416).
     ToggleFollow(bool),
@@ -247,6 +252,14 @@ pub(super) struct SidebarProps {
     pub(super) workspace_name: Option<String>,
     /// The window's tabs.
     pub(super) tabs: TabsSnapshot,
+}
+
+#[derive(Clone, PartialEq)]
+enum PlaceHighlight {
+    Folder(PathBuf),
+    ThisPc,
+    Favorites,
+    Recycle,
 }
 
 impl SidebarProps {
@@ -460,7 +473,8 @@ pub(crate) struct Sidebar {
     pub(super) keys: super::sidebar_keys::SidebarKeys,
     /// The highlight of the current folder among the places (a tile or a row) travels to the
     /// new one when it changes (#605).
-    pub(super) places_glide: crate::motion::Glide<PathBuf>,
+    places_glide: crate::motion::Glide<PlaceHighlight>,
+    places_below_glide: crate::motion::Glide<PlaceHighlight>,
     /// The highlight of the active tab, in the sidebar's list or on the strip, the same way.
     pub(super) tabs_glide: crate::motion::Glide<u64>,
     /// While the layout editor is open, the rows of the places' lists slide to their new places
@@ -522,6 +536,7 @@ impl Sidebar {
             frame_wanted: std::cell::Cell::new(false),
             keys: super::sidebar_keys::SidebarKeys::default(),
             places_glide: crate::motion::Glide::default(),
+            places_below_glide: crate::motion::Glide::default(),
             tabs_glide: crate::motion::Glide::default(),
             sections_flip: std::rc::Rc::default(),
             sections_flip_on: std::cell::Cell::new(false),
@@ -749,6 +764,7 @@ pub(super) enum SidebarEvent {
         path: PathBuf,
         depth: usize,
         favorite: bool,
+        fold: Option<bool>,
         position: Point<Pixels>,
     },
 }
@@ -977,6 +993,16 @@ impl Sidebar {
             .map(Path::to_path_buf)
     }
 
+    fn place_highlight(&self, row: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+        let glide = if self.keys.below.get() {
+            &self.places_below_glide
+        } else {
+            &self.places_glide
+        };
+        row.when(!glide.moving(), |d| d.child(place_layer()))
+            .child(glide.mark(place_look()))
+    }
+
     /// Only the changing rows fade. The mark and Settings keep their own layout and opacity.
     fn panel_contents(&self, width: Pixels, progress: f32, cx: &mut Context<Self>) -> Div {
         self.label_opacity.set(progress);
@@ -1023,6 +1049,12 @@ impl Render for Sidebar {
         let collapsed = theme::sidebar_collapsed();
         if !collapsed {
             self.peek.reset();
+        } else if SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .sidebar_width_locked
+        {
+            self.peek.reset_unless_held();
         }
         let open = self.peek.is_open();
         let visual = self.panel_motion.fraction(!collapsed || open, window, cx);

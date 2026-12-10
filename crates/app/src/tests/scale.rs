@@ -32,15 +32,18 @@ fn interface_scale_and_sidebar_width_persist() {
     let s = Settings {
         ui_scale: 125,
         sidebar_width: 300.,
+        sidebar_width_locked: true,
         ..Settings::default()
     };
     let json = serde_json::to_string(&s).unwrap();
     let back: Settings = serde_json::from_str(&json).unwrap();
     assert_eq!(back.ui_scale, 125);
     assert!((back.sidebar_width - 300.).abs() < 1e-3);
+    assert!(back.sidebar_width_locked);
     let old: Settings = serde_json::from_str(r#"{"density":"compact"}"#).unwrap();
     assert_eq!(old.ui_scale, 100);
     assert!(old.sidebar_width.abs() < 1e-3);
+    assert!(!old.sidebar_width_locked);
 }
 
 /// Changing the scale in the settings store resizes the open window right away.

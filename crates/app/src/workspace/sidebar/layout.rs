@@ -12,9 +12,9 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::Sidebar;
 use super::sections::{section_id, section_label, section_rule};
 use super::tabs::tab_layout_button;
+use super::{PlaceHighlight, Sidebar};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::drop_policy::Target as DropTarget;
@@ -30,22 +30,9 @@ use crate::workspace::tabdrag::PlaceRow;
 /// of room (flex shrink factors): it gives way to its minimum before the places shrink.
 pub(in crate::workspace) const TABS_GIVE_WAY: f32 = 1000.;
 
-/// `items` in `list`, scrolling on its own inside `frame` (which sets its size). A row cut off by the
-/// bottom edge is dimmed, the more of it is hidden the more, so it reads as going on below rather
-/// than broken. (A gradient over it can't match the Mica background.)
-pub(in crate::workspace) fn scrolling(
-    list: Stateful<Div>,
-    items: Vec<AnyElement>,
-    scroll: &ScrollHandle,
-    frame: Div,
-) -> Div {
-    scrolling_over(None, list, items, scroll, frame)
-}
-
-/// [`scrolling`], with `under` drawn before the list, under its rows (the highlight travelling
-/// to the current row, [`crate::motion::Glide::layer`]).
+/// A scrolling list with a highlight painted under its rows and clipped to the scroll area.
 fn scrolling_over(
-    under: Option<AnyElement>,
+    under: AnyElement,
     list: Stateful<Div>,
     items: Vec<AnyElement>,
     scroll: &ScrollHandle,
@@ -85,7 +72,7 @@ fn scrolling_over(
             None => item,
         }
     });
-    frame.flex().flex_col().children(under).child(
+    frame.flex().flex_col().child(under).child(
         list.flex_initial()
             .min_h_0()
             .overflow_y_scroll()
@@ -509,8 +496,18 @@ impl Sidebar {
         self.favorite_drag
             .rows
             .frame(self.favorite_drag.pin_dragging);
-        // The current folder's highlight travels to its row (or tile) when it changes (#605).
-        self.places_glide.target(current.as_ref());
+        // The active location's highlight travels to its row or tile when it changes (#605).
+        let highlight = if self.props.computer_open {
+            Some(PlaceHighlight::ThisPc)
+        } else if self.props.favorites_open {
+            Some(PlaceHighlight::Favorites)
+        } else if self.props.recycle_open {
+            Some(PlaceHighlight::Recycle)
+        } else {
+            current.clone().map(PlaceHighlight::Folder)
+        };
+        self.places_glide.target(highlight.as_ref());
+        self.places_below_glide.target(highlight.as_ref());
         self.placed_below.set((
             runs.below.contains(&Item::Favorites),
             runs.below.contains(&Item::ThisPc),
@@ -543,12 +540,12 @@ impl Sidebar {
             .id("sidebar-places")
             .flex()
             .flex_col()
-            .gap(theme::s_2());
+            .gap(theme::s_4());
         // The line between the places and the tabs dragged (now, or before): the places take
         // at most that height, as far as the tabs' three rows leave room.
         let split = (!horizontal).then(|| self.places_split(cx)).flatten();
         let places_area = scrolling_over(
-            Some(self.places_glide.layer(self.places_scroll.clone())),
+            self.places_glide.layer(self.places_scroll.clone()),
             places_list,
             items,
             &self.places_scroll,
@@ -646,7 +643,7 @@ impl Sidebar {
             self.reveal_tab(tabs.active);
             sidebar.child(
                 scrolling_over(
-                    Some(self.tabs_glide.layer(self.tabs_scroll.clone())),
+                    self.tabs_glide.layer(self.tabs_scroll.clone()),
                     div()
                         .id("tab-list")
                         .a11y(
@@ -655,7 +652,7 @@ impl Sidebar {
                         )
                         .flex()
                         .flex_col()
-                        .gap(theme::s_2())
+                        .gap(theme::s_4())
                         // Dropping in the gaps between tabs moves the tab to the end.
                         .when(self.compact(), |d| d.on_mouse_down(MouseButton::Right, self.on_window(Workspace::open_tabs_context)))
                         .on_drop(self.on_window(Workspace::drop_tab_at_end)),
@@ -714,12 +711,14 @@ impl Sidebar {
         // The sections moved below the tabs, right under them, scrolling on their own as the
         // places above do.
         let sidebar = sidebar.child(
-            scrolling(
+            scrolling_over(
+                self.places_below_glide
+                    .layer(self.places_below_scroll.clone()),
                 div()
                     .id("sidebar-places-below")
                     .flex()
                     .flex_col()
-                    .gap(theme::s_2()),
+                    .gap(theme::s_4()),
                 below_items,
                 &self.places_below_scroll,
                 div()

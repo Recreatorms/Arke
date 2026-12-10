@@ -481,17 +481,17 @@ menu.open_in_explorer:
   ru: "Открыть в Проводнике Windows"
   fr: "Ouvrir dans l'Explorateur de fichiers Windows"
   ko: "Windows 파일 탐색기에서 열기"
-menu.reveal_in_explorer:
-  en: Show in Windows File Explorer
-  zh-TW: 在 Windows 檔案總管中顯示
-  zh-CN: 在 Windows 文件资源管理器中显示
-  de: Im Windows-Datei-Explorer anzeigen
-  es: Mostrar en el Explorador de archivos de Windows
-  pt-BR: Mostrar no Explorador de Arquivos do Windows
-  ja: Windows エクスプローラーで表示
-  ru: "Показать в Проводнике Windows"
-  fr: "Afficher dans l'Explorateur de fichiers Windows"
-  ko: "Windows 파일 탐색기에서 표시"
+menu.reveal_in_folder:
+  en: Show in folder
+  zh-TW: 在資料夾中顯示
+  zh-CN: 在文件夹中显示
+  de: Im Ordner anzeigen
+  es: Mostrar en carpeta
+  pt-BR: Mostrar na pasta
+  ja: フォルダーで表示
+  ru: "Показать в папке"
+  fr: "Afficher dans le dossier"
+  ko: "폴더에서 표시"
 menu.open:
   en: Open
   zh-TW: 開啟

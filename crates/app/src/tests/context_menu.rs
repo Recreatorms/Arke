@@ -2,6 +2,22 @@
 
 use super::*;
 
+#[gpui::test]
+fn show_in_folder_from_the_file_menu_selects_the_item_in_arke(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![file("a.txt", 1), file("b.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\t");
+    wait_until(cx, &view, "load", loaded(r"C:\t"));
+
+    right_click(&view, cx, Some(1));
+    let labels = menu_labels(&view, cx).unwrap();
+    assert!(labels.contains(&t!("menu.reveal_in_folder").into_owned()));
+    run_command(&view, cx, MenuCommand::RevealInFolder);
+    wait_until(cx, &view, "reveal", |v| {
+        loaded(r"C:\t")(v) && selected_names(v) == ["b.txt"]
+    });
+}
+
 /// Background menu: "New text document" picks a unique name (number before the extension) and
 /// starts renaming. "Show more options" reads this folder's background menu.
 #[gpui::test]

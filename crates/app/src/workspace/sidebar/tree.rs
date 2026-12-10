@@ -343,6 +343,7 @@ impl Sidebar {
         // so users do not expand a folder only to find it empty.
         let leaf =
             matches!(&children, Some(Some(list)) if list.is_empty()) || self.tree.is_leaf(path);
+        let fold = (self.compact() && !leaf).then_some(expanded);
         // An expanded folder can draw hundreds of rows on every frame: the row's handlers share
         // one copy of its path, and copy it again only when they fire.
         let shared: Rc<Path> = Rc::from(path);
@@ -392,11 +393,7 @@ impl Sidebar {
                 .pr(self.row_padding())
                 .rounded(theme::r_8())
                 .cursor_pointer()
-                .when(here, |d| {
-                    let glide = &self.places_glide;
-                    d.when(!glide.moving(), |d| d.child(super::place_layer()))
-                        .child(glide.mark(super::place_look()))
-                })
+                .when(here, |d| self.place_highlight(d))
                 .when(!here, |d| super::nav_hover(d, key.clone()))
                 .child(if let Some(letter) = compact_letter {
                     div().flex_none().w(theme::icon()).h(theme::h_row_side()).flex().items_center().justify_center().text_size(theme::fs_12()).child(format!("{letter}:")).into_any_element()
@@ -465,6 +462,7 @@ impl Sidebar {
                             path: menu_path.to_path_buf(),
                             depth,
                             favorite,
+                            fold,
                             position: e.position,
                         });
                     }),
@@ -508,13 +506,7 @@ impl Sidebar {
                     }),
                     menu: Some(Rc::new({
                         let path = Rc::clone(&row_menu);
-                        move |this, cx| {
-                            if favorite && depth == 0 {
-                                this.favorite_menu(&path, cx)
-                            } else {
-                                this.tree_menu(&path, depth, cx)
-                            }
-                        }
+                        move |this, cx| this.sidebar_tree_menu(&path, depth, favorite, fold, cx)
                     })),
                     // A favorite's row is given its place in the list where the list is drawn
                     // (`SidebarKeys::set_pin`).
@@ -1285,6 +1277,7 @@ fn tree_label(label: String, space: Option<DriveSpace>, favorite_root: bool) -> 
         .flex_1()
         .min_w_0()
         .pl(theme::s_4())
+        .pb(theme::s_4())
         .flex()
         .flex_col()
         .gap(theme::s_2())

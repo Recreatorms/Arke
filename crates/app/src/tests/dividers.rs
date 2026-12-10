@@ -256,6 +256,21 @@ fn sidebar_resizing(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool 
     ws.update(cx, |ws, _| ws.dividers.sidebar)
 }
 
+#[gpui::test]
+fn locking_the_sidebar_width_removes_its_resize_handle(cx: &mut TestAppContext) {
+    let (_ws, cx) = sidebar_window(cx);
+    assert!(cx.debug_bounds("sidebar-edge").is_some());
+
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.sidebar_width_locked = true, cx)
+        });
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("sidebar-edge").is_none());
+}
+
 /// The sidebar's edge lights up anywhere in its 8 px, not only on the 2 px line drawn in it.
 #[gpui::test]
 fn the_sidebar_edge_lights_up_anywhere_in_its_hit_area(cx: &mut TestAppContext) {

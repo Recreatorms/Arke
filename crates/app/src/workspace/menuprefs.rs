@@ -367,8 +367,8 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
     MenuPref {
         key: "reveal",
         switch_id: Some("menu-pref-reveal"),
-        icon: Icon::Explorer,
-        label: &["menu.reveal_in_explorer"],
+        icon: Icon::Folder,
+        label: &["menu.reveal_in_folder"],
         note: None,
     },
     MenuPref {
@@ -1028,7 +1028,7 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
         row("shelf", Icon::Shelf, "menu.add_to_shelf"),
         row("copy_path", Icon::CopyPath, "menu.copy_path"),
         row("relative_path", Icon::CopyPath, "menu.copy_relative_path"),
-        row("reveal", Icon::Explorer, "menu.reveal_in_explorer"),
+        row("reveal", Icon::Folder, "menu.reveal_in_folder"),
         row("properties", Icon::Info, "menu.properties"),
         None,
         Some(PreviewRow {
