@@ -283,7 +283,7 @@ impl DirService {
         self.stop_threads();
         let listing = listing.map(|load| {
             let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            *self.virtual_cancel.lock() = Some(cancel.clone());
+            *self.virtual_cancel.lock() = Some(Arc::clone(&cancel));
             (load, cancel)
         });
         let job = Job {
@@ -338,7 +338,8 @@ impl DirService {
     /// Stops the previous folder's watch and wakes its recheck thread to quit (call after bumping
     /// the generation: a watch that registers later sees it is stale and stops by itself).
     fn stop_threads(&self) {
-        if let Some(cancel) = self.virtual_cancel.lock().take() {
+        let cancel = self.virtual_cancel.lock().take();
+        if let Some(cancel) = cancel {
             cancel.store(true, Ordering::Relaxed);
         }
         // Dropping the sender ends the recheck thread's wait.

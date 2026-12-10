@@ -70,18 +70,8 @@ pub(super) fn list(
     Ok(listing)
 }
 
-/// Extracts a 7z with the shared rules (safe paths, never overwrite, links skipped).
-pub(super) fn extract(
-    source: impl Read + Seek,
-    dest: &Path,
-    opts: &ExtractOptions<'_>,
-) -> Result<ExtractSummary, ArchiveError> {
-    let given = opts.password.is_some();
-    let password = opts.password.map_or_else(Password::empty, Password::from);
-    let mut file = BufReader::new(source);
-    let header = Archive::read(&mut file, &password).map_err(|e| map_error(e, false, given))?;
-    // Ask for the password, or check it, before writing anything rather than halfway through.
-    let selected = opts.selection.map(|selection| {
+fn selected_entries(header: &Archive, opts: &ExtractOptions<'_>) -> Option<Vec<bool>> {
+    opts.selection.map(|selection| {
         header
             .files
             .iter()
@@ -95,24 +85,52 @@ pub(super) fn extract(
                         .is_some()
             })
             .collect::<Vec<_>>()
-    });
+    })
+}
+
+fn selected_size(header: &Archive, selected: Option<&[bool]>) -> u64 {
+    header
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| !e.is_directory && !e.is_anti_item && selected.is_none_or(|s| s[*i]))
+        .fold(0u64, |sum, (_, e)| sum.saturating_add(e.size))
+}
+
+fn validate_selected_password(
+    header: &Archive,
+    selected: Option<&[bool]>,
+    file: &mut (impl Read + Seek),
+    password: &Password,
+    given: bool,
+) -> Result<bool, ArchiveError> {
     let encrypted = (0..header.files.len())
-        .any(|i| selected.as_ref().is_none_or(|s| s[i]) && header.is_file_encrypted(i));
+        .any(|i| selected.is_none_or(|s| s[i]) && header.is_file_encrypted(i));
     if encrypted && !given {
         return Err(ArchiveError::Encrypted);
     }
     if encrypted {
-        check_password(&mut file, header.clone(), &password)?;
+        check_password(file, header.clone(), password)?;
     }
+    Ok(encrypted)
+}
+
+/// Extracts a 7z with the shared rules (safe paths, never overwrite, links skipped).
+pub(super) fn extract(
+    source: impl Read + Seek,
+    dest: &Path,
+    opts: &ExtractOptions<'_>,
+) -> Result<ExtractSummary, ArchiveError> {
+    let given = opts.password.is_some();
+    let password = opts.password.map_or_else(Password::empty, Password::from);
+    let mut file = BufReader::new(source);
+    let header = Archive::read(&mut file, &password).map_err(|e| map_error(e, false, given))?;
+    // Ask for the password, or check it, before writing anything rather than halfway through.
+    let selected = selected_entries(&header, opts);
+    let encrypted =
+        validate_selected_password(&header, selected.as_deref(), &mut file, &password, given)?;
     let mut progress = ExtractProgress {
-        total: header
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(i, e)| {
-                !e.is_directory && !e.is_anti_item && selected.as_ref().is_none_or(|s| s[*i])
-            })
-            .fold(0u64, |sum, (_, e)| sum.saturating_add(e.size)),
+        total: selected_size(&header, selected.as_deref()),
         ..ExtractProgress::default()
     };
     (opts.progress)(progress);
@@ -127,7 +145,9 @@ pub(super) fn extract(
         if entry.is_anti_item {
             return Ok(EntryDecision::Continue);
         }
-        let Some(rel) = places.member(entry.name.as_bytes(), entry.is_directory, opts) else {
+        let Some(super::SelectedPath(rel)) =
+            places.member(entry.name.as_bytes(), entry.is_directory, opts)
+        else {
             return Ok(EntryDecision::Continue);
         };
         let Some(rel) = rel.filter(|_| !is_link(entry)) else {
