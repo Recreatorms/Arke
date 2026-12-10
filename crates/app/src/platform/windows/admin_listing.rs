@@ -1,4 +1,5 @@
 //! The elevated helper lists one local directory and returns its entries to the existing pane.
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
@@ -16,6 +17,9 @@ use windows::Win32::Foundation::{
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_INBOUND, ReadFile,
     SECURITY_IDENTIFICATION,
+};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
@@ -58,18 +62,19 @@ fn pipe_name(owner: u32, request: u32) -> String {
 
 const MAX_CACHED_FOLDERS: usize = 16;
 
+type CachedFolders = VecDeque<(PathBuf, Arc<Vec<Entry>>)>;
+
 #[derive(Clone, Default)]
-pub(crate) struct Cache(
-    Arc<parking_lot::Mutex<std::collections::VecDeque<(PathBuf, Arc<Vec<Entry>>)>>>,
-);
+pub(crate) struct Cache(Arc<parking_lot::Mutex<CachedFolders>>);
 
 impl Cache {
     pub(crate) fn get(&self, path: &Path) -> Option<arke_core::service::VirtualListing> {
         let mut cache = self.0.lock();
         let index = cache.iter().position(|(key, _)| key == path)?;
         let cached = cache.remove(index)?;
-        let entries = cached.1.clone();
+        let entries = Arc::clone(&cached.1);
         cache.push_back(cached);
+        drop(cache);
         Some(Box::new(move |_| Ok(iter(entries))))
     }
 
@@ -91,7 +96,8 @@ impl Cache {
             };
             rows -= removed.len();
         }
-        cache.push_back((path.to_owned(), entries.clone()));
+        cache.push_back((path.to_owned(), Arc::clone(&entries)));
+        drop(cache);
         Ok(iter(entries))
     }
 }
@@ -146,9 +152,6 @@ fn read(path: &Path, cancel: &AtomicBool) -> io::Result<Vec<Entry>> {
         lpParameters: PCWSTR(args.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
-    };
-    use windows::Win32::System::Com::{
-        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
     // SAFETY: this listing runs on a dedicated worker and COM is balanced below.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
@@ -223,7 +226,7 @@ fn receive(pipe: HANDLE, helper: HANDLE, cancel: &AtomicBool) -> io::Result<Vec<
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let mut data = Vec::new();
-    let mut block = [0u8; 65536];
+    let mut block = vec![0u8; 65536];
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(io::ErrorKind::Interrupted.into());
@@ -238,7 +241,7 @@ fn receive(pipe: HANDLE, helper: HANDLE, cancel: &AtomicBool) -> io::Result<Vec<
                     .iter()
                     .any(|c| e.code() == c.to_hresult()) =>
             {
-                wait()?
+                wait()?;
             }
             Err(e)
                 if [ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED]

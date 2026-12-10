@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions, symlink_metadata};
-use std::io;
+use std::io::{self, Write as _};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -85,6 +85,7 @@ pub(crate) fn enabled() -> bool {
 
 /// Freeze the path passed to ShellExecute while the helper uses it. Its copy is written into
 /// Program Files with freshly inherited permissions.
+#[cfg(not(test))]
 pub(crate) fn change(enable: bool) -> std::result::Result<(), String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let _source = lock_source(&exe).map_err(|error| error.to_string())?;
@@ -127,8 +128,10 @@ struct MachineLock(Owned<HANDLE>);
 impl MachineLock {
     fn acquire() -> Result<Self> {
         let name = wide(r"Global\Arke.ArchiveDefaultPolicy");
-        // SAFETY: name is terminated. The handle is owned until this operation finishes.
-        let handle = unsafe { Owned::new(CreateMutexW(None, false, PCWSTR(name.as_ptr()))?) };
+        // SAFETY: name is NUL-terminated and no security attributes are supplied.
+        let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }?;
+        // SAFETY: CreateMutexW returned an owned mutex handle.
+        let handle = unsafe { Owned::new(handle) };
         // SAFETY: handle is live and refers to a mutex.
         match unsafe { WaitForSingleObject(*handle, 15_000) } {
             WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(handle)),
@@ -164,19 +167,16 @@ impl Drop for Apartment {
 fn apply(enable: bool) -> Result<()> {
     let _lock = MachineLock::acquire()?;
     let _apartment = Apartment::init()?;
-    // SAFETY: the apartment is initialized and the interfaces live through the registry edit.
-    let gpo: IGroupPolicyObject = unsafe {
-        let gpo: IGroupPolicyObject =
-            CoCreateInstance(&CLSID_GroupPolicyObject, None, CLSCTX_INPROC_SERVER)?;
-        gpo.OpenLocalMachineGPO(GPO_OPEN_LOAD_REGISTRY)?;
-        gpo
-    };
-    // SAFETY: GetRegistryKey transfers a handle to the local GPO's machine section to this caller.
+    // SAFETY: the current thread initialized COM and uses the in-process GPO class.
+    let gpo: IGroupPolicyObject =
+        unsafe { CoCreateInstance(&CLSID_GroupPolicyObject, None, CLSCTX_INPROC_SERVER) }?;
+    // SAFETY: gpo is live and opens the local machine policy only.
+    unsafe { gpo.OpenLocalMachineGPO(GPO_OPEN_LOAD_REGISTRY) }?;
     let mut section = HKEY::default();
-    let section = unsafe {
-        gpo.GetRegistryKey(GPO_SECTION_MACHINE, &raw mut section)?;
-        Owned::new(section)
-    };
+    // SAFETY: section is a valid out parameter and GPO_SECTION_MACHINE selects a valid section.
+    unsafe { gpo.GetRegistryKey(GPO_SECTION_MACHINE, &raw mut section) }?;
+    // SAFETY: GetRegistryKey transfers ownership of the returned registry handle to the caller.
+    let section = unsafe { Owned::new(section) };
     let current = read_policy(*section)?;
     let own = recorded_xml()?;
     if enable {
@@ -238,6 +238,7 @@ fn set_policy(root: HKEY, path: Option<&Path>) -> Result<()> {
     let name = wide(POLICY_VALUE);
     let status = if let Some(path) = path {
         let data = wide(path.as_os_str());
+        let bytes = u32::try_from(data.len() * 2).map_err(io::Error::other)?;
         // SAFETY: all inputs are terminated and data includes its terminating UTF-16 zero.
         unsafe {
             RegSetKeyValueW(
@@ -246,7 +247,7 @@ fn set_policy(root: HKEY, path: Option<&Path>) -> Result<()> {
                 PCWSTR(name.as_ptr()),
                 1,
                 Some(data.as_ptr().cast()),
-                u32::try_from(data.len() * 2).map_err(|_| Error::Location)?,
+                bytes,
             )
         }
     } else {
@@ -344,7 +345,6 @@ fn install_handler(known: Option<PathBuf>) -> Result<PathBuf> {
         file.persist(&target).map_err(|e| e.error)?;
     }
     let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
-    use std::io::Write;
     staged.write_all(association_xml().as_bytes())?;
     staged.persist(&xml).map_err(|e| e.error)?;
     reg.write(CLASS, "", &RegValue::sz("Arke archive"))?;
@@ -386,7 +386,10 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(non_snake_case)]
+    #[expect(
+        non_snake_case,
+        reason = "test name identifies the function or feature under test"
+    )]
     fn TestArchivePolicy() {
         let own =
             Path::new(r"C:\Program Files\Arke Archive Handler-abc123\ArchiveAssociations.xml");

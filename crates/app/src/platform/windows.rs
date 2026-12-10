@@ -759,14 +759,10 @@ fn elevated_document_handler(path: &Path) -> Option<PathBuf> {
 }
 
 fn open_document_as_admin(path: &Path) -> Result<(), ShellError> {
-    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_CANCELLED};
+    use windows::Win32::Foundation::ERROR_CANCELLED;
     use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
 
-    let access_denied = || {
-        ShellError::Io(std::io::Error::from_raw_os_error(
-            ERROR_ACCESS_DENIED.0 as i32,
-        ))
-    };
+    let access_denied = || ShellError::Io(std::io::ErrorKind::PermissionDenied.into());
     let program = elevated_document_handler(path).ok_or_else(access_denied)?;
     let argument = program_drop::arguments(&[long_path::shell_form(path).into_owned()]);
     let argument = wide(argument);
@@ -807,6 +803,10 @@ impl Shell for WinShell {
         quick_access::read_pins()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles the known folders, volumes and network places in display order"
+    )]
     fn load_places(&self) -> Vec<Place> {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),
@@ -1282,7 +1282,7 @@ impl Shell for WinShell {
         image: Option<&crate::shell::DragImage>,
         after_lost_press: bool,
     ) -> Result<crate::shell::DragOutEnd, ShellError> {
-        archive_drag::drag(archive.clone(), image, after_lost_press)
+        archive_drag::drag(Arc::clone(archive), image, after_lost_press)
     }
     fn recycle_drag_ids(
         &self,

@@ -3,13 +3,19 @@
 use std::io;
 use std::path::Path;
 
-use arke_core::folder_handler::{RegValue, Registry};
+#[cfg(not(test))]
+use arke_core::folder_handler::RegValue;
+use arke_core::folder_handler::Registry;
 use arke_core::wide;
 use arke_platform::windows::registry::UserRegistry;
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
-use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, RegDeleteKeyValueW, RegDeleteTreeW, RegSetKeyValueW,
+#[cfg(not(test))]
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
+#[cfg(not(test))]
+use windows::Win32::System::Registry::RegSetKeyValueW;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW, RegDeleteTreeW};
 use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use windows::core::PCWSTR;
 
@@ -18,6 +24,7 @@ const APP: &str = "Arke";
 const PROG_ID: &str = "Arke.Archive";
 const CLASS: &str = r"Software\Classes\Arke.Archive";
 const COMMAND: &str = r"Software\Classes\Arke.Archive\shell\open\command";
+#[cfg(not(test))]
 const CAPABILITIES: &str = r"Software\Classes\Arke.Archive\Capabilities";
 
 // Claim archive-specific extensions. Windows uses the last extension, so claiming .gz or .xz
@@ -34,7 +41,7 @@ pub(super) fn command(exe: &Path) -> io::Result<String> {
 }
 
 pub(crate) fn registered_for(exe: &Path) -> bool {
-    command(exe).ok().is_some_and(|expected| {
+    command(exe).is_ok_and(|expected| {
         UserRegistry
             .read(COMMAND, "")
             .ok()
@@ -45,6 +52,7 @@ pub(crate) fn registered_for(exe: &Path) -> bool {
 }
 
 /// Register Arke as an available choice, then open the Windows chooser for the actual defaults.
+#[cfg(not(test))]
 pub(crate) fn configure() -> Result<()> {
     let exe = std::env::current_exe()?;
     let dir = exe
@@ -94,9 +102,6 @@ pub(crate) fn configure() -> Result<()> {
     .ok()?;
     refresh();
 
-    use windows::Win32::System::Com::{
-        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-    };
     // SAFETY: this is a dedicated worker and successful initialization is balanced below.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
     let opened = super::shell_execute("ms-settings:defaultapps?registeredAppUser=Arke", "", dir)
@@ -122,7 +127,7 @@ pub(crate) fn remove(exe: &Path) -> Result<()> {
     let registered = wide(REGISTERED);
     let app = wide(APP);
     let class = wide(CLASS);
-    // SAFETY: both operations use the current user's registry and the fixed Arke names above.
+    // SAFETY: the key and value names are NUL-terminated.
     let value = unsafe {
         RegDeleteKeyValueW(
             HKEY_CURRENT_USER,
@@ -133,6 +138,7 @@ pub(crate) fn remove(exe: &Path) -> Result<()> {
     if value != ERROR_FILE_NOT_FOUND {
         value.ok()?;
     }
+    // SAFETY: the NUL-terminated key names the registered Arke class in the current user hive.
     let tree = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(class.as_ptr())) };
     if tree != ERROR_FILE_NOT_FOUND {
         tree.ok()?;

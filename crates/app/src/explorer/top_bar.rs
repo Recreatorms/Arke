@@ -90,9 +90,6 @@ pub(crate) fn tabs_in_title_bar_of(settings: &crate::settings::Settings) -> bool
 /// of their own (Settings, Home, the Recycle Bin) draw it as far into their first row as the path
 /// box is into the pane bar, with the tabs in the title bar ([`page_search_row`]): where a folder
 /// tab's path box is, however far the sidebar reaches now.
-/// And, with the tabs not in the title bar, where the active pane's search box was drawn last in
-/// the title row (`title`: its distance from the row's start and its width), where the pages put
-/// theirs in their own title row ([`TitleLayout::page_search`]).
 #[derive(Clone, Default)]
 struct PathBoxSlot {
     path: Rc<Cell<Bounds<Pixels>>>,

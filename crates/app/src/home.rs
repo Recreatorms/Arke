@@ -459,6 +459,10 @@ fn card_label(label: CardName) -> AnyElement {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent page, preview and recent-file states"
+)]
 pub(crate) struct HomePage {
     pub(crate) computer: bool,
     favorites_only: bool,
@@ -654,10 +658,10 @@ impl HomePage {
         let mut this = Self {
             computer: location == arke_core::NavPage::ThisPc,
             favorites_only: location == arke_core::NavPage::Favorites,
-            preview_motion: Default::default(),
+            preview_motion: crate::motion::PanelMotion::default(),
             preview_open: SettingsStore::global(cx).read(cx).settings.preview_pane,
             computer_view: SettingsStore::global(cx).read(cx).settings.computer_view,
-            shell: services.shell.clone(),
+            shell: Arc::clone(&services.shell),
             recent: None,
             show_recent: true,
             places,
@@ -1408,6 +1412,11 @@ impl HomePage {
             )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "keeps the card's data, layout, accessible actions and input handlers together"
+    )]
     fn place_card(
         &self,
         id: (&'static str, usize),
@@ -1419,6 +1428,8 @@ impl HomePage {
         event: HomeEvent,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        use crate::settings::BrowseLayout;
+
         let text = match &label {
             CardName::Text(text) => text.clone(),
             CardName::Editing(_) => String::new(),
@@ -1450,7 +1461,6 @@ impl HomePage {
             }
         });
         let view = self.computer_view;
-        use crate::settings::BrowseLayout;
         let drive = id.0 == "home-drive";
         let icons = match (drive, view) {
             (true, BrowseLayout::Icons(size)) => Some(size.tile()),
@@ -1469,7 +1479,7 @@ impl HomePage {
             })
             .when(row, |d| {
                 d.when(view == BrowseLayout::List, |d| d.w(theme::scaled_px(210.)))
-                    .when(view != BrowseLayout::List, |d| d.w_full())
+                    .when(view != BrowseLayout::List, gpui::Styled::w_full)
                     .h(if view == BrowseLayout::Content {
                         theme::scaled_px(64.)
                     } else {

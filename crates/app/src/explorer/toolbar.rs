@@ -607,7 +607,7 @@ impl Explorer {
             Choice::SortOrder(ascending) => self.pick_sort_direction(ascending, cx),
             Choice::Preset(layout) => self.pick_layout(layout, window, cx),
             Choice::Layout(mode @ (ViewMode::List | ViewMode::Tiles | ViewMode::Content)) => {
-                self.pick_view_mode(mode, cx)
+                self.pick_view_mode(mode, cx);
             }
             Choice::Layout(ViewMode::Details) => {
                 self.view_details(&super::ViewDetails, window, cx);

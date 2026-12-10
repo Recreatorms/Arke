@@ -30,6 +30,7 @@
 //!   `rev` so the list re-sorts.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::{Read as _, Write as _};
 use std::ops::Bound::{Excluded, Unbounded};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -174,11 +175,12 @@ impl SharedSizes {
                     known.entry(path).or_insert(entry);
                 }
             }
+            drop(known);
             invalidated.clear();
         });
     }
 
-    #[cfg_attr(test, allow(dead_code))]
+    #[cfg_attr(test, expect(dead_code, reason = "tests use an in-memory cache"))]
     fn save(&self) -> std::io::Result<()> {
         let Some(store) = &self.store else {
             return Ok(());
@@ -296,6 +298,7 @@ impl SharedSizes {
             return None;
         }
         walking.insert(path.to_owned());
+        drop(walking);
         Some(WalkSlot {
             shared: self,
             path: path.to_owned(),
@@ -379,7 +382,6 @@ fn read_sizes(path: &Path) -> HashMap<PathBuf, Known> {
     if !file.metadata().is_ok_and(|meta| meta.len() <= STORE_LIMIT) {
         return HashMap::new();
     }
-    use std::io::Read;
     let items: HashMap<PathBuf, Known> =
         serde_json::from_reader(std::io::BufReader::new(file.take(STORE_LIMIT)))
             .unwrap_or_default();
@@ -400,7 +402,6 @@ fn write_sizes(path: &Path, sizes: &HashMap<PathBuf, Known>) -> std::io::Result<
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     let mut writer = std::io::BufWriter::new(temp.as_file_mut());
     serde_json::to_writer(&mut writer, sizes)?;
-    use std::io::Write;
     writer.flush()?;
     drop(writer);
     if temp.as_file().metadata()?.len() > STORE_LIMIT {
@@ -425,9 +426,9 @@ fn shared(cx: &mut App) -> Arc<SharedSizes> {
         && let Some(path) = arke_platform::paths::local_dir()
     {
         let shared = SharedSizes::persistent(path.join("folder-sizes-v1.json"));
-        let saving = shared.clone();
+        let saving = Arc::clone(&shared);
         let quit = cx.on_app_quit(move |app| {
-            let shared = saving.clone();
+            let shared = Arc::clone(&saving);
             let executor = app.background_executor().clone();
             async move {
                 executor
@@ -438,12 +439,12 @@ fn shared(cx: &mut App) -> Arc<SharedSizes> {
             }
         });
         cx.set_global(SizeCache {
-            shared: shared.clone(),
+            shared: Arc::clone(&shared),
             _quit: Some(quit),
         });
         return shared;
     }
-    cx.default_global::<SizeCache>().shared.clone()
+    Arc::clone(&cx.default_global::<SizeCache>().shared)
 }
 
 /// What a place that shows one folder's total size knows of it.
@@ -1121,7 +1122,10 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
-    #[allow(non_snake_case)]
+    #[expect(
+        non_snake_case,
+        reason = "test name identifies the function or feature under test"
+    )]
     fn TestReadSizes() {
         let dir = tempfile::tempdir().unwrap();
         let disk = dir.path().join("folder-sizes.json");
@@ -1167,7 +1171,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(non_snake_case)]
+    #[expect(
+        non_snake_case,
+        reason = "test name identifies the function or feature under test"
+    )]
     fn TestSizeFor() {
         let cache = SharedSizes::default();
         let fs = arke_core::fake::FakeFs::new();
@@ -1250,7 +1257,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(non_snake_case)]
+    #[expect(
+        non_snake_case,
+        reason = "test name identifies the function or feature under test"
+    )]
     fn TestTotalOf() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
@@ -1331,7 +1341,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(non_snake_case)]
+    #[expect(
+        non_snake_case,
+        reason = "test name identifies the function or feature under test"
+    )]
     fn TestOutdateWithAncestors() {
         let shared = SharedSizes::default();
         let root = Path::new("root");

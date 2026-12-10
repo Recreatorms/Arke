@@ -294,7 +294,10 @@ fn a_finished_extraction_counts_every_file(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[allow(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function or feature under test"
+)]
 #[gpui::test]
 fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -303,7 +306,7 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     fs.insert_dir(dir.path(), vec![file("sample.ZIP", 100)]);
     let shell = Arc::new(FakeShell::default());
     let start = dir.path().to_string_lossy();
-    let (view, cx) = setup(cx, fs, shell.clone(), &start);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &start);
     wait_until(cx, &view, "load", loaded(&start));
     let before = cx.update(|_, app| app.windows().len());
     menu_on(&view, cx, &["sample.ZIP"]);
@@ -344,7 +347,10 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
-#[allow(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function or feature under test"
+)]
 #[gpui::test]
 fn TestArchiveFolderCopyAndDrag(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -369,7 +375,7 @@ fn TestArchiveFolderCopyAndDrag(cx: &mut TestAppContext) {
     fs.insert_dir(dir.path(), vec![file("package.zip", 100)]);
     let shell = Arc::new(FakeShell::default());
     let start = dir.path().to_string_lossy();
-    let (view, cx) = setup(cx, fs, shell.clone(), &start);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &start);
     wait_until(cx, &view, "folder listed", loaded(&start));
     menu_on(&view, cx, &["package.zip"]);
     run_command(&view, cx, MenuCommand::Open);
@@ -390,7 +396,7 @@ fn TestArchiveFolderCopyAndDrag(cx: &mut TestAppContext) {
     let copied = shell.clipboard.lock().as_ref().unwrap().0.paths.clone();
     let (paths, archive) = cx.update(|_, app| {
         let drag = crate::explorer::DraggedFiles::from_list(view.downgrade(), at);
-        let _ = crate::explorer::DragPreview::start(&drag, Default::default(), app);
+        let _ = crate::explorer::DragPreview::start(&drag, gpui::Point::default(), app);
         let pending = app.remove_global::<crate::explorer::PendingDragOut>();
         (pending.paths, pending.archive.unwrap())
     });

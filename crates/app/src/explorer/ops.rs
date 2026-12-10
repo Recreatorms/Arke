@@ -1385,6 +1385,10 @@ impl Explorer {
         ))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the paste dispatch uses the same destination and clipboard state"
+    )]
     pub(super) fn paste_files(&mut self, _: &PasteFiles, _: &mut Window, cx: &mut Context<Self>) {
         if self.in_archive() {
             return;

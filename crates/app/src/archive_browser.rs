@@ -37,7 +37,10 @@ pub(crate) fn shell_target(path: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 #[test]
-#[allow(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function or feature under test"
+)]
 fn TestShellTarget() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("archive.7z");
@@ -117,9 +120,9 @@ impl Location {
         let mut crumbs = arke_core::path::breadcrumbs(&self.archive);
         let mut at = root(&self.archive);
         if let Some((_, last)) = crumbs.last_mut() {
-            *last = at.clone();
+            last.clone_from(&at);
         }
-        for part in self.directory.iter() {
+        for part in &self.directory {
             at.push(part);
             crumbs.push((part.to_string_lossy().into_owned(), at.clone()));
         }
@@ -128,9 +131,10 @@ impl Location {
 }
 
 type Index = HashMap<PathBuf, HashMap<Arc<str>, Entry>>;
+type CachedIndex = Option<(PathBuf, Arc<Index>)>;
 
 #[derive(Clone, Default)]
-pub(crate) struct Cache(Arc<parking_lot::Mutex<Option<(PathBuf, Arc<Index>)>>>);
+pub(crate) struct Cache(Arc<parking_lot::Mutex<CachedIndex>>);
 
 impl Cache {
     pub(crate) fn clear(&self) {
@@ -148,7 +152,7 @@ impl Cache {
             .lock()
             .as_ref()
             .filter(|(path, _)| path == &location.archive)
-            .map(|(_, i)| i.clone());
+            .map(|(_, i)| Arc::clone(i));
         let index = if let Some(index) = cached {
             index
         } else {
@@ -216,7 +220,7 @@ impl Cache {
             if cancel.load(Ordering::Relaxed) {
                 return Err(io::ErrorKind::Interrupted.into());
             }
-            *self.0.lock() = Some((location.archive, index.clone()));
+            *self.0.lock() = Some((location.archive, Arc::clone(&index)));
             index
         };
         let entries = index
@@ -243,16 +247,14 @@ impl ArchiveDrag {
         cx: &mut gpui::App,
     ) -> Option<Arc<Self>> {
         let (location, selection) = member_selection(targets)?;
-        let retained = cx.default_global::<members::Retained>().0.clone();
+        let retained = Arc::clone(&cx.default_global::<members::Retained>().0);
         let cancel = Arc::new(AtomicBool::new(false));
-        let stop = cancel.clone();
+        let stop = Arc::clone(&cancel);
         let (send, answer) = flume::bounded(1);
         spawn_thread("archive-drag", move || {
             let result = members::run(
-                &location.archive,
-                location.kind,
-                services.fs.as_ref(),
-                services.shell.as_ref(),
+                &location,
+                &services,
                 selection,
                 Action::Drag,
                 None,
@@ -323,7 +325,6 @@ fn member_selection(targets: &[(PathBuf, bool)]) -> Option<(Location, archive::A
 
 impl Explorer {
     pub(crate) fn copy_archive_drop(
-        &mut self,
         archive: Arc<ArchiveDrag>,
         dest: PathBuf,
         cx: &mut Context<Self>,
@@ -377,7 +378,7 @@ impl Explorer {
             })
             .collect();
         let services = self.services.clone();
-        let retained = cx.default_global::<members::Retained>().0.clone();
+        let retained = Arc::clone(&cx.default_global::<members::Retained>().0);
         let verb = match action {
             Action::Copy => "op.copy",
             Action::Open | Action::Extract | Action::Drag => "op.extract",
@@ -399,10 +400,8 @@ impl Explorer {
         let (tx, rx) = flume::bounded(1);
         spawn_thread("archive-member", move || {
             let result = members::run(
-                &group.archive,
-                group.kind,
-                services.fs.as_ref(),
-                services.shell.as_ref(),
+                &group,
+                &services,
                 selection,
                 action,
                 destination,
@@ -430,13 +429,13 @@ impl Explorer {
                         cx.emit(ExplorerEvent::OpenInNewTab {
                             path: root(&path),
                             activate: true,
-                        })
+                        });
                     }
                     Ok(members::Materialized::Copied(seq)) => {
                         this.handle_clipboard_set(Ok(seq), false, 0, first_parent, names, cx);
                     }
                     Ok(members::Materialized::Message(message)) if !message.is_empty() => {
-                        this.notice.text = Some(message)
+                        this.notice.text = Some(message);
                     }
                     Err(message) => this.error = Some(message),
                     _ => {}

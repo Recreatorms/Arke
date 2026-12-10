@@ -1027,6 +1027,10 @@ pub(crate) struct Settings {
     /// Dragged sidebar width at 100% scale; 0 is the default width.
     pub(crate) sidebar_width: f32,
     /// User width of the Settings category list at 100% scale, or automatic.
+    #[expect(
+        clippy::struct_field_names,
+        reason = "serialized key names the panel owning this width"
+    )]
     pub(crate) settings_nav_width: Option<f32>,
     /// Height of the sidebar's places (favorites, This PC, Network) above the tabs, dragged on the
     /// line between them, at 100% scale; 0 shares the room by itself (the tabs give way first).
@@ -1727,7 +1731,7 @@ pub(crate) fn load_admin_appearance(store: &Entity<SettingsStore>, cx: &mut App)
                         s.language = saved.language;
                     },
                     cx,
-                )
+                );
             });
         }
     })

@@ -153,7 +153,10 @@ fn favorites_collapse_and_still_take_a_drop(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function or feature under test"
+)]
 fn TestOpenFavorites(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     change(cx, |st| {

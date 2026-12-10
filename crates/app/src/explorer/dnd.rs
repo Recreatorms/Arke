@@ -2204,8 +2204,8 @@ pub(crate) fn apply(
         if let (Op::Transfer(Transfer::Copy), Some(dest), Some(archive)) =
             (decision.op, dest, archive)
         {
-            runner.update(cx, |explorer, cx| {
-                explorer.copy_archive_drop(archive, dest, cx)
+            runner.update(cx, |_, cx| {
+                Explorer::copy_archive_drop(archive, dest, cx);
             });
         }
         return;

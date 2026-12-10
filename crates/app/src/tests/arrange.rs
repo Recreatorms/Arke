@@ -318,7 +318,10 @@ fn a_region_resets_at_once_with_undo(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function or feature under test"
+)]
 fn TestHeaderSidebarControls(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
     for collapsed in [false, true] {
@@ -333,7 +336,7 @@ fn TestHeaderSidebarControls(cx: &mut TestAppContext) {
     }
 
     change(cx, |settings| {
-        crate::layout::set_hidden(settings, Item::EditLayout, true)
+        crate::layout::set_hidden(settings, Item::EditLayout, true);
     });
     assert!(drawn(cx, "sidebar-toggle"));
     assert!(!drawn(cx, "edit-layout"));

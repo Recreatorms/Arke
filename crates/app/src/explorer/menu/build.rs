@@ -254,6 +254,10 @@ impl Explorer {
 
     /// The menu for the selected items (or the folder background), with its Windows menu and
     /// pinned commands' sources asked for.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "collects entries and background lookups for the same menu"
+    )]
     fn make_context_menu(
         &mut self,
         position: Point<Pixels>,
@@ -429,12 +433,13 @@ impl Explorer {
     /// Background menu "View" submenu: the three layouts, the current one checked, as in
     /// Explorer's and Files' menus.
     fn view_submenu(&self) -> MenuEntry {
+        use super::super::IconSize;
+        use crate::settings::BrowseLayout;
         use MenuCommand as C;
+
         let mode = self.view_mode;
         let label = t!("menu.view");
         let access = own_access("view", &label, None);
-        use super::super::IconSize;
-        use crate::settings::BrowseLayout;
         let mut views = Vec::new();
         for layout in BrowseLayout::ALL {
             let (key, keys) = match layout {

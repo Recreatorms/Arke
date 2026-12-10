@@ -98,6 +98,10 @@ pub(crate) struct Machine {
 
 /// Shared things that start this copy's exe (and not another copy's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each integration can be installed independently"
+)]
 pub(crate) struct Ours {
     pub(crate) archive_handler: bool,
     /// The folder handler (folder verbs or Win+E).

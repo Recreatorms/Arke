@@ -246,13 +246,13 @@ fn hand_drag_to_windows(
                 // again.
                 cx.set_global(pending);
             } else {
-                if let Some(error) = pending.archive.as_ref().and_then(|archive| archive.error()) {
-                    if let Some(workspace) = window.root::<Workspace>().flatten() {
-                        let view = workspace.read(cx).active_view().clone();
-                        view.update(cx, |this, cx| {
-                            this.archive_drag_failed(error.to_owned(), cx)
-                        });
-                    }
+                if let Some(error) = pending.archive.as_ref().and_then(|archive| archive.error())
+                    && let Some(workspace) = window.root::<Workspace>().flatten()
+                {
+                    let view = workspace.read(cx).active_view().clone();
+                    view.update(cx, |this, cx| {
+                        this.archive_drag_failed(error.to_owned(), cx);
+                    });
                 }
                 crate::explorer::stop_drag(window, cx);
             }

@@ -267,7 +267,8 @@ impl Workspace {
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let shared = self.shared_preview.and_then(|shared| {
             let host = tab.view().clone();
-            let preview = host.update(cx, |e, cx| e.render_shared_preview(cx))?;
+            let preview =
+                host.update(cx, super::super::explorer::Explorer::render_shared_preview)?;
             Some(
                 div()
                     .absolute()
@@ -275,7 +276,7 @@ impl Workspace {
                     .bottom(gap)
                     .right(gap)
                     .w(shared.width * shared.fraction)
-                    .when(shared.fraction < 1., |d| d.overflow_hidden())
+                    .when(shared.fraction < 1., gpui::Styled::overflow_hidden)
                     .child(div().w(shared.width).h_full().child(preview)),
             )
         });

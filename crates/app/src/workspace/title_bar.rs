@@ -109,8 +109,6 @@ impl Workspace {
         };
         result.extend(match place {
             Some((inset, width)) => vec![
-                // Less the row's gaps before and after it, and after the mark and Settings
-                // ([`Self::page_lead`]), which a folder's title row has outside its own.
                 lead.flex_none().w(inset).into_any_element(),
                 div()
                     .flex_shrink(1.)

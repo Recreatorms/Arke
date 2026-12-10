@@ -118,7 +118,7 @@ impl Sidebar {
 
     /// How many of `count` tiles a row (`split_tiles`), in the width the places list had last
     /// frame (an estimate from the sidebar's width before the first).
-    pub(super) fn tile_layout(&self, _count: usize) -> TileLayout {
+    pub(super) fn tile_layout() -> TileLayout {
         TileLayout { per_row: 1 }
     }
 

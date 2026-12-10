@@ -58,6 +58,10 @@ impl Sidebar {
     /// It shows on hover, and
     /// always while collapsed so the section doesn't seem to be gone. `buttons` sit before the
     /// chevron and keep their clicks to themselves. Callers add the drops the heading takes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps the header layout, click targets and focus order together"
+    )]
     pub(super) fn section_header(
         &self,
         section: SidebarSection,
@@ -65,8 +69,9 @@ impl Sidebar {
         buttons: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (id, title) = section_id(section);
         use super::super::pages::PageKind;
+
+        let (id, title) = section_id(section);
         let page = match section {
             SidebarSection::Favorites => Some(PageKind::Favorites),
             SidebarSection::ThisPc => Some(PageKind::ThisPc),

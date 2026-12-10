@@ -804,8 +804,8 @@ impl SettingsPanel {
             switch_input,
             shortcuts,
             backup: None,
-            archive_associations: Default::default(),
-            archive_policy: Default::default(),
+            archive_associations: startup::ArchiveAssociationStatus::default(),
+            archive_policy: startup::ArchivePolicyStatus::default(),
             dropdown: None,
             list_scroll: UniformListScrollHandle::new(),
             list_scrollbar: ScrollbarDrag::default(),
@@ -1113,7 +1113,7 @@ impl SettingsPanel {
                     if start != width {
                         let base = f32::from(width) * 100. / theme::scale_pct() as f32;
                         SettingsStore::global(cx).update(cx, |store, cx| {
-                            store.update(|s| s.settings_nav_width = Some(base), cx)
+                            store.update(|s| s.settings_nav_width = Some(base), cx);
                         });
                     }
                     cx.notify();
@@ -1122,7 +1122,7 @@ impl SettingsPanel {
             .on_double_click(cx.listener(|panel, _: &gpui::MouseDownEvent, _, cx| {
                 panel.nav_drag = None;
                 SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(|s| s.settings_nav_width = None, cx)
+                    store.update(|s| s.settings_nav_width = None, cx);
                 });
                 cx.notify();
             }))

@@ -489,7 +489,7 @@ impl Sidebar {
             places_divider: None,
             favorite_drag: super::tabdrag::FavoriteDrag::default(),
             shelf_open: false,
-            panel_motion: Default::default(),
+            panel_motion: crate::motion::PanelMotion::default(),
             hover_overlay: false,
             label_opacity: Cell::new(1.),
             places_scroll: ScrollHandle::new(),

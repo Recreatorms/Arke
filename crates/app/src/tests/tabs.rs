@@ -2188,7 +2188,7 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("compact-tabs-menu").is_some());
     assert!(cx.debug_bounds("active-folder-title").is_some());
     change(cx, |s| {
-        s.tab_layout = crate::settings::TabLayout::Horizontal
+        s.tab_layout = crate::settings::TabLayout::Horizontal;
     });
     assert!(cx.debug_bounds("active-folder-title").is_none());
     let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
@@ -2197,7 +2197,7 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     assert_eq!(toggle.center().y, pen.center().y);
     assert!(toggle.right() <= pen.left());
     change(cx, |s| {
-        crate::layout::set_hidden(s, crate::layout::Item::EditLayout, true)
+        crate::layout::set_hidden(s, crate::layout::Item::EditLayout, true);
     });
     let button = cx.debug_bounds("sidebar-toggle").unwrap();
     assert!(button.left() >= cx.debug_bounds("sidebar-column").unwrap().right());
@@ -2229,8 +2229,13 @@ fn panel_and_hidden_shortcuts_work_from_the_sidebar(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test covers the layout, navigation and tab preferences together"
+)]
 fn this_pc_navigation_and_tab_preferences(cx: &mut TestAppContext) {
-    use crate::settings::{LastTabAction, NewTabAction, SidebarSection};
+    use crate::explorer::IconSize;
+    use crate::settings::{BrowseLayout, LastTabAction, NewTabAction, SidebarSection};
     let fs = FakeFs::new();
     fs.insert_many(r"C:\work", 1);
     let shell = Arc::new(FakeShell::default());
@@ -2253,9 +2258,7 @@ fn this_pc_navigation_and_tab_preferences(cx: &mut TestAppContext) {
         view.read_with(cx, |e, _| e.page()),
         Some(arke_core::NavPage::ThisPc)
     );
-    use crate::settings::BrowseLayout;
     assert_eq!(settings(cx).computer_view, BrowseLayout::Tiles);
-    use crate::explorer::IconSize;
     for (selector, mode) in [
         ("vo-xl", BrowseLayout::Icons(IconSize::EXTRA_LARGE)),
         ("vo-icons", BrowseLayout::Icons(IconSize::LARGE)),
