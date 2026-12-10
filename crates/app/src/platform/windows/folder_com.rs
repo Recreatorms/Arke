@@ -297,7 +297,11 @@ fn hand_to_explorer(target: &str, id: Option<ItemId>) {
 /// resident Arke.
 fn open(Asked { name, id }: Asked) {
     let name = name.as_str();
-    let (path, page) = match arke_core::takeover::route_argument(name) {
+    let route = crate::archive_browser::shell_target(std::path::Path::new(name)).map_or_else(
+        || arke_core::takeover::route_argument(name),
+        |archive| Route::Arke(Target::Folder(archive)),
+    );
+    let (path, page) = match route {
         // A virtual folder without a name.
         _ if name.is_empty() => {
             hand_to_explorer(name, id);
@@ -323,10 +327,7 @@ fn open(Asked { name, id }: Asked) {
             crate::platform::windows::open_in_explorer(name);
             return;
         }
-        Route::Arke(Target::Folder(path)) => (
-            Some(crate::archive_browser::shell_target(&path).unwrap_or(path)),
-            None,
-        ),
+        Route::Arke(Target::Folder(path)) => (Some(path), None),
     };
     // "Show in folder" looks the folder's window up next: the stand-in collects what it selects.
     if let Some(folder) = path

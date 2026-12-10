@@ -146,7 +146,6 @@ rust_i18n::i18n!(
     backend = texts::Packed
 );
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -166,7 +165,7 @@ use crate::follow_settings::{
     follow_pin_identity, follow_start_menu_setting, follow_takeover_setting, follow_update_route,
     follow_win_e_hook, start_type_names,
 };
-use crate::instance::{OpenRequest, Page, Request};
+use crate::instance::{OpenRequest, Request};
 use crate::open_request::{
     bring_forward_to_search, open_target, search_computer, shell_window, unix_ms_now,
 };
@@ -174,7 +173,6 @@ use crate::platform::SystemShell;
 use crate::resident_service::{HandOff, hand_off, quit_with_last_window, start_resident_service};
 use crate::tray::install_tray;
 use crate::window_place::use_mica;
-use arke_core::takeover::Target;
 
 /// Single binary: `arke.exe --indexd <command>` is the background service (arke-indexd) and opens
 /// no window.
@@ -236,32 +234,9 @@ pub fn run() -> std::process::ExitCode {
         return code;
     }
     let mut args = parse_args();
-    // As the folder handler the shell hands over every folder, virtual ones included: what Arke
-    // can't show goes to Explorer right away, before anything is initialized.
-    if let Some(target) = args.path.as_deref().and_then(Path::to_str) {
-        match arke_core::takeover::route_argument(target) {
-            arke_core::takeover::Route::Explorer(target) => {
-                hand_to_explorer(&target);
-                return std::process::ExitCode::SUCCESS;
-            }
-            // Home, This PC and Quick access are where File Explorer starts from Start or the
-            // taskbar: File Explorer started on purpose stays File Explorer unless Win+E is meant to
-            // open Arke too.
-            arke_core::takeover::Route::Arke(Target::Home) if !settings::home_opens_arke() => {
-                hand_to_explorer(target);
-                return std::process::ExitCode::SUCCESS;
-            }
-            // Win+E, Start or the taskbar meant "open the file explorer": start like Arke itself
-            // does, where Settings › "New windows open to" says (last tabs included) (#73).
-            arke_core::takeover::Route::Arke(Target::Home) => {
-                args.path = None;
-            }
-            arke_core::takeover::Route::Arke(Target::RecycleBin) => {
-                args.path = None;
-                args.page = Some(Page::RecycleBin);
-            }
-            arke_core::takeover::Route::Arke(Target::Folder(_)) => {}
-        }
+    if let Some(target) = args.shell_fallback(settings::home_opens_arke) {
+        hand_to_explorer(&target);
+        return std::process::ExitCode::SUCCESS;
     }
     // Nothing else starts: no log file, tray, window or resident process.
     if args.restore_explorer {
@@ -277,12 +252,6 @@ pub fn run() -> std::process::ExitCode {
     }
     if args.bench == Some(BenchArg::List) {
         return bench_list::run(args.path.as_deref(), args.bench_out.as_deref());
-    }
-    if !args.admin_folder
-        && args.bench.is_none()
-        && let Some(location) = args.path.as_deref().and_then(archive_browser::shell_target)
-    {
-        args.path = Some(location);
     }
     app_main(args);
     std::process::ExitCode::SUCCESS

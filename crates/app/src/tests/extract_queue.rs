@@ -19,7 +19,7 @@ fn sandbox(tag: &str) -> PathBuf {
 }
 
 /// A zip at `path` holding `inner` with `body`.
-fn make_zip(path: &Path, inner: &str, body: &str) {
+pub(super) fn make_zip(path: &Path, inner: &str, body: &str) {
     let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     zip.start_file(inner, zip::write::SimpleFileOptions::default())
         .unwrap();

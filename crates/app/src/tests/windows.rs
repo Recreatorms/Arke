@@ -115,6 +115,39 @@ fn no_window_yet(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn an_archive_at_startup_loads_in_place(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("archive with spaces.ZIP");
+    super::extract_queue::make_zip(&path, "inside.txt", "hello");
+    let root = crate::archive_browser::root(&path);
+    let services = services(&FakeFs::new());
+    no_window_yet(cx);
+
+    let window = cx.update(|cx| {
+        assert!(crate::app_windows::open_explorer(
+            cx,
+            &services,
+            Some(root.clone()),
+            None,
+            Instant::now(),
+        ));
+        let window = crate::app_windows::last_window(cx).unwrap();
+        let view = window.read(cx).unwrap().active_view().read(cx);
+        assert_eq!(view.display_path(), Some(root.as_path()));
+        assert!(view.show_loading);
+        window
+    });
+
+    let view = loaded_view(cx, window, &root.to_string_lossy());
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert!(!view.show_loading);
+        assert_eq!(view_names(view), ["inside.txt"]);
+    });
+    assert_eq!(workspaces(cx).len(), 1);
+}
+
 /// Past the moment the windows opened behind the front one are up and it came forward again.
 fn settle(cx: &mut TestAppContext) {
     cx.run_until_parked();

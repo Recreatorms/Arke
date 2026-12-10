@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use arke_core::takeover::{Route, Target, route_argument};
+
 use crate::bench::BenchMode;
 use crate::instance::{NEW_WINDOW_ARG, Page};
 use crate::{platform, text_input, update};
@@ -175,6 +177,37 @@ fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
 }
 
 impl Args {
+    /// Resolves an archive or shell argument before a window or resident request is created.
+    /// Returns the target only when the shell should open it in File Explorer.
+    pub(crate) fn shell_fallback(&mut self, home_opens_arke: impl Fn() -> bool) -> Option<String> {
+        let path = self.path.as_deref()?;
+        if !self.admin_folder && self.bench.is_none() {
+            // `--open-archive` already contains an internal archive location. The shell's
+            // folder rules reject paths through a ZIP, so keep this out of its routing.
+            if crate::archive_browser::Location::parse(path).is_some() {
+                return None;
+            }
+            if let Some(archive) = crate::archive_browser::shell_target(path) {
+                self.path = Some(archive);
+                return None;
+            }
+        }
+        let target = path.to_str()?;
+        match route_argument(target) {
+            Route::Explorer(target) => return Some(target),
+            // File Explorer started from the taskbar or Start stays put unless Win+E is
+            // configured to open Arke. With that setting on, use Arke's startup location.
+            Route::Arke(Target::Home) if !home_opens_arke() => return Some(target.to_owned()),
+            Route::Arke(Target::Home) => self.path = None,
+            Route::Arke(Target::RecycleBin) => {
+                self.path = None;
+                self.page = Some(Page::RecycleBin);
+            }
+            Route::Arke(Target::Folder(_)) => {}
+        }
+        None
+    }
+
     /// The window benchmark to run, if any.
     pub(crate) const fn window_bench(&self) -> Option<BenchMode> {
         match self.bench {
@@ -215,11 +248,31 @@ mod arg_tests {
     )]
     fn TestParseArchiveAssociation() {
         let path = r"C:\Downloads\Project backup.zip";
-        let args = parse(&["--open-archive", path]);
+        let mut args = parse(&["--open-archive", path]);
         let root = crate::archive_browser::root(std::path::Path::new(path));
+        assert_eq!(args.shell_fallback(|| false), None);
         assert_eq!(args.path, Some(root));
         assert!(args.resident);
         assert!(!args.new_window);
+    }
+
+    #[test]
+    fn a_legacy_archive_argument_is_routed_to_arke_before_shell_fallback() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("Архив с пробелами.ZIP");
+        std::fs::write(&file, []).unwrap();
+
+        let mut args = parse_args_from([file.clone().into_os_string()].into_iter());
+        assert_eq!(args.shell_fallback(|| false), None);
+        assert_eq!(args.path, Some(crate::archive_browser::root(&file)));
+
+        // An Explorer namespace path inside a ZIP still uses the shell's ordinary routing.
+        let child = file.join("folder");
+        let mut args = parse_args_from([child.clone().into_os_string()].into_iter());
+        #[cfg(windows)]
+        assert_eq!(args.shell_fallback(|| false).as_deref(), child.to_str());
+        #[cfg(not(windows))]
+        assert_eq!(args.shell_fallback(|| false), None);
     }
 
     /// A folder whose name has a lone surrogate (valid on NTFS, not valid Unicode) no longer
