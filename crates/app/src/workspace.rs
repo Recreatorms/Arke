@@ -675,7 +675,7 @@ impl Workspace {
             strip: tabstrip::Strip::default(),
             edit: None,
             _redraw: redraw,
-            sidebar_motion: Default::default(),
+            sidebar_motion: crate::motion::PanelMotion::default(),
             sidebar_drawn_width: theme::sidebar_width(),
             last_viewport_width: crate::theme::scaled_px(1200.),
             window_title: String::new(),

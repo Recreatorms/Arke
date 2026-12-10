@@ -1010,16 +1010,16 @@ pub(super) static ROWS: &[Row] = &[
         !s.hide_sidebar_toggle
     ))),
     Row::new(
-        (P::SidebarHome, G::Sidebar, 7),
-        "profile-in-this-pc",
-        "settings.profile_in_this_pc",
-        tabs_sidebar::profile_in_this_pc,
-    ),
-    Row::new(
         (P::SidebarHome, G::Sidebar, 5),
         "show-home-page",
         "settings.show_home_page",
         tabs_sidebar::show_home,
+    ),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 7),
+        "profile-in-this-pc",
+        "settings.profile_in_this_pc",
+        tabs_sidebar::profile_in_this_pc,
     ),
     Row::new(
         (P::SidebarHome, G::Sidebar, 10),
@@ -1227,6 +1227,25 @@ pub(super) static ROWS: &[Row] = &[
     .windows()
     .holds(on_off!(open_folders_in_arke)),
     Row::new(
+        (P::Integration, G::WindowsShell, 20),
+        "win-e",
+        "settings.win_e",
+        startup::win_e,
+    )
+    .sub()
+    .windows()
+    .holds(on_off!(win_e_opens_arke)),
+    Row::new(
+        (P::Integration, G::WindowsShell, 30),
+        "start-menu",
+        "settings.start_menu",
+        startup::start_menu,
+    )
+    // The installer made its own shortcut; Arke's would only duplicate it.
+    .when(|_| !crate::update::installed_by_setup())
+    .windows()
+    .holds(on_off!(start_menu)),
+    Row::new(
         (P::Integration, G::WindowsShell, 35),
         "archive-associations",
         "settings.archive_associations",
@@ -1254,25 +1273,6 @@ pub(super) static ROWS: &[Row] = &[
         &startup::external_archive_options(),
         &s.external_archive_open
     ))),
-    Row::new(
-        (P::Integration, G::WindowsShell, 20),
-        "win-e",
-        "settings.win_e",
-        startup::win_e,
-    )
-    .sub()
-    .windows()
-    .holds(on_off!(win_e_opens_arke)),
-    Row::new(
-        (P::Integration, G::WindowsShell, 30),
-        "start-menu",
-        "settings.start_menu",
-        startup::start_menu,
-    )
-    // The installer made its own shortcut; Arke's would only duplicate it.
-    .when(|_| !crate::update::installed_by_setup())
-    .windows()
-    .holds(on_off!(start_menu)),
     Row::new(
         (P::Integration, G::Programs, 10),
         "external-preview",

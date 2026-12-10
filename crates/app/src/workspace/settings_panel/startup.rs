@@ -89,7 +89,7 @@ impl SettingsPanel {
         self.archive_associations.error = None;
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("archive-associations", move || {
-            let result = crate::platform::windows::archive_associations::configure()
+            let result = crate::platform::archive_associations::configure()
                 .map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
@@ -120,7 +120,7 @@ pub(super) fn archive_policy(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> A
     let status = &p.panel.archive_policy;
     let enabled = status.updated.unwrap_or_else(|| {
         #[cfg(windows)]
-        return crate::platform::windows::archive_policy::enabled();
+        return crate::platform::archive_policy::enabled();
         #[cfg(not(windows))]
         false
     });
@@ -165,7 +165,7 @@ impl SettingsPanel {
         self.archive_policy.error = None;
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("archive-policy", move || {
-            let _ = tx.send(crate::platform::windows::archive_policy::change(enable));
+            let _ = tx.send(crate::platform::archive_policy::change(enable));
         });
         cx.spawn(async move |panel, cx| {
             let error = match rx.recv_async().await {

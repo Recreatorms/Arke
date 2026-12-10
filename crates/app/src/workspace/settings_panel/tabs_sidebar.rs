@@ -120,7 +120,7 @@ pub(super) fn profile_in_this_pc(p: &Page<'_>, _: &mut Context<SettingsPanel>) -
         t!("settings.profile_in_this_pc"),
         None,
         switch("profile-in-this-pc", !p.s.hide_profile_in_this_pc, |st| {
-            st.hide_profile_in_this_pc = !st.hide_profile_in_this_pc
+            st.hide_profile_in_this_pc = !st.hide_profile_in_this_pc;
         }),
     )
 }
@@ -176,7 +176,6 @@ pub(super) fn show_sidebar_toggle(p: &Page<'_>, _: &mut Context<SettingsPanel>) 
 
 pub(super) fn sidebar_peek_delay(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     use crate::a11y::A11yExt as _;
-    use crate::keynav::KeyStop as _;
 
     const STEP: u16 = 50;
     let value = p.s.sidebar_peek_delay_ms.min(SIDEBAR_PEEK_MAX_MS);
@@ -196,12 +195,15 @@ pub(super) fn sidebar_peek_delay(p: &Page<'_>, _: &mut Context<SettingsPanel>) -
         .id("sidebar-peek-delay")
         .a11y(gpui::Role::Slider, label.clone().into_owned())
         .a11y_node(move |node| {
+            if !enabled {
+                node.set_disabled();
+            }
             node.set_numeric_value(f64::from(value));
             node.set_min_numeric_value(0.);
             node.set_max_numeric_value(f64::from(SIDEBAR_PEEK_MAX_MS));
             node.set_numeric_value_step(f64::from(STEP));
         })
-        .when(enabled, |d| d.key_stop())
+        .when(enabled, arke_ui::keynav::KeyStop::key_stop)
         .rounded(theme::r_8())
         .flex()
         .items_center()

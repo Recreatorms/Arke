@@ -64,27 +64,22 @@ impl Workspace {
 
     /// The middle of a page's own title row (the tabs not in the title bar): the page's `name`
     /// with its `icon`, then its `search` box where a folder tab's search box is (as far into the
-    /// row and as wide, `explorer::title_search_place`), the room around them the window's drag
+    /// row and as wide), the room around them the window's drag
     /// area (`drag`: the ids of the two parts). Switching between a folder tab and the page
     /// leaves the box in place. Before a folder's title row was drawn, the box takes its share of
     /// the row in the middle of what is left.
     pub(super) fn page_title_middle(
-        name: String,
-        icon: Icon,
+        (name, icon): (String, Icon),
         search: Option<AnyElement>,
         drag: [&'static str; 2],
         ws: &gpui::WeakEntity<Self>,
+        layout: &crate::explorer::TitleLayout,
         window: &Window,
         cx: &App,
     ) -> Vec<AnyElement> {
-        let place = crate::explorer::title_search_place(window, cx);
+        let place = layout.page_search(window);
         // The name's room: its padding, the icon, the gap and the text.
         let vertical = !Self::horizontal_tabs(cx);
-        let name_w = if vertical {
-            theme::s_8() * 3. + theme::icon() + crate::explorer::title_name_width(&name, window)
-        } else {
-            gpui::px(0.)
-        };
         let label = vertical.then(|| {
             div()
                 .debug_selector(|| "page-title-name".to_owned())
@@ -103,20 +98,18 @@ impl Workspace {
                 .into_any_element()
         });
         let mut result: Vec<_> = label.into_iter().collect();
-        let lead = super::drag_area_of(drag[0], ws.clone()).h_full();
+        let lead = super::drag_area_of(drag[0], ws.clone())
+            .h_full()
+            .relative()
+            .child(layout.measure_page_lead());
         let trail = super::drag_area_of(drag[1], ws.clone()).flex_1().h_full();
         let Some(search) = search else {
             result.push(lead.flex_1().into_any_element());
             return result;
         };
-        let gaps = if theme::sidebar_gone() { 3. } else { 2. };
         result.extend(match place {
             Some((inset, width)) => vec![
-                // Less the row's gaps before and after it, and after the mark and Settings
-                // ([`Self::page_lead`]), which a folder's title row has outside its own.
-                lead.flex_none()
-                    .w((inset - name_w - theme::s_2() * gaps).max(theme::s_2()))
-                    .into_any_element(),
+                lead.flex_none().w(inset).into_any_element(),
                 div()
                     .flex_shrink(1.)
                     .w(width)

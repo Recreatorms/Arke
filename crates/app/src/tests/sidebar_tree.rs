@@ -288,7 +288,7 @@ fn this_pc_collapses_and_stops_following(cx: &mut TestAppContext) {
     assert!(shows(cx, "Local Disk (C:)"));
 
     let header = cx
-        .debug_bounds("this-pc-header")
+        .debug_bounds("this-pc-header-fold")
         .expect("This PC has a heading")
         .center();
     click(cx, header, 1);
@@ -306,7 +306,7 @@ fn this_pc_collapses_and_stops_following(cx: &mut TestAppContext) {
         "nothing is opened while This PC is collapsed"
     );
 
-    let header = cx.debug_bounds("this-pc-header").unwrap().center();
+    let header = cx.debug_bounds("this-pc-header-fold").unwrap().center();
     click(cx, header, 1);
     assert!(!this_pc_collapsed(cx));
     settle(cx, "the tree catches up with reports", |cx| {

@@ -336,8 +336,6 @@ pub(crate) enum Role {
     Tree { children: bool },
     /// A favorite: a tile or a pinned row.
     Favorite,
-    /// A folder, favorite or drive icon on the collapsed rail.
-    Rail,
     /// A tab showing a folder.
     Tab { active: bool },
     /// A favorite's card on the Home page.
@@ -858,7 +856,6 @@ fn folder_spring(role: Role) -> Option<Spring> {
         Role::Tree { children: false }
         | Role::Crumb { current: false }
         | Role::Favorite
-        | Role::Rail
         | Role::HomeCard => SpringAction::Open,
         Role::Tab { active: false } => SpringAction::Activate,
     };
@@ -1620,11 +1617,6 @@ mod tests {
                 takes(MOVE, INTO, MOVE_TO).springs(SpringAction::Open),
             ),
             (
-                "a rail icon opens",
-                drag(Files, folder(Role::Rail)),
-                takes(MOVE, INTO, MOVE_TO).springs(SpringAction::Open),
-            ),
-            (
                 "a Home card opens",
                 drag(Virtual, folder(Role::HomeCard)),
                 takes(COPY, INTO, COPY_TO).springs(SpringAction::Open),
@@ -2270,7 +2262,6 @@ mod tests {
             Role::Tree { children: true },
             Role::Tree { children: false },
             Role::Favorite,
-            Role::Rail,
             Role::Tab { active: false },
             Role::Tab { active: true },
             Role::HomeCard,

@@ -107,10 +107,7 @@ pub(crate) use preview::VideoShown;
 pub(crate) use preview::{PreviewBody, PreviewData};
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
-pub(crate) use top_bar::{
-    AdminAlone, TitleLayout, page_search_row, tabs_in_title_bar, title_name_width,
-    title_search_place,
-};
+pub(crate) use top_bar::{AdminAlone, TitleLayout, page_search_row, tabs_in_title_bar};
 
 // The confirmation's keys, which the Recycle Bin's confirmation uses too (#844).
 pub(crate) use bar_layout::edit_layout_button;
@@ -1012,7 +1009,7 @@ pub(crate) struct Explorer {
     /// This tab's archive jobs and its place in the archive queue (`menu/archive.rs` keeps them).
     archive_cache: crate::archive_browser::Cache,
     #[cfg(windows)]
-    admin_listings: crate::platform::windows::admin_listing::Cache,
+    admin_listings: crate::platform::admin_listing::Cache,
     pub(crate) archives: menu::Archives,
     /// What file operations wait to see in the listing (`ops.rs` keeps it).
     awaited: ops::Awaited,
@@ -1381,9 +1378,9 @@ impl Explorer {
             renaming: None,
             rename_in_flight: None,
             context_menu: menu::Menus::default(),
-            archive_cache: Default::default(),
+            archive_cache: crate::archive_browser::Cache::default(),
             #[cfg(windows)]
-            admin_listings: Default::default(),
+            admin_listings: crate::platform::admin_listing::Cache::default(),
             archives: menu::Archives::new(),
             awaited: ops::Awaited::new(),
             vanished_selection: None,
@@ -1394,7 +1391,7 @@ impl Explorer {
             pane: PaneInfo::default(),
             compare: None,
             press: Press::default(),
-            preview_motion: Default::default(),
+            preview_motion: crate::motion::PanelMotion::default(),
             view_cue: crate::motion::Cue::default(),
             quick_look: preview::QuickLook::default(),
             external_look: preview::ExternalLook::default(),

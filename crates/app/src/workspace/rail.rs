@@ -145,6 +145,15 @@ impl Workspace {
         ws: gpui::WeakEntity<Self>,
         cx: &App,
     ) -> Option<AnyElement> {
+        Self::header_controls(pane_nav, false, ws, cx)
+    }
+
+    pub(super) fn header_controls(
+        pane_nav: bool,
+        keyboard_stops: bool,
+        ws: gpui::WeakEntity<Self>,
+        cx: &App,
+    ) -> Option<AnyElement> {
         if theme::sidebar_gone() {
             return None;
         }
@@ -168,7 +177,12 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_4())
                 .px(theme::s_4())
-                .when(show_toggle, |d| d.child(Self::sidebar_toggle()))
+                .when(show_toggle, |d| {
+                    d.child(
+                        Self::sidebar_toggle()
+                            .when(keyboard_stops, arke_ui::keynav::KeyStop::key_stop),
+                    )
+                })
                 .when(show_pen, |d| {
                     d.child(
                         marks::mark(div(), Mark::Item(pen))
@@ -179,7 +193,10 @@ impl Workspace {
                                     ws.open_sidebar_menu(e.position, items, cx);
                                 });
                             })
-                            .child(crate::explorer::edit_layout_button()),
+                            .child(
+                                crate::explorer::edit_layout_button()
+                                    .when(keyboard_stops, arke_ui::keynav::KeyStop::key_stop),
+                            ),
                     )
                 })
                 .into_any_element()
@@ -332,6 +349,10 @@ impl Sidebar {
     /// Vertical tabs: the sidebar top row has the Arke mark, then back, forward and refresh for the
     /// active pane (like Arc); the rest is window drag area. The mark sits on the sidebar's icon
     /// column; no name, since the taskbar and Alt+Tab already show it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one layout for the title row across sidebar states"
+    )]
     pub(super) fn render_brand_row(&self, progress: f32, cx: &App) -> Option<gpui::Div> {
         use crate::explorer::{GoForward, Refresh, ghost_button, ghost_button_signal};
         let logo = || {

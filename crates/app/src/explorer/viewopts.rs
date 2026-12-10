@@ -117,8 +117,7 @@ impl Explorer {
     fn current_layout(&self, cx: &App) -> (ViewMode, IconSize) {
         if self.page() == Some(arke_core::NavPage::ThisPc) {
             let layout = SettingsStore::try_global(cx)
-                .map(|store| store.read(cx).settings.computer_view)
-                .unwrap_or_default();
+                .map_or_default(|store| store.read(cx).settings.computer_view);
             return (
                 layout.mode(),
                 match layout {
@@ -156,7 +155,7 @@ impl Explorer {
     pub(super) fn apply_browse_layout(&mut self, layout: BrowseLayout, cx: &mut Context<Self>) {
         if self.page() == Some(arke_core::NavPage::ThisPc) {
             SettingsStore::global(cx).update(cx, |store, cx| {
-                store.update(|s| s.computer_view = layout, cx)
+                store.update(|s| s.computer_view = layout, cx);
             });
             cx.notify();
         } else if let BrowseLayout::Icons(size) = layout {
@@ -353,10 +352,10 @@ impl Explorer {
                     cx.listener(move |this, _: &ClickEvent, window, cx| match choice {
                         Choice::Preset(layout) => this.pick_layout(layout, window, cx),
                         Choice::Layout(ViewMode::Columns) => {
-                            this.view_columns(&ViewColumns, window, cx)
+                            this.view_columns(&ViewColumns, window, cx);
                         }
                         Choice::Layout(ViewMode::Photos) => {
-                            this.view_photos(&ViewPhotos, window, cx)
+                            this.view_photos(&ViewPhotos, window, cx);
                         }
                         _ => {}
                     }),
@@ -510,10 +509,9 @@ const fn preset_id(layout: BrowseLayout) -> &'static str {
 pub(in crate::explorer) const fn view_icon(mode: ViewMode) -> Icon {
     match mode {
         ViewMode::List => Icon::Menu,
-        ViewMode::Tiles => Icon::ViewGrid,
+        ViewMode::Tiles | ViewMode::Icons => Icon::ViewGrid,
         ViewMode::Content => Icon::Density,
         ViewMode::Details => Icon::ViewList,
-        ViewMode::Icons => Icon::ViewGrid,
         ViewMode::Columns => Icon::ViewColumns,
         ViewMode::Photos => Icon::ViewPhotos,
     }

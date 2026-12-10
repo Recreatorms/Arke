@@ -521,7 +521,7 @@ impl Explorer {
                 .flex_none()
                 .h_full()
                 .w(width)
-                .when(width < full_width, |d| d.overflow_hidden())
+                .when(width < full_width, gpui::Styled::overflow_hidden)
                 .child(panel)
                 .into_any_element(),
         )

@@ -396,6 +396,9 @@ mod default_view_tests {
                 DefaultView::Icons(IconSize::LARGE),
                 DefaultView::Icons(IconSize::MEDIUM),
                 DefaultView::Icons(IconSize::SMALL),
+                DefaultView::List,
+                DefaultView::Tiles,
+                DefaultView::Content,
                 DefaultView::Columns,
                 DefaultView::Photos,
             ]
@@ -404,7 +407,16 @@ mod default_view_tests {
         assert!(labels.iter().all(|l| !l.is_empty()));
         labels.sort();
         labels.dedup();
-        assert_eq!(labels.len(), 7, "seven different labels");
+        assert_eq!(
+            labels.len(),
+            options.len(),
+            "every layout has a distinct label"
+        );
+        for (view, _) in &options {
+            let mut s = Settings::default();
+            view.store(&mut s);
+            assert_eq!(DefaultView::of(&s), *view);
+        }
         // The photo wall keeps the icon size too.
         let mut s = Settings::default();
         DefaultView::Icons(IconSize::SMALL).store(&mut s);

@@ -209,7 +209,10 @@ mod arg_tests {
     }
 
     #[test]
-    #[allow(non_snake_case)]
+    #[expect(
+        non_snake_case,
+        reason = "test name identifies the function or feature under test"
+    )]
     fn TestParseArchiveAssociation() {
         let path = r"C:\Downloads\Project backup.zip";
         let args = parse(&["--open-archive", path]);

@@ -23,7 +23,7 @@ use crate::theme;
 
 /// The pen that opens the layout editor ([`EditLayout`]), last in the navigation group wherever
 /// it is.
-pub(crate) fn edit_layout_button() -> impl IntoElement {
+pub(crate) fn edit_layout_button() -> gpui::Stateful<gpui::Div> {
     ghost_button(
         "edit-layout",
         Icon::Rename,

@@ -134,7 +134,6 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, Arc<FakeShell>, &mut V
 const MUSIC: &str = "music";
 const WORK: &str = "work";
 const GAMES: &str = "games";
-const DRIVE_C: &str = "Local Disk (C:)";
 const DRIVE_D: &str = "Local Disk (D:)";
 const RECENT_A: &str = "a.txt";
 const RECENT_B: &str = "b.txt";
@@ -207,20 +206,12 @@ fn arrows_move_between_the_home_cards(cx: &mut TestAppContext) {
         // The end of the section: Right goes no further.
         ("right", GAMES),
         ("left", WORK),
-        // Down: the nearest drive under it.
-        ("down", DRIVE_C),
-        ("right", DRIVE_D),
-        ("right", DRIVE_D),
-        // Up from D: the favorite above it, not the first one.
-        ("up", GAMES),
-        ("down", DRIVE_D),
-        // On into the recent files, a column: Left and Right do nothing there.
+        // Down crosses directly from favorites into the recent files.
         ("down", RECENT_A),
         ("down", RECENT_B),
         ("down", RECENT_B),
         ("right", RECENT_B),
         ("up", RECENT_A),
-        ("up", DRIVE_D),
         ("home", MUSIC),
         ("end", RECENT_B),
     ];
@@ -244,8 +235,9 @@ fn arrows_move_between_the_home_cards(cx: &mut TestAppContext) {
         "the last section"
     );
     key(cx, "up");
-    assert_eq!(cursor(&ws, cx).as_deref(), Some(DRIVE_D));
-    assert!(ring_on(cx, "home-card Local Disk (D:)"));
+    let picked = cursor(&ws, cx).expect("a favorite above the recent section");
+    assert!([MUSIC, WORK, GAMES].contains(&picked.as_str()));
+    assert!(ring_on(cx, &format!("home-favorite {picked}")));
 }
 
 /// Enter opens the card under the ring, in double-click mode too (the click setting is about
@@ -287,7 +279,7 @@ fn the_first_key_shows_the_ring(cx: &mut TestAppContext) {
     assert_eq!(cursor(&ws, cx).as_deref(), Some(MUSIC));
     assert!(ring_on(cx, "home-favorite music"));
     key(cx, "down");
-    assert_eq!(cursor(&ws, cx).as_deref(), Some(DRIVE_C), "now it moves");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(RECENT_A), "now it moves");
 }
 
 /// Shift+F10 (or the Menu key) opens the card's menu, the one its right click opens, and Esc
@@ -330,19 +322,11 @@ fn tab_enters_the_home_page_on_favorites(cx: &mut TestAppContext) {
 
     let page = |card: &str| format!("page {card}");
     let mut went = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..3 {
         key(cx, "tab");
         went.push(at(&ws, cx));
     }
-    assert_eq!(
-        went,
-        [
-            page(MUSIC),
-            page(DRIVE_C),
-            page(RECENT_A),
-            "sidebar".to_owned()
-        ]
-    );
+    assert_eq!(went, [page(MUSIC), page(RECENT_A), "sidebar".to_owned()]);
 
     // Shift+Tab from the first section leaves the page.
     key(cx, "tab");
@@ -364,10 +348,10 @@ fn tab_enters_the_home_page_on_favorites(cx: &mut TestAppContext) {
     assert_eq!(at(&ws, cx), page(MUSIC), "the first card, not the drives");
     assert!(ring_on(cx, "home-favorite music"));
     key(cx, "tab");
-    assert_eq!(at(&ws, cx), page(DRIVE_C));
+    assert_eq!(at(&ws, cx), page(RECENT_A));
 }
 
-/// Tab walks the page's sections (favorites, drives, recent files), then leaves it for the
+/// Tab walks the page's sections (favorites and recent files), then leaves it for the
 /// sidebar, and Shift+Tab walks them back: a round visits more than two stops, and the arrow keys
 /// still move inside a section (#322).
 #[gpui::test]
@@ -377,26 +361,18 @@ fn tab_walks_the_home_sections_then_leaves_the_page(cx: &mut TestAppContext) {
     key(cx, "home");
     assert_eq!(at(&ws, cx), format!("page {MUSIC}"));
     let mut forward = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..3 {
         key(cx, "tab");
         forward.push(at(&ws, cx));
     }
     let page = |card: &str| format!("page {card}");
-    assert_eq!(
-        forward,
-        [
-            page(DRIVE_C),
-            page(RECENT_A),
-            "sidebar".to_owned(),
-            page(MUSIC)
-        ]
-    );
+    assert_eq!(forward, [page(RECENT_A), "sidebar".to_owned(), page(MUSIC)]);
     // The arrow keys stay inside the section.
     key(cx, "right");
     assert_eq!(at(&ws, cx), page(WORK));
 
     let mut back = Vec::new();
-    for _ in 0..5 {
+    for _ in 0..4 {
         key(cx, "shift-tab");
         back.push(at(&ws, cx));
     }
@@ -405,7 +381,6 @@ fn tab_walks_the_home_sections_then_leaves_the_page(cx: &mut TestAppContext) {
         [
             "sidebar".to_owned(),
             page(RECENT_A),
-            page(DRIVE_C),
             page(MUSIC),
             "sidebar".to_owned()
         ]

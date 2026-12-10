@@ -723,21 +723,22 @@ fn the_path_bar_lists_the_drives_before_the_first_segment(cx: &mut TestAppContex
         view.update(cx, |v, _| v.path_popup_rows_for_test()),
         Some(vec![
             (t!("home.title").into_owned(), None, false),
+            (t!("sidebar.this_pc").into_owned(), None, false),
             ("Documents".to_owned(), None, false),
             ("Local Disk (C:)".to_owned(), Some(space), true),
             ("Data (D:)".to_owned(), None, false),
         ])
     );
     let (_, at, lit) = view.update(cx, |v, _| v.path_popup_for_test()).unwrap();
-    assert_eq!((at, lit), (Some(2), false), "on the drive, not lit");
+    assert_eq!((at, lit), (Some(3), false), "on the drive, not lit");
 
     cx.simulate_keystrokes("down enter");
     wait_until(cx, &view, "the other drive", loaded(r"D:\"));
     assert!(view.update(cx, |v, _| v.path_popup_for_test().is_none()));
 
-    // From D:, three rows up is Home.
+    // From D:, Home is above This PC, Documents and C:.
     open(cx);
-    cx.simulate_keystrokes("up up up enter");
+    cx.simulate_keystrokes("up up up up enter");
     cx.run_until_parked();
     assert!(
         shown_page(cx) == Some(t!("home.title").into_owned()),

@@ -1,6 +1,6 @@
 //! Materialize only the selected siblings. Clipboard paths and files handed to another
 //! application must remain valid after the archive tab closes.
-use super::{ArchiveKind, AtomicBool, Ordering, Path, PathBuf, Shell, archive};
+use super::{ArchiveKind, AtomicBool, Ordering, PathBuf, Services, archive};
 
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -35,12 +35,9 @@ fn io_error(e: std::io::Error) -> String {
     e.to_string()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
-    path: &Path,
-    kind: ArchiveKind,
-    fs: &dyn arke_core::Fs,
-    shell: &dyn Shell,
+    location: &super::Location,
+    services: &Services,
     selection: archive::ArchiveSelection,
     action: Action,
     dest: Option<PathBuf>,
@@ -48,6 +45,9 @@ pub(super) fn run(
     retained: &parking_lot::Mutex<Vec<TempDir>>,
 ) -> Result<Materialized, String> {
     check(cancel)?;
+    let path = &location.archive;
+    let kind = location.kind;
+    let shell = services.shell.as_ref();
     let remote = arke_core::remote::is_remote(path);
     let temp = if dest.is_none() {
         Some(
@@ -62,7 +62,7 @@ pub(super) fn run(
     let directory = dest
         .as_deref()
         .or_else(|| temp.as_ref().map(TempDir::path))
-        .unwrap();
+        .ok_or_else(|| std::io::ErrorKind::InvalidInput.to_string())?;
     let opts = archive::ExtractOptions {
         selection: Some(&selection),
         max_zip_output: (kind == ArchiveKind::Zip)
@@ -74,7 +74,7 @@ pub(super) fn run(
         workers: 1,
     };
     let result = if remote {
-        let reader = fs.open(path).map_err(io_error)?;
+        let reader = services.fs.open(path).map_err(io_error)?;
         archive::extract_reader(reader, directory, kind, &opts)
     } else {
         archive::extract(path, directory, kind, &opts)

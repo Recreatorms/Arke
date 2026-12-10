@@ -71,8 +71,7 @@ impl WheelView {
             Self::Photos(size) if larger => Self::Photos(size.larger().unwrap_or(size)),
             Self::Photos(size) => size
                 .smaller()
-                .map(Self::Photos)
-                .unwrap_or(Self::Preset(L::Icons(IconSize::EXTRA_LARGE))),
+                .map_or(Self::Preset(L::Icons(IconSize::EXTRA_LARGE)), Self::Photos),
             Self::Preset(L::Icons(size)) => {
                 // A custom slider value lands on the next named size in the wheel's direction.
                 let sizes = L::ALL.into_iter().filter_map(|p| match p {
@@ -92,12 +91,12 @@ impl WheelView {
                 }
             }
             Self::Preset(layout) => {
-                let at = L::ALL
-                    .iter()
-                    .position(|&p| p == layout)
-                    .expect("named layout");
+                let Some(at) = L::ALL.iter().position(|&p| p == layout) else {
+                    return self;
+                };
                 if larger {
-                    Self::Preset(L::ALL[at - 1])
+                    at.checked_sub(1)
+                        .map_or(self, |prev| Self::Preset(L::ALL[prev]))
                 } else if let Some(&next) = L::ALL.get(at + 1) {
                     Self::Preset(next)
                 } else if computer {

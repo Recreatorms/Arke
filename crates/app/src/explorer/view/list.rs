@@ -715,7 +715,7 @@ impl Explorer {
                 })
                 .w_full()
                 .when(!self.view_mode.horizontal_items(), |d| d.text_center().line_clamp(2))
-                .when(self.view_mode.horizontal_items(), |d| d.truncate())
+                .when(self.view_mode.horizontal_items(), gpui::Styled::truncate)
                 // Two lines can't fit (long name with no break points): ellipsize the second line
                 // rather than clipping the sides.
                 .text_ellipsis()
