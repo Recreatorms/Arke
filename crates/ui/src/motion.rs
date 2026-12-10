@@ -85,7 +85,7 @@ impl PanelMotion {
         if previous != open {
             self.transition.set(Some((open, value, now)));
         }
-        if value != target {
+        if (open && value < 1.) || (!open && value > 0.) {
             window.request_animation_frame();
         }
         value

@@ -370,11 +370,13 @@ const STAYS_LOCAL: &[&str] = &[
     "workspace/home_page.rs render_home_button",
     "workspace/settings_panel.rs render_settings_button",
     // The collapsed sidebar's rail: square buttons the rail's width, named on hover.
-    "workspace/rail.rs rail_button",
     "workspace/rail.rs sidebar_toggle",
     // Settings sections and rows built from the components (Card, Switch, Button and the
     // dropdown); `card` and `wrapping_card` are a settings row, not the Card component.
     "workspace/report_page.rs report_card",
+    // These settings rows configure the visibility of title-bar controls using the shared switch.
+    "workspace/settings_panel/appearance.rs edit_button",
+    "workspace/settings_panel/tabs_sidebar.rs show_sidebar_toggle",
     "workspace/settings_panel/rows.rs card",
     "workspace/settings_panel/rows.rs wrapping_card",
     "workspace/settings_panel/appearance.rs font_card",
@@ -684,8 +686,8 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ("brand.rs LARGE", "the logo, decoded once; never changes"),
     ("brand.rs SMALL", "the logo, decoded once; never changes"),
     (
-        "caption.rs CLOSE_EDGE_HOVERED",
-        "drawn by Close; a change refreshes the window (`caption.rs`)",
+        "platform/windows/admin_listing.rs NEXT_PIPE",
+        "a unique serial for the next listing pipe; never drawn",
     ),
     ("crashlog.rs LOG_PATH", "where the crash log goes; set once"),
     (
@@ -1172,6 +1174,10 @@ fn shared_state_is_listed() {
 /// GPUI globals no view follows, each with why: not drawn, or drawn only when the window is
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
+    (
+        "archive_browser/members.rs Retained",
+        "keeps temporary files alive for external readers; no view draws its contents",
+    ),
     (
         "finish_first.rs Waiting",
         "a quit waiting for file operations; nothing draws from it",

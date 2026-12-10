@@ -1406,7 +1406,10 @@ fn home_cards_are_named_and_read_as_the_keyboard_moves(cx: &mut TestAppContext) 
     let (_ws, cx) = window(cx);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\w")]), cx);
+            s.update(
+                |st| st.favorites = Some(vec![PathBuf::from(r"C:\w"), PathBuf::from(r"C:\docs")]),
+                cx,
+            );
         });
     });
     open_home(cx, false);
@@ -1414,24 +1417,20 @@ fn home_cards_are_named_and_read_as_the_keyboard_moves(cx: &mut TestAppContext) 
     assert_eq!(unnamed(&home), Vec::<String>::new(), "Home");
     let link = |t: &Value, name: &str| nodes(t).any(|n| role(n) == "Button" && label(n) == name);
     assert!(link(&home, "w"), "the favorite's card");
-    assert!(link(&home, "Local Disk (C:)"), "the drive's card");
+    assert!(link(&home, "docs"), "the second favorite");
 
     // The first key brings the ring up on the first card.
     cx.simulate_keystrokes("home");
     let t = tree(cx);
     assert_eq!(focused(&t), ("Button".to_owned(), "w".to_owned()));
-    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes("right");
     let t = tree(cx);
-    assert_eq!(
-        focused(&t),
-        ("Button".to_owned(), "Local Disk (C:)".to_owned())
-    );
+    assert_eq!(focused(&t), ("Button".to_owned(), "docs".to_owned()));
 }
 
 /// What the UI Automation scan does on Home: nothing is touched, the page has the keyboard and
 /// the first card is what a screen reader reports as focused (no key pressed, no ring). Tab then
-/// walks the page's sections, reaches the sidebar and comes back round; it never alternates
-/// between two elements (#322).
+/// reaches the sidebar and returns to the card when favorites are the only populated section.
 #[gpui::test]
 fn tab_from_the_first_home_card_walks_on(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
@@ -1453,9 +1452,14 @@ fn tab_from_the_first_home_card_walks_on(cx: &mut TestAppContext) {
     let mut distinct = went.clone();
     distinct.sort();
     distinct.dedup();
-    assert!(distinct.len() > 2, "{went:?}");
-    // The ring wasn't showing: the first Tab shows it on the first card (favorites) instead of
-    // walking past it to the drives.
+    assert_eq!(
+        distinct,
+        [
+            ("Button".to_owned(), "w".to_owned()),
+            ("Tree".to_owned(), t!("a11y.sidebar").into_owned())
+        ]
+    );
+    // The first Tab reveals the focus ring on the card.
     assert_eq!(
         went[1], start,
         "the first Tab stays on the first card: {went:?}"

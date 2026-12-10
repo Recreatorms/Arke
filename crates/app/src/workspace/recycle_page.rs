@@ -234,11 +234,11 @@ impl Workspace {
         });
         let top_bar = (!in_title).then(|| {
             let middle = Self::page_title_middle(
-                t!("recycle.title").into_owned(),
-                Icon::Trash,
+                (t!("recycle.title").into_owned(), Icon::Trash),
                 search.map(IntoElement::into_any_element),
                 ["recycle-drag", "recycle-drag-end"],
                 &cx.entity().downgrade(),
+                &self.title_layout,
                 window,
                 cx,
             );

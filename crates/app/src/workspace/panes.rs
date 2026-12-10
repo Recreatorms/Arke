@@ -167,7 +167,7 @@ impl Workspace {
         let title_row = (!Self::tabs_in_title(cx)).then(|| {
             let view = self.active_view().clone();
             let title = self.title_layout.clone();
-            let row = view.update(cx, |e, cx| e.render_title_row(&title, window, cx));
+            let room = window.viewport_size().width - self.sidebar_drawn_width;
             // Without the sidebar's column (`theme::sidebar_gone`), the row starts with what its
             // top row had: the mark and Settings.
             let folder = (!Self::horizontal_tabs(cx)).then(|| {
@@ -180,7 +180,10 @@ impl Workspace {
                     .id("active-folder-title")
                     .debug_selector(|| "active-folder-title".to_owned())
                     .min_w_0()
-                    .max_w(window.viewport_size().width * 0.32)
+                    .max_w(
+                        (room - theme::scaled_px(620.))
+                            .clamp(theme::h_ctl(), theme::scaled_px(180.)),
+                    )
                     .px(theme::s_8())
                     .truncate()
                     .font_weight(theme::FW_STRONG)
@@ -189,18 +192,10 @@ impl Workspace {
             });
             let lead = Self::page_lead(cx)
                 .or_else(|| Self::header_sidebar_controls(true, cx.entity().downgrade(), cx));
-            if lead.is_some() || folder.is_some() {
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .children(lead)
-                    .children(folder)
-                    .child(div().flex_1().min_w_0().child(row))
-                    .into_any_element()
-            } else {
-                row
-            }
+            let leading = lead
+                .into_iter()
+                .chain(folder.map(IntoElement::into_any_element));
+            view.update(cx, |e, cx| e.render_title_row(&title, leading, window, cx))
         });
         div()
             .flex()

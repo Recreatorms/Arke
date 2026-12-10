@@ -147,6 +147,7 @@ impl gpui::EventEmitter<SettingsEvent> for SettingsPanel {}
 pub(crate) struct SettingsPanel {
     /// The window it is in: its title bar's drag areas and tab strip are the window's.
     workspace: WeakEntity<Workspace>,
+    title_layout: crate::explorer::TitleLayout,
     /// The window's file system, which the background image's thumbnail is read from.
     fs: Arc<dyn arke_core::Fs>,
     /// The window's shell, which writes dates the way the file list does (About › Last checked).
@@ -356,7 +357,6 @@ impl super::sidebar::Sidebar {
     ) -> gpui::Stateful<gpui::Div> {
         let open = self.props.settings_open;
         let gutter = self.rail_gutter(theme::s_12());
-        let end = self.rail_gutter(theme::s_8());
         div()
             .id("open-settings")
             .debug_selector(|| "open-settings".to_owned())
@@ -367,8 +367,7 @@ impl super::sidebar::Sidebar {
             .flex_none()
             .h(theme::h_row_side())
             // The places and tabs' left edge, so its icon and text line up with theirs (#686).
-            .ml(gutter)
-            .mr(end)
+            .mx(gutter)
             .mb(gutter)
             .pl(self.row_padding())
             .flex()
@@ -447,7 +446,16 @@ impl Workspace {
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
         let popup = Rc::clone(&self.dropdown_window);
-        let panel = cx.new(|cx| SettingsPanel::new(workspace, (fs, shell), popup, window, cx));
+        let panel = cx.new(|cx| {
+            SettingsPanel::new(
+                workspace,
+                self.title_layout.clone(),
+                (fs, shell),
+                popup,
+                window,
+                cx,
+            )
+        });
         let focus = panel.read(cx).focus.clone();
         window.focus(&focus, cx);
         let owner = self.owner_here(true, cx);
@@ -641,6 +649,7 @@ impl SettingsPanel {
     )]
     fn new(
         workspace: WeakEntity<Workspace>,
+        title_layout: crate::explorer::TitleLayout,
         (fs, shell): (Arc<dyn arke_core::Fs>, Arc<dyn crate::shell::Shell>),
         dropdown_window: Rc<Cell<Option<gpui::AnyWindowHandle>>>,
         window: &mut Window,
@@ -761,6 +770,7 @@ impl SettingsPanel {
         .detach();
         let mut this = Self {
             workspace,
+            title_layout,
             fs,
             shell,
             focus: cx.focus_handle(),
@@ -1054,11 +1064,11 @@ impl SettingsPanel {
         cx: &App,
     ) -> impl IntoElement + use<> {
         let middle = Workspace::page_title_middle(
-            t!("settings.title").into_owned(),
-            Icon::Settings,
+            (t!("settings.title").into_owned(), Icon::Settings),
             Some(search_box),
             ["settings-drag", "settings-drag-end"],
             &self.workspace,
+            &self.title_layout,
             window,
             cx,
         );
@@ -1073,7 +1083,7 @@ impl SettingsPanel {
             .when(theme::sidebar_gone(), |d| {
                 d.child(Workspace::window_lead_of(self.workspace.clone()))
             })
-            .children(Workspace::header_sidebar_controls(false,self.workspace.clone(),cx)).children(middle)
+            .children(Workspace::header_controls(false, true, self.workspace.clone(), cx)).children(middle)
             .child(crate::explorer::caption_buttons(window))
     }
 

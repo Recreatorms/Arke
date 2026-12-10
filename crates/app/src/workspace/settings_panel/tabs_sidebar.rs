@@ -196,6 +196,9 @@ pub(super) fn sidebar_peek_delay(p: &Page<'_>, _: &mut Context<SettingsPanel>) -
         .id("sidebar-peek-delay")
         .a11y(gpui::Role::Slider, label.clone().into_owned())
         .a11y_node(move |node| {
+            if !enabled {
+                node.set_disabled();
+            }
             node.set_numeric_value(f64::from(value));
             node.set_min_numeric_value(0.);
             node.set_max_numeric_value(f64::from(SIDEBAR_PEEK_MAX_MS));

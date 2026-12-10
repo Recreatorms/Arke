@@ -742,11 +742,14 @@ impl Workspace {
         let toasts = view.update(cx, |e, cx| e.render_toast_stack(cx));
         let top_bar = (!in_title).then(|| {
             let middle = Self::page_title_middle(
-                super::sidebar::location_name(&arke_core::Location::Page(page.location)),
-                self.page_icon(page.owner.view).unwrap_or(Icon::KfHome),
+                (
+                    super::sidebar::location_name(&arke_core::Location::Page(page.location)),
+                    self.page_icon(page.owner.view).unwrap_or(Icon::KfHome),
+                ),
                 search.map(IntoElement::into_any_element),
                 ["home-drag", "home-drag-end"],
                 &cx.entity().downgrade(),
+                &self.title_layout,
                 window,
                 cx,
             );

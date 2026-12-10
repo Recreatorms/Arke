@@ -141,7 +141,7 @@ impl Sidebar {
                             .flex_none()
                             .items_center()
                             .when(!collapsed, |d| {
-                                d.invisible().group_hover(id, gpui::Styled::visible)
+                                d.opacity(0.).group_hover(id, |s| s.opacity(1.))
                             })
                             .child(glyph),
                     )),

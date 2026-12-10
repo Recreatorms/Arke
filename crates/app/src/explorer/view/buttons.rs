@@ -27,7 +27,7 @@ pub(crate) fn ghost_button(
     enabled: bool,
     tip: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     ghost_button_turned(id, icon, 0., enabled, tip, on_click)
 }
 
@@ -58,7 +58,7 @@ pub(crate) fn ghost_button_turned(
     enabled: bool,
     tip: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     ghost_button_inked(id, icon, turn, None, enabled, tip, on_click)
 }
 
@@ -87,7 +87,7 @@ fn ghost_button_inked(
     enabled: bool,
     tip: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let tip = SharedString::from(tip.to_string());
     crate::components::IconButton::new(id, icon, tip.clone())
         .disabled(!enabled)

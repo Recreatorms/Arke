@@ -145,6 +145,16 @@ impl Workspace {
         ws: gpui::WeakEntity<Self>,
         cx: &App,
     ) -> Option<AnyElement> {
+        Self::header_controls(pane_nav, false, ws, cx)
+    }
+
+    pub(super) fn header_controls(
+        pane_nav: bool,
+        keyboard_stops: bool,
+        ws: gpui::WeakEntity<Self>,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        use crate::keynav::KeyStop as _;
         if theme::sidebar_gone() {
             return None;
         }
@@ -168,7 +178,9 @@ impl Workspace {
                 .items_center()
                 .gap(theme::s_4())
                 .px(theme::s_4())
-                .when(show_toggle, |d| d.child(Self::sidebar_toggle()))
+                .when(show_toggle, |d| {
+                    d.child(Self::sidebar_toggle().when(keyboard_stops, |d| d.key_stop()))
+                })
                 .when(show_pen, |d| {
                     d.child(
                         marks::mark(div(), Mark::Item(pen))
@@ -179,7 +191,10 @@ impl Workspace {
                                     ws.open_sidebar_menu(e.position, items, cx);
                                 });
                             })
-                            .child(crate::explorer::edit_layout_button()),
+                            .child(
+                                crate::explorer::edit_layout_button()
+                                    .when(keyboard_stops, |d| d.key_stop()),
+                            ),
                     )
                 })
                 .into_any_element()
