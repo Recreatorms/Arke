@@ -1,6 +1,5 @@
 //! `arke [folder] --bench list [--bench-out file]`: list and sort a folder of 100,000 items,
-//! headless, and report the timings and the peak memory. It is the CI performance gate's
-//! benchmark (`.github/workflows/perf.yml`); no window or GPU is needed.
+//! headless, and report the timings and peak memory without a window or GPU.
 //!
 //! - With a folder, that folder is used and filled up to [`ITEMS`] items when it has fewer (so a
 //!   CI job generates it once and every run reuses it). It is never deleted.
