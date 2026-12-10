@@ -993,7 +993,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(non_snake_case)]
+    #[expect(
+        non_snake_case,
+        reason = "test name identifies the function under test"
+    )]
     fn TestNavigateVirtual() {
         let (service, events) = service(FakeFs::new());
         let (started_tx, started_rx) = flume::bounded(1);

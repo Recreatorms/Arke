@@ -1,6 +1,9 @@
 use super::*;
 
-#[allow(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function under test"
+)]
 #[test]
 fn TestExtract() {
     let sandbox = Sandbox::new("selection");
@@ -83,7 +86,10 @@ fn TestExtract() {
     assert!(zip_limits::charge(&mut full, 1, 1, u64::MAX).is_err());
 }
 
-#[allow(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function under test"
+)]
 #[test]
 fn TestBrowsePathCancellable() {
     let sandbox = Sandbox::new("browse-limits");
@@ -112,7 +118,10 @@ fn TestBrowsePathCancellable() {
     }
 }
 
-#[allow(non_snake_case)]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function under test"
+)]
 #[test]
 fn TestExtractReader() {
     let sandbox = Sandbox::new("selected-stream");

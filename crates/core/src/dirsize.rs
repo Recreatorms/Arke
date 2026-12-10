@@ -959,6 +959,10 @@ mod tests {
     /// categories, space on disk, folders, each folder inside, for the drive and a folder on it,
     /// whatever the letter case; links don't count, nor does anything outside the folder.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "compares both counters over one shared volume fixture"
+    )]
     fn usage_from_the_file_table_matches_a_walk() {
         use crate::journal::{FakeJournal, LISTED_ROOT, Listed};
         let item = |parent: u32, name: &str, dir: bool, size: u64| Listed {
