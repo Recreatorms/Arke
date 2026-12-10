@@ -1,6 +1,6 @@
 # Форк Arke
 
-Форк файлового менеджера для Windows [Koimsurai/Arke](https://github.com/Koimsurai/Arke) на базе версии 0.12.2. [English](README.md)
+Форк файлового менеджера для Windows [Koimsurai/Arke](https://github.com/Koimsurai/Arke) на базе версии 0.12.3. [English](README.md)
 
 ## Что изменилось
 
@@ -11,3 +11,5 @@
 - **Горячие клавиши и доступ** — исправлен Ctrl+H, добавлен Ctrl+Alt+B для предпросмотра и запрос UAC при открытии защищённых папок.
 
 [Документация оригинала](https://github.com/Koimsurai/Arke/blob/main/README.ru.md) · [Лицензия AGPL-3.0](LICENSE)
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

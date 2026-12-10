@@ -700,6 +700,9 @@ impl Workspace {
         let path_row = view.update(cx, |e, cx| {
             e.render_home_path_row(focus, in_row, page.location == NavPage::ThisPc, window, cx)
         });
+        // The pane's notices, which Home covers: one about a drive ejected from its card, a
+        // favorite taken off, or anything else done from here shows on Home too.
+        let toasts = view.update(cx, |e, cx| e.render_toast_stack(cx));
         let top_bar = (!in_title).then(|| {
             let middle = Self::page_title_middle(
                 super::sidebar::location_name(&arke_core::Location::Page(page.location)),
@@ -764,7 +767,8 @@ impl Workspace {
                                         }),
                                     )
                                 }),
-                        ),
+                        )
+                        .children(toasts),
                 )
                 .into_any_element(),
         )

@@ -437,10 +437,15 @@ impl Sidebar {
                 .flex()
                 .items_center()
                 .gap(theme::s_2())
-                // Use the very same outer and inner insets as the Home row.
-                .pl(self.rail_gutter(theme::s_12()) + self.row_padding())
                 .pr(theme::s_8() * progress)
-                .child(logo())
+                .child(
+                    super::drag_area_of("brand-mark", self.workspace.clone())
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .pl(self.rail_gutter(theme::s_12()) + self.row_padding())
+                        .child(logo()),
+                )
                 .children(buttons)
                 .child(spacer),
         )
