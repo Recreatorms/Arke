@@ -156,7 +156,7 @@ impl Render for PinPreview {
             .items_center()
             .justify_center()
             .gap(gap * lift)
-            .text_size(theme::fs_12() * lift)
+            .text_size(theme::fs_14() * lift)
             .debug_selector(|| "tile-lifted".to_owned())
             .child(crate::assets::tinted(pin.icon, icon * lift, icon_color))
             .child(
@@ -571,13 +571,13 @@ impl Workspace {
         let text = t!("sidebar.favorite_removed").into_owned();
         self.active_view().update(cx, |view, cx| {
             view.notice.text = Some(text.clone());
-            view.notice.action = Some(crate::explorer::NoticeAction {
+            view.notice.actions = vec![crate::explorer::NoticeAction {
                 text,
                 label: t!("toast.undo").into_owned().into(),
                 run: std::rc::Rc::new(move |cx| {
                     let _ = workspace.update(cx, |ws, cx| ws.undo_favorite_removal(&removed, cx));
                 }),
-            });
+            }];
             cx.notify();
         });
         cx.notify();

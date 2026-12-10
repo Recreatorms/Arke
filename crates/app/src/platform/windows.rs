@@ -2,7 +2,11 @@
 //! and the Windows code that needs the app. The rest of the Windows code is arke-platform's
 //! `windows` module, re-exported here so the app names it as before.
 
+pub(crate) mod admin_listing;
+mod archive_drag;
 pub(crate) mod folder_com;
+pub(crate) mod archive_associations;
+pub(crate) mod archive_policy;
 pub(crate) mod folder_handler;
 pub(crate) mod machine_class;
 pub(crate) mod pipe;
@@ -34,48 +38,6 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{GUID, Interface, PCWSTR};
-
-/// Start an independent window for a local folder that the caller could not list.
-pub(crate) fn open_admin_folder(path: &Path) -> std::io::Result<()> {
-    use std::ffi::OsString;
-    use std::path::{Component, Prefix};
-    use windows::Win32::Foundation::ERROR_CANCELLED;
-    if !path.is_absolute()
-        || !matches!(path.components().next(), Some(Component::Prefix(p))
-        if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-        || path.as_os_str().to_string_lossy().contains('"')
-        || is_network_path(path)
-    {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
-    let exe = std::env::current_exe()?;
-    let file = wide(exe.as_os_str());
-    let mut args = OsString::from("--admin-folder ");
-    args.push(program_drop::arguments(&[path.to_owned()]));
-    let params = wide(args);
-    let verb = wide("runas");
-    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC,
-        lpVerb: PCWSTR(verb.as_ptr()),
-        lpFile: PCWSTR(file.as_ptr()),
-        lpParameters: PCWSTR(params.as_ptr()),
-        nShow: SW_SHOWNORMAL.0,
-        ..Default::default()
-    };
-    // SAFETY: all strings live until this synchronous launch returns.
-    let result = unsafe { ShellExecuteExW(&raw mut info) };
-    if com.is_ok() {
-        unsafe { CoUninitialize() };
-    }
-    match result {
-        Err(err) if err.code() == ERROR_CANCELLED.to_hresult() => {
-            Err(std::io::ErrorKind::Interrupted.into())
-        }
-        other => other.map_err(std::io::Error::other),
-    }
-}
 
 // The Windows code that needs nothing of the app lives in the arke-platform crate; the rest of
 // the app reaches it through here.
@@ -316,6 +278,7 @@ fn only_process_flags(args: &str) -> bool {
             words.next_if(|pid| pid.parse::<u32>().is_ok());
         } else if word != "--background"
             && word != crate::platform::sys::RELAUNCHED_ARG
+            && word != crate::platform::sys::FROM_SETUP_ARG
             && !crate::platform::takeover::is_server_start_arg(word)
         {
             return false;
@@ -515,6 +478,9 @@ pub(crate) fn ask_for_clipboard_files() -> Option<virtual_drop::AskedFiles> {
 /// class for programs running as administrator (`machine_class.rs`). `None` for any other command
 /// line.
 pub(crate) fn run_helper(args: &[String]) -> Option<std::process::ExitCode> {
+    if let Some(code) = archive_policy::run_cli(args) {
+        return Some(code);
+    }
     if let Some(code) = machine_class::run_cli(args) {
         return Some(code);
     }
@@ -676,6 +642,16 @@ fn disk_space(root: &[u16]) -> Option<(u64, u64)> {
     (total > 0).then_some((free, total))
 }
 
+/// Bytes this user may still write on the drive holding the existing folder `dir` (quotas
+/// included). Can block on a network drive: not for the UI thread.
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
+    let dir = arke_core::wide(dir.as_os_str());
+    let mut free = 0u64;
+    // SAFETY: dir is NUL-terminated; the out pointer is valid.
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(dir.as_ptr()), Some(&raw mut free), None, None) }.ok()?;
+    Some(free)
+}
+
 /// The ProgID of the program `path` opens with by default, for its extension and the user's
 /// choice. `None` without an extension or an association. Reads the registry; not for the UI
 /// thread.
@@ -722,6 +698,108 @@ fn handler_string(path: &Path, what: windows::Win32::UI::Shell::ASSOCSTR) -> Opt
     let end = (len as usize).saturating_sub(1).min(buffer.len());
     let text = String::from_utf16_lossy(&buffer[..end]);
     (!text.is_empty()).then_some(text)
+}
+
+/// A permission check for an explicit document open. Open the handle without reading data or
+/// recalling cloud content. Only a genuine file access denial warrants asking for elevation.
+fn document_read_denied(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_NO_RECALL, FILE_READ_DATA};
+
+    path.is_absolute()
+        && !crate::shell::runs_itself(path)
+        && icons::is_local_disk(path)
+        && std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_DATA.0)
+            .custom_flags(FILE_FLAG_OPEN_NO_RECALL.0)
+            .open(path)
+            .is_err_and(|error| error.raw_os_error() == Some(5))
+}
+
+fn elevated_document_handler(path: &Path) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::FOLDERID_System;
+
+    let desktop = handler_exe(path).filter(|program| {
+        program.is_absolute()
+            && icons::is_local_disk(program)
+            && program
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            && program.file_name().is_some_and(|name| {
+                // These names describe general-purpose launchers, not document applications.
+                ![
+                    "rundll32.exe",
+                    "dllhost.exe",
+                    "explorer.exe",
+                    "OpenWith.exe",
+                    "cmd.exe",
+                    "powershell.exe",
+                    "pwsh.exe",
+                    "mshta.exe",
+                    "wscript.exe",
+                    "cscript.exe",
+                    "regedit.exe",
+                    "msiexec.exe",
+                ]
+                .iter()
+                .any(|host| name.eq_ignore_ascii_case(host))
+            })
+    });
+    desktop.or_else(|| {
+        // XML can be associated with an indirect Shell handler. A text editor can open the
+        // original in that case, without interpreting a registry command as an elevated action.
+        let text = path.extension().is_some_and(|ext| {
+            ["xml", "txt", "log", "ini", "cfg", "json", "csv"]
+                .iter()
+                .any(|name| ext.eq_ignore_ascii_case(name))
+        });
+        text.then(|| known_folder(&FOLDERID_System).map(|p| p.join("notepad.exe")))
+            .flatten()
+    })
+}
+
+fn open_document_as_admin(path: &Path) -> Result<(), ShellError> {
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_CANCELLED};
+    use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
+
+    let access_denied = || {
+        ShellError::Io(std::io::Error::from_raw_os_error(
+            ERROR_ACCESS_DENIED.0 as i32,
+        ))
+    };
+    let program = elevated_document_handler(path).ok_or_else(access_denied)?;
+    let argument = program_drop::arguments(&[long_path::shell_form(path).into_owned()]);
+    let argument = wide(argument);
+    let executable = wide(program.as_os_str());
+    let directory = program.parent().map(|dir| wide(dir.as_os_str()));
+    let verb = wide("runas");
+    // SAFETY: initializes STA on this worker before opening a document through the Shell.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(executable.as_ptr()),
+        lpParameters: PCWSTR(argument.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(PCWSTR::null(), |dir| PCWSTR(dir.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: all string pointers live through the synchronous call.
+    let result = unsafe { ShellExecuteExW(&raw mut info) };
+    if com.is_ok() {
+        // SAFETY: balances the successful call above on this thread.
+        unsafe { CoUninitialize() };
+    }
+    result.map_err(|error| {
+        if error.code() == ERROR_CANCELLED.to_hresult() {
+            access_denied()
+        } else {
+            ShellError::Os(error.into())
+        }
+    })
 }
 
 impl Shell for WinShell {
@@ -846,11 +924,23 @@ impl Shell for WinShell {
         places
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ShellExecuteEx call and what it is handed, step by step, timed"
+    )]
     fn open(&self, path: &Path, sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),
             "open must not run on the UI thread"
         );
+        if document_read_denied(path) {
+            let result = if self.can_elevate(&[path.to_owned()]) {
+                open_document_as_admin(path)
+            } else {
+                Err(std::io::Error::from_raw_os_error(5).into())
+            };
+            return result;
+        }
         // Past `MAX_PATH` ShellExecuteEx cuts the path, and `…\abcdefg.zip` was opened as `…\ab`
         // (#645): it gets a form short enough that keeps the file's own name.
         let shown = long_path::shell_form(path);
@@ -869,18 +959,24 @@ impl Shell for WinShell {
         // The folder view it is opened from, so Photos and the like can step through the folder
         // in this order (`platform/src/windows/viewsite.rs`). Packaged apps only: handed a folder view, Windows
         // Photo Viewer stays on "Loading..." (#412).
+        // How long each step took, for the log line below: an open slow in one folder only
+        // (#1059) shows which step it waited in.
+        let started = std::time::Instant::now();
+        let mut handler = None;
         let site = sort
             .filter(|_| {
                 let progid = handler_progid(path);
                 let wanted =
                     crate::platform::windows::viewsite::handler_wants_site(progid.as_deref());
-                log::debug!(
-                    "open {}: handler {progid:?}, view site {wanted}",
-                    path.display()
-                );
+                handler = Some((progid, wanted));
                 wanted
             })
             .and_then(|sort| crate::platform::windows::viewsite::site(path, &sort));
+        let prepared = started.elapsed();
+        let class = item
+            .is_none()
+            .then(|| previous_version_class(path))
+            .flatten();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             // NOASYNC: return only when done, since this thread exits right after.
@@ -896,7 +992,15 @@ impl Shell for WinShell {
                     SEE_MASK_INVOKEIDLIST
                 } else {
                     0
+                }
+                | if class.is_some() {
+                    windows::Win32::UI::Shell::SEE_MASK_CLASSNAME
+                } else {
+                    0
                 },
+            lpClass: class
+                .as_ref()
+                .map_or(PCWSTR::null(), |c| PCWSTR(c.as_ptr())),
             lpFile: if item.is_some() {
                 PCWSTR::null()
             } else {
@@ -915,6 +1019,7 @@ impl Shell for WinShell {
         // SAFETY: the string pointers in info live until the end of the function, and so does
         // the site, which the shell only borrows for the call.
         let result = unsafe { ShellExecuteExW(&raw mut info) };
+        let executed = started.elapsed();
         drop(site);
         if result.is_ok() && records_as_recent(path) {
             // File Explorer does this for the files it opens; the Shell then lists the file in the
@@ -928,6 +1033,17 @@ impl Shell for WinShell {
             // the call.
             unsafe { SHAddToRecentDocs(kind as u32, Some(what)) };
         }
+        let done = started.elapsed();
+        let (progid, wanted) = handler.unwrap_or((None, false));
+        log::info!(
+            "opened {}: handler {progid:?}, view site {wanted}, by type {}; handler and site {} \
+             ms, ShellExecute {} ms, recent items {} ms",
+            path.display(),
+            class.is_some(),
+            prepared.as_millis(),
+            executed.saturating_sub(prepared).as_millis(),
+            done.saturating_sub(executed).as_millis(),
+        );
         // Freed before COM goes.
         drop(item);
         if com.is_ok() {
@@ -971,7 +1087,10 @@ impl Shell for WinShell {
         // starts by itself (programs, scripts, shortcuts), and paths past `MAX_PATH` (which
         // `open` shortens), open one by one as before.
         let groups = crate::shell::open_groups(paths, |path| {
-            if crate::shell::runs_itself(path) || path.as_os_str().len() >= 240 {
+            if crate::shell::runs_itself(path)
+                || path.as_os_str().len() >= 240
+                || document_read_denied(path)
+            {
                 return None;
             }
             handler_progid(path).map(|progid| progid.to_lowercase())
@@ -1157,6 +1276,14 @@ impl Shell for WinShell {
             .map_err(ShellError::from)
     }
 
+    fn drag_out_archive(
+        &self,
+        archive: &Arc<crate::archive_browser::ArchiveDrag>,
+        image: Option<&crate::shell::DragImage>,
+        after_lost_press: bool,
+    ) -> Result<crate::shell::DragOutEnd, ShellError> {
+        archive_drag::drag(archive.clone(), image, after_lost_press)
+    }
     fn recycle_drag_ids(
         &self,
         items: &[crate::shell::RecycledItem],
@@ -1681,6 +1808,19 @@ impl Shell for WinShell {
             root,
             &crate::shell_host::eject_with_verb,
         )?)
+    }
+
+    fn eject_with_windows(&self, root: &Path) -> Result<(), ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "eject_with_windows must not run on the UI thread"
+        );
+        // In the menu host: the drive's verb loads third-party extensions.
+        match crate::shell_host::eject_with_verb(root) {
+            Some(Ok(())) => Ok(()),
+            Some(Err(reason)) => Err(crate::shell::EjectError::Shell(reason).into()),
+            None => Err(ShellError::Unsupported),
+        }
     }
 
     fn choose_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
@@ -2727,6 +2867,19 @@ mod tests {
     }
 }
 
+/// The file type (`.pdf`) to open a file of a share's previous version as
+/// (`\\nas\share\@GMT-...\plan.pdf`, #1125): Windows takes such a path for a folder and hands it
+/// to the folders' program (Arke, when it opens folders), which can't list it, so its type's
+/// program is named instead. `None` for any other file.
+fn previous_version_class(path: &Path) -> Option<Vec<u16>> {
+    if !arke_core::index::in_previous_version(path) {
+        return None;
+    }
+    let mut dotted = std::ffi::OsString::from(".");
+    dotted.push(path.extension()?);
+    Some(wide(&dotted))
+}
+
 /// Whether a file Arke just opened goes into the Shell's recent documents: not folders and not
 /// shortcuts, which are resolved to their target before opening, and not Arke's own temporary
 /// copies (remote downloads), whose entries would go dead once the cache is pruned.
@@ -3206,6 +3359,8 @@ mod pin_flag_tests {
             "--relaunched --background",
             "--after-update 1234",
             "--after-update 0 --background",
+            "--from-setup",
+            "--relaunched --from-setup --background",
             "-Embedding",
         ] {
             assert!(only_process_flags(flags), "{flags}");

@@ -99,7 +99,8 @@ settings! {
         external_preview external_preview_switch global_search search_skip_build_dirs
         search_history search_network search_network_auto search_network_excluded
         search_skipped_drives search_excluded net_places net_places_removed remote_places
-        insecure_http place_names favorite_names sidebar_collapsed sidebar_peek sidebar_follow hide_profile_in_this_pc computer_view
+        insecure_http place_names favorite_names sidebar_collapsed hide_sidebar_toggle sidebar_peek
+        sidebar_peek_delay_ms sidebar_follow hide_profile_in_this_pc computer_view
         layout_tip_seen font background_image background_opacity ui_scale sidebar_width settings_nav_width
         sidebar_split show_hidden show_extensions show_thumbnails network_thumbnails
         sort_descending default_icon_size remember_folder_views keep_running open_folders_in_arke
@@ -116,7 +117,7 @@ settings! {
         whats_new_previewed open_with_extra autostart start_menu start_menu_offered
         onboarding_done onboarding_offered session session_windows window properties_window;
     lenient:
-        tab_layout tab_strip_place new_tab last_tab density search_default theme dark_shade accent
+        tab_layout tab_strip_place external_archive_open new_tab last_tab density search_default theme dark_shade accent
         tint material start_location sort_by folders default_view nav_scope language drag_default
         update_channel_choice;
     sections:

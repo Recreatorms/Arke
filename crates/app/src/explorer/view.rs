@@ -285,15 +285,6 @@ impl Render for Explorer {
         let (window_id, view) = (window.window_handle().window_id(), cx.entity_id());
         self.media
             .update(cx, |m, cx| m.drawing(window_id, view, cx));
-        if let Some((_, browser)) = &self.archive_view {
-            return div()
-                .id("archive-pane")
-                .size_full()
-                .ui_font()
-                .text_size(theme::fs_14())
-                .on_any_mouse_down(cx.listener(|this, _, _, cx| this.activate_on_press(cx)))
-                .child(browser.clone());
-        }
         self.before_render(window, cx);
         let searching = self.search_box_state(window, cx) == layout::SearchBox::Typing;
         div()

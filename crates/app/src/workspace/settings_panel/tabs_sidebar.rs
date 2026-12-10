@@ -7,13 +7,14 @@
 
 use std::borrow::Cow;
 
-use gpui::{AnyElement, Context};
+use gpui::{AnyElement, App, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, choice, switch};
+use super::rows::{card, choice, needs, set, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::settings::{LastTabAction, NewTabAction, TabLayout};
+use crate::settings::{LastTabAction, NewTabAction, SIDEBAR_PEEK_MAX_MS, TabLayout};
+use crate::theme;
 
 /// Side or top.
 pub(super) fn tab_layout_options() -> [(TabLayout, Cow<'static, str>); 2] {
@@ -148,6 +149,91 @@ pub(super) fn sidebar_peek(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyE
         switch("sidebar-peek", p.s.sidebar_peek, |st| {
             st.sidebar_peek = !st.sidebar_peek;
         }),
+    )
+}
+
+pub(super) fn sidebar_expanded(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Sidebar,
+        t!("settings.sidebar_expanded"),
+        None,
+        switch("sidebar-expanded", !p.s.sidebar_collapsed, |st| {
+            st.sidebar_collapsed = !st.sidebar_collapsed;
+        }),
+    )
+}
+
+pub(super) fn show_sidebar_toggle(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Sidebar,
+        t!("settings.show_sidebar_toggle"),
+        None,
+        switch("show-sidebar-toggle", !p.s.hide_sidebar_toggle, |st| {
+            st.hide_sidebar_toggle = !st.hide_sidebar_toggle;
+        }),
+    )
+}
+
+pub(super) fn sidebar_peek_delay(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    use crate::a11y::A11yExt as _;
+    use crate::keynav::KeyStop as _;
+
+    const STEP: u16 = 50;
+    let value = p.s.sidebar_peek_delay_ms.min(SIDEBAR_PEEK_MAX_MS);
+    let enabled = p.s.sidebar_peek;
+    let label = t!("settings.sidebar_peek_delay");
+    let save = |value, cx: &mut App| set(cx, |st| st.sidebar_peek_delay_ms = value);
+    let track = crate::slider::slider(
+        f32::from(value) / f32::from(SIDEBAR_PEEK_MAX_MS),
+        std::rc::Rc::clone(&p.panel.sidebar_delay_drag),
+        std::rc::Rc::new(move |fraction, _, cx| {
+            let steps = SIDEBAR_PEEK_MAX_MS / STEP;
+            save((fraction * f32::from(steps)).round() as u16 * STEP, cx);
+        }),
+    )
+    .w(theme::scaled_px(136.));
+    let control = div()
+        .id("sidebar-peek-delay")
+        .a11y(gpui::Role::Slider, label.clone().into_owned())
+        .a11y_node(move |node| {
+            node.set_numeric_value(f64::from(value));
+            node.set_min_numeric_value(0.);
+            node.set_max_numeric_value(f64::from(SIDEBAR_PEEK_MAX_MS));
+            node.set_numeric_value_step(f64::from(STEP));
+        })
+        .when(enabled, |d| d.key_stop())
+        .rounded(theme::r_8())
+        .flex()
+        .items_center()
+        .gap(theme::s_8())
+        .on_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
+            if !enabled || event.keystroke.modifiers.modified() {
+                return;
+            }
+            let next = match event.keystroke.key.as_str() {
+                "left" | "down" => value.saturating_sub(STEP),
+                "right" | "up" => (value + STEP).min(SIDEBAR_PEEK_MAX_MS),
+                "pagedown" => value.saturating_sub(STEP * 5),
+                "pageup" => (value + STEP * 5).min(SIDEBAR_PEEK_MAX_MS),
+                "home" => 0,
+                "end" => SIDEBAR_PEEK_MAX_MS,
+                _ => return,
+            };
+            cx.stop_propagation();
+            save(next, cx);
+        })
+        .child(track)
+        .child(
+            div()
+                .w(theme::scaled_px(56.))
+                .text_right()
+                .child(t!("settings.sidebar_peek_delay_value", ms = value).into_owned()),
+        );
+    card(
+        Icon::Sidebar,
+        label,
+        None,
+        needs(enabled, control.into_any_element()),
     )
 }
 

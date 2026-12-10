@@ -1,6 +1,6 @@
 # Arke fork
 
-A fork of [Koimsurai/Arke](https://github.com/Koimsurai/Arke), a Windows file manager. Based on Arke 0.12.2. [Русский](README.ru.md)
+A fork of [Koimsurai/Arke](https://github.com/Koimsurai/Arke), a Windows file manager. Based on Arke 0.12.3. [Русский](README.ru.md)
 
 ## What's different
 
@@ -11,3 +11,5 @@ A fork of [Koimsurai/Arke](https://github.com/Koimsurai/Arke), a Windows file ma
 - **Windows integration** restores Ctrl+H, adds Ctrl+Alt+B for previews and can prompt for UAC when opening a protected folder.
 
 [Upstream documentation](https://github.com/Koimsurai/Arke#readme) · [AGPL-3.0 license](LICENSE)
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

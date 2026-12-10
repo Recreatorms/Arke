@@ -99,6 +99,7 @@ pub(crate) struct Machine {
 /// Shared things that start this copy's exe (and not another copy's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ours {
+    pub(crate) archive_handler: bool,
     /// The folder handler (folder verbs or Win+E).
     pub(crate) folder_handler: bool,
     /// The Start menu shortcut, or there is none.
@@ -134,6 +135,7 @@ impl Machine {
         Some(Self {
             others: other_copies(&exe),
             ours: Ours {
+                archive_handler: !sandbox && crate::platform::windows::archive_associations::registered_for(&exe),
                 folder_handler: crate::platform::windows::folder_handler::handled_by_this_exe(),
                 start_menu: start_menu_ours,
                 startup: startup_ours,
@@ -265,6 +267,7 @@ pub(crate) enum Step {
     DeleteShortcut(Shortcut, PathBuf),
     ForgetPasswords,
     ClearJumpList,
+    RemoveArchiveAssociation,
     /// `%LOCALAPPDATA%\Arke`: rebuilt by Arke, nothing of the user's.
     DeleteData(PathBuf),
     /// `%APPDATA%\Arke`: settings, workspaces, trusted host keys.
@@ -288,6 +291,9 @@ pub(crate) fn plan(m: &Machine, keep_settings: bool) -> Vec<Step> {
     }
     let arke = |base: &PathBuf| base.join("Arke");
     let mut steps = vec![Step::QuitArke];
+    if m.ours.archive_handler {
+        steps.push(Step::RemoveArchiveAssociation);
+    }
     if m.service {
         steps.push(Step::RemoveService);
     }
@@ -336,6 +342,9 @@ pub(crate) fn plan(m: &Machine, keep_settings: bool) -> Vec<Step> {
 /// [`plan`] while `other` (another copy of Arke) stays: only this copy and what points at it go.
 fn plan_with_other_copy(m: &Machine, other: &Path) -> Vec<Step> {
     let mut steps = vec![Step::QuitArke, Step::KeepShared(other.to_path_buf())];
+    if m.ours.archive_handler {
+        steps.push(Step::RemoveArchiveAssociation);
+    }
     if m.ours.folder_handler {
         // Folders go back to File Explorer, so the shared setting reads off; the other copy can
         // turn it on again for itself.
@@ -521,6 +530,7 @@ pub(crate) fn label(step: &Step) -> String {
         Step::DeleteShortcut(Shortcut::Startup, _) => t!("uninstall.step_startup"),
         Step::ForgetPasswords => t!("uninstall.step_passwords"),
         Step::ClearJumpList => t!("uninstall.step_jump_list"),
+        Step::RemoveArchiveAssociation => t!("uninstall.step_archive_association"),
         Step::DeleteData(p) => t!("uninstall.step_data", path = path(p)),
         Step::DeleteSettings(p) => t!("uninstall.step_settings", path = path(p)),
         Step::KeepSettings(p) => t!("uninstall.step_keep_settings", path = path(p)),
@@ -606,6 +616,8 @@ fn run_step(step: &Step, exe: &Path) -> Outcome {
             Ok(n) => Outcome::Done(Some(tn!("uninstall.passwords_removed", n).into_owned())),
             Err(err) => Outcome::Failed(err.to_string()),
         },
+        Step::RemoveArchiveAssociation => crate::platform::windows::archive_associations::remove(exe)
+            .map_or_else(|error| Outcome::Failed(error.to_string()), |()| Outcome::Done(None)),
         Step::ClearJumpList => {
             crate::platform::windows::jumplist::clear(crate::platform::windows::taskbar_app_id())
                 .map_or_else(|e| Outcome::Failed(e.to_string()), |()| Outcome::Done(None))
@@ -830,6 +842,7 @@ mod tests {
             sandbox: false,
             others: Vec::new(),
             ours: Ours {
+                archive_handler: false,
                 folder_handler: true,
                 start_menu: true,
                 startup: true,
@@ -926,6 +939,7 @@ mod tests {
         // The folder handler and shortcuts that start the other copy are left alone too; an
         // installed copy leaves its files to the installer.
         m.ours = Ours {
+            archive_handler: false,
             folder_handler: false,
             start_menu: false,
             startup: false,

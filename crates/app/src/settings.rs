@@ -31,6 +31,8 @@ pub(crate) const RESTORED_WINDOWS_MAX: usize = 20;
 pub(crate) const RECENT_MAX: usize = 50;
 /// Max favorite tiles; further pins go to the list below.
 pub(crate) const FAVORITES_MAX: usize = 12;
+pub(crate) const SIDEBAR_PEEK_DEFAULT_MS: u16 = 500;
+pub(crate) const SIDEBAR_PEEK_MAX_MS: u16 = 1500;
 
 /// Where a pin ended up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,6 +205,15 @@ pub(crate) enum TabStripPlace {
     OwnRow,
     /// In the title bar; the search moves into the active pane's path box.
     TitleBar,
+}
+
+/// Where archives passed to Arke by another application open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ExternalArchiveOpen {
+    #[default]
+    Tab,
+    Window,
 }
 
 /// Layouts shared by folders and This PC. Old drive-view names keep their serialized form.
@@ -461,6 +472,7 @@ pub(crate) struct SessionTab {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SessionPage {
     ThisPc,
+    Favorites,
     Settings,
     Recycle,
 }
@@ -962,8 +974,11 @@ pub(crate) struct Settings {
     pub(crate) dark_shade: DarkShade,
     /// The sidebar is collapsed to a column of icons (Ctrl+B).
     pub(crate) sidebar_collapsed: bool,
+    /// Hide the header or toolbar button. Ctrl+B remains available.
+    pub(crate) hide_sidebar_toggle: bool,
     /// The collapsed sidebar opens over the content while the pointer rests on it (#122).
     pub(crate) sidebar_peek: bool,
+    pub(crate) sidebar_peek_delay_ms: u16,
     /// This PC's tree opens down to the current folder and scrolls to it (#241); off, the tree
     /// only opens where the user opens it (#299). Off for new installs, as in File Explorer
     /// (#416); a settings file that stores a value keeps it.
@@ -1049,6 +1064,7 @@ pub(crate) struct Settings {
     /// in the window used last instead of a window of their own. "Open in new window" still opens
     /// one. Before 0.7 `open_external_in_tab` (see [`Settings::migrate_single_window`]).
     pub(crate) single_window: bool,
+    pub(crate) external_archive_open: ExternalArchiveOpen,
     /// What back and forward move through.
     pub(crate) nav_scope: NavScope,
     /// A two-finger swipe left or right on a precision touchpad goes back or forward (#70).
@@ -1275,7 +1291,9 @@ impl Default for Settings {
             material: Material::default(),
             dark_shade: DarkShade::default(),
             sidebar_collapsed: false,
+            hide_sidebar_toggle: false,
             sidebar_peek: false,
+            sidebar_peek_delay_ms: SIDEBAR_PEEK_DEFAULT_MS,
             sidebar_follow: false,
             hide_profile_in_this_pc: false,
             collapsed_sections: Vec::new(),
@@ -1309,6 +1327,7 @@ impl Default for Settings {
             open_folders_in_arke: false,
             win_e_opens_arke: false,
             single_window: true,
+            external_archive_open: ExternalArchiveOpen::Tab,
             nav_scope: NavScope::AcrossTabs,
             swipe_nav: true,
             fast_recycle: true,

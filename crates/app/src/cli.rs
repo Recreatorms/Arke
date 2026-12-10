@@ -42,6 +42,9 @@ pub(crate) struct Args {
     /// Started by COM for the folder verbs (`-Embedding`, `platform/windows/folder_com.rs`): like
     /// `--background`, and when another Arke is resident, pass the calls on to it
     pub(crate) embedding: bool,
+    /// Started by the installer (`--from-setup`, or an update's `--after-update 0`): starts again
+    /// through the desktop shell (#414)
+    pub(crate) from_setup: bool,
 }
 
 pub(crate) fn parse_args() -> Args {
@@ -74,6 +77,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
         new_window: false,
         search: None,
         embedding: false,
+        from_setup: false,
     };
     while let Some(arg) = it.next() {
         match arg.to_str() {
@@ -93,6 +97,16 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
                 args.new_window = true;
                 args.path = it.next().map(PathBuf::from);
                 break;
+            }
+            Some("--open-archive") => {
+                args.path = it.next().map(|arg| {
+                    let path = path_arg(&arg);
+                    if crate::archive_browser::kind(&path).is_some() {
+                        crate::archive_browser::root(&path)
+                    } else {
+                        path
+                    }
+                });
             }
             Some("--no-resident") => args.resident = false,
             Some("--quit") => args.quit = true,
@@ -114,10 +128,13 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
             // Started again without RedirectionGuard (`platform/src/windows/redirection_guard.rs`):
             // nothing to do.
             Some(platform::sys::RELAUNCHED_ARG) => {}
+            Some(platform::sys::FROM_SETUP_ARG) => args.from_setup = true,
             // Just updated: the old process's pid follows (already waited for at the start of
-            // app_main).
+            // app_main); 0 from the installer, which started this copy.
             Some(update::AFTER_UPDATE_ARG) => {
-                let _ = it.next();
+                if it.next().is_some_and(|pid| pid == "0") {
+                    args.from_setup = true;
+                }
                 update::mark_just_updated();
             }
             Some(flag) if platform::takeover::is_server_start_arg(flag) => args.embedding = true,
@@ -191,6 +208,17 @@ mod arg_tests {
         parse_args_from(args.iter().map(std::ffi::OsString::from))
     }
 
+    #[test]
+    #[allow(non_snake_case)]
+    fn TestParseArchiveAssociation() {
+        let path = r"C:\Downloads\Project backup.zip";
+        let args = parse(&["--open-archive", path]);
+        let root = crate::archive_browser::root(std::path::Path::new(path));
+        assert_eq!(args.path, Some(root));
+        assert!(args.resident);
+        assert!(!args.new_window);
+    }
+
     /// A folder whose name has a lone surrogate (valid on NTFS, not valid Unicode) no longer
     /// panics at startup: the flags are still read, the folder keeps its exact name.
     #[cfg(windows)]
@@ -231,6 +259,24 @@ mod arg_tests {
         let args = parse(&[RELAUNCHED_ARG, r"D:\work", "--new-window"]);
         assert_eq!(args.path, Some(PathBuf::from(r"D:\work")));
         assert!(args.new_window);
+    }
+
+    /// #414: an Arke the installer started knows it, from `--from-setup` or an update's pid 0; one
+    /// the old Arke started after updating itself (its pid) doesn't.
+    #[test]
+    fn a_start_by_the_installer_is_told() {
+        use crate::platform::sys::FROM_SETUP_ARG;
+        for setup in [
+            &[FROM_SETUP_ARG][..],
+            &["--after-update", "0"],
+            &[FROM_SETUP_ARG, "--background"],
+        ] {
+            let args = parse(setup);
+            assert!(args.from_setup && args.path.is_none(), "{setup:?}");
+        }
+        assert!(!parse(&["--after-update", "4242"]).from_setup);
+        assert!(!parse(&["--background"]).from_setup);
+        assert!(!parse(&[]).from_setup);
     }
 
     #[test]

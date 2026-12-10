@@ -369,8 +369,10 @@ impl Sidebar {
             // F6 lands here when the current folder's own row isn't shown.
             self.keys.note_ancestor(path.components().count(), &key);
         }
+        let favorite_root = favorite && depth == 0;
         let row = div()
                 .id(key.clone())
+                .group(key.clone())
                 .a11y_lazy(gpui::Role::TreeItem, || label.clone())
                 .debug_selector(|| format!("sidebar {label}"))
                 // Nesting level, from 0 as AccessKit counts it (UI Automation gets it plus one);
@@ -390,14 +392,12 @@ impl Sidebar {
                 .pr(self.row_padding())
                 .rounded(theme::r_8())
                 .cursor_pointer()
-                // Current location: neutral wash, drawn by the row once its highlight has
-                // travelled here (#605).
                 .when(here, |d| {
                     let glide = &self.places_glide;
-                    d.when(!glide.moving(), |d| d.bg(theme::selection()))
-                        .child(glide.mark(row_look()))
+                    d.when(!glide.moving(), |d| d.child(super::place_layer()))
+                        .child(glide.mark(super::place_look()))
                 })
-                .when(!here, |d| d.hover(|s| s.bg(theme::wash())))
+                .when(!here, |d| super::nav_hover(d, key.clone()))
                 .child(if let Some(letter) = compact_letter {
                     div().flex_none().w(theme::icon()).h(theme::h_row_side()).flex().items_center().justify_center().text_size(theme::fs_12()).child(format!("{letter}:")).into_any_element()
                 } else { match icon {
@@ -406,7 +406,7 @@ impl Sidebar {
                 } })
                 .when(progress > 0. || renaming.is_some(), |d| d.child(match renaming {
                     Some(input) => crate::place_names::rename_box(input),
-                    None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space)).into_any_element(),
+                    None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space, favorite_root)).into_any_element(),
                 }))
                 .when(progress > 0., |d| d.child(div().opacity(progress).child(Self::tree_chevron(
                     Rc::clone(&shared),
@@ -1263,7 +1263,8 @@ impl Sidebar {
 /// starts at the label's left edge and fits inside the row (its height matches the other rows):
 /// a compact row is too short for a full line, the gap and the bar, so its line is tighter, or
 /// the bar of the last drive hung out of the places and was cut off (#673).
-fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
+fn tree_label(label: String, space: Option<DriveSpace>, favorite_root: bool) -> impl IntoElement {
+    let inset = if favorite_root { gpui::px(0.) } else { theme::s_4() };
     let Some(space) = space else {
         // Most rows are folders: one text box, as before. A drive keeps its letter in view.
         if crate::place_names::letter_suffix(&label).is_none() {
@@ -1271,13 +1272,13 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .pl(theme::s_4())
+                .pl(inset)
                 .child(label);
         }
         return div()
             .flex_1()
             .min_w_0()
-            .pl(theme::s_4())
+            .pl(inset)
             .flex()
             .child(crate::place_names::drive_name(label));
     };
@@ -1320,15 +1321,6 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
                         .bg(theme::usage_fill(space.used)),
                 ),
         )
-}
-
-/// How the current folder's row looks in the tree: the neutral selection.
-fn row_look() -> crate::motion::Look {
-    crate::motion::Look {
-        fill: theme::selection(),
-        line: None,
-        radius: theme::r_8(),
-    }
 }
 
 #[cfg(test)]

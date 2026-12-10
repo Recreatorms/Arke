@@ -9,11 +9,12 @@ use arke_core::{Entry, SearchHit, Selection};
 use gpui::{Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
 use super::{
-    AppEvent, Escape, Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext,
-    ExtendPageDown, ExtendPageUp, ExtendPrev, ExtendRight, GoUp, MoveLeft, MoveRight, OpenInNewTab,
-    OpenInSplit, OpenLocation, OpenSelected, SelectAll, SelectFirst, SelectLast, SelectNext,
-    SelectPageDown, SelectPageUp, SelectPrev, ShowProperties, SpacePreview, Step, ToggleCursor,
-    ViewColumns, ViewDetails, ViewMode, preview, spawn_thread,
+    AppEvent, CursorFirst, CursorLast, CursorLeft, CursorNext, CursorPrev, CursorRight, Escape,
+    Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext, ExtendPageDown,
+    ExtendPageUp, ExtendPrev, ExtendRight, GoUp, MoveLeft, MoveRight, OpenInNewTab, OpenInSplit,
+    OpenLocation, OpenSelected, SelectAll, SelectFirst, SelectLast, SelectNext, SelectPageDown,
+    SelectPageUp, SelectPrev, ShowProperties, SpacePreview, Step, ToggleCursor, ViewColumns,
+    ViewDetails, ViewMode, preview, spawn_thread,
 };
 use crate::press_guard::is_double_click;
 use crate::settings::Density;
@@ -430,6 +431,67 @@ impl Explorer {
         self.extend_index(self.target(Step::Last, w), cx);
     }
 
+    /// Ctrl+arrows, Ctrl+Home and Ctrl+End: the cursor goes where the plain key would take it, and
+    /// what is selected stays as it is (D#1160). The item under the cursor is told to a screen
+    /// reader as the focused one, and as selected or not.
+    pub(super) fn cursor_step(&mut self, step: Step, w: &Window, cx: &mut Context<Self>) {
+        // Left and Right go sideways only where items sit side by side.
+        if matches!(step, Step::Left | Step::Right) && !(self.grid_active() || self.photos_active())
+        {
+            return;
+        }
+        if self.search_cursor_move(step, w, cx) {
+            return;
+        }
+        self.move_cursor_to(self.target(step, w), cx);
+    }
+
+    /// Puts the cursor on item `ix` without touching the selection.
+    pub(super) fn move_cursor_to(&mut self, ix: usize, cx: &mut Context<Self>) {
+        // While renaming, arrow keys belong to the input.
+        if self.renaming.is_some() {
+            return;
+        }
+        let len = self.list_len();
+        if len == 0 {
+            return;
+        }
+        let ix = ix.min(len - 1);
+        if self.search.mode {
+            self.search_move_cursor(ix);
+            let row = self.search_row_of(ix);
+            self.search
+                .scroll
+                .scroll_to_item(row, ScrollStrategy::Nearest);
+        } else if let Some(view) = self.view() {
+            self.reveal_item(ix);
+            self.selection.move_cursor(&view, ix);
+            self.cursor = Some(ix);
+            self.scroll_to_cursor = None;
+            self.scroll_to_index(ix, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn cursor_prev(&mut self, _: &CursorPrev, w: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_step(self.vertical_step(Step::Prev), w, cx);
+    }
+    pub(super) fn cursor_next(&mut self, _: &CursorNext, w: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_step(self.vertical_step(Step::Next), w, cx);
+    }
+    pub(super) fn cursor_left(&mut self, _: &CursorLeft, w: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_step(Step::Left, w, cx);
+    }
+    pub(super) fn cursor_right(&mut self, _: &CursorRight, w: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_step(Step::Right, w, cx);
+    }
+    pub(super) fn cursor_first(&mut self, _: &CursorFirst, w: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_step(Step::First, w, cx);
+    }
+    pub(super) fn cursor_last(&mut self, _: &CursorLast, w: &mut Window, cx: &mut Context<Self>) {
+        self.cursor_step(Step::Last, w, cx);
+    }
+
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         if self.search.mode {
             self.search_select_all();
@@ -540,7 +602,8 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if let Some(ix) = self.current_cursor()
-            && let Some((path, true)) = self.path_at(ix)
+            && let Some((path, is_dir)) = self.path_at(ix)
+            && let Some(path) = crate::archive_browser::folder_target(path, is_dir)
         {
             cx.emit(ExplorerEvent::OpenInNewTab {
                 path,
@@ -557,7 +620,8 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if let Some(ix) = self.current_cursor()
-            && let Some((path, true)) = self.path_at(ix)
+            && let Some((path, is_dir)) = self.path_at(ix)
+            && let Some(path) = crate::archive_browser::folder_target(path, is_dir)
         {
             cx.emit(ExplorerEvent::OpenInSplit { path });
         }
@@ -635,30 +699,21 @@ impl Explorer {
     pub(super) fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
-        if let Some(kind) = crate::archive_browser::kind(&path) {
-            if self.keeps_folder() {
-                cx.emit(ExplorerEvent::OpenInNewTab {
-                    path,
-                    activate: true,
-                });
-                return;
-            }
-            let title = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-                .into();
-            let browser = crate::archive_browser::Browser::open(
-                path,
-                kind,
-                self.services.fs.clone(),
-                self.services.shell.clone(),
-                self.list_focus.clone(),
+        if crate::archive_browser::Location::parse(&path).is_some() {
+            self.archive_members(
+                vec![(path, false)],
+                crate::archive_browser::Action::Open,
+                None,
                 cx,
             );
-            self.archive_view = Some((title, browser));
-            cx.notify();
+            return;
+        }
+        if crate::archive_browser::kind(&path).is_some() {
+            self.navigate(
+                crate::archive_browser::root(&path),
+                arke_core::NavKind::New,
+                cx,
+            );
             return;
         }
         let shell = Arc::clone(&self.services.shell);
@@ -672,7 +727,15 @@ impl Explorer {
                 let _ = tx.send(AppEvent::OpenFolder(target));
                 return;
             }
-            if shell.opens_with_arke(&path) {
+            let started = std::time::Instant::now();
+            let arke = shell.opens_with_arke(&path);
+            // The program's name is read before the file is handed over: in a slow open
+            // (#1059) the log tells this step from the next ones (`Shell::open`).
+            let checked = started.elapsed();
+            if checked.as_millis() >= 100 {
+                log::info!("open {}: program checked in {checked:?}", path.display());
+            }
+            if arke {
                 log::info!("{} opens with Arke: not handed to Windows", path.display());
                 let error = crate::shell::ShellError::OpensWithArke;
                 let _ = tx.send(AppEvent::OpenFailed { path, error });
@@ -693,6 +756,12 @@ impl Explorer {
         mut paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        if self.in_archive() {
+            if let Some(path) = paths.into_iter().next() {
+                self.open_file(path, cx);
+            }
+            return;
+        }
         if paths.len() < 2 {
             if let Some(path) = paths.pop() {
                 self.open_file(path, cx);
@@ -704,12 +773,19 @@ impl Explorer {
         let (individual, files): (Vec<_>, Vec<_>) = paths
             .into_iter()
             .partition(|p| is_shortcut(p) || crate::archive_browser::kind(p).is_some());
+        let mut archive_opened = false;
         for path in individual {
-            if self.archive_view.is_some() && crate::archive_browser::kind(&path).is_some() {
-                cx.emit(ExplorerEvent::OpenInNewTab {
-                    path,
-                    activate: false,
-                });
+            if crate::archive_browser::kind(&path).is_some() {
+                let root = crate::archive_browser::root(&path);
+                if archive_opened {
+                    cx.emit(ExplorerEvent::OpenInNewTab {
+                        path: root,
+                        activate: false,
+                    });
+                } else {
+                    self.open_file(path, cx);
+                    archive_opened = true;
+                }
             } else {
                 self.open_file(path, cx);
             }

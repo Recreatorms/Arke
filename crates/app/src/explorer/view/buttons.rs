@@ -131,7 +131,6 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
                 WindowControlArea::Max => window.zoom_window(),
                 _ => window.remove_window(),
             })
-            .group(id)
             .size(theme::h_ctl())
             .flex()
             .flex_none()
@@ -140,19 +139,16 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
             .rounded(theme::r_8())
             .window_control_area(area)
             .when(!close, |d| d.hover(|s| s.bg(theme::wash_strong())))
-            .when(close, |d| d.hover(|s| s.bg(theme::danger())))
+            .when(close, |d| d.hover(|s| s.bg(theme::danger_wash(true))))
             .child(crate::caption::edge_hit(area, close, gap))
             .child(
                 svg()
                     .path(icon.path())
                     .size(theme::icon())
-                    .text_color(if close && crate::caption::close_edge_hovered() {
-                        theme::on_signal()
+                    .text_color(if close {
+                        theme::text()
                     } else {
                         theme::text_muted()
-                    })
-                    .when(close, |d| {
-                        d.group_hover(id, |s| s.text_color(theme::on_signal()))
                     }),
             )
     };

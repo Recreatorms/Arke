@@ -42,6 +42,12 @@ impl Peek {
         self.open
     }
 
+    pub(super) fn reset(&mut self) {
+        self.bump();
+        self.open = false;
+        self.held = false;
+    }
+
     /// A hover change: a pending open or close from before it drops. Returns the change's
     /// ticket, which a pending open or close checks with [`Self::is_current`].
     const fn bump(&mut self) -> u64 {
@@ -59,13 +65,9 @@ impl Peek {
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
-use crate::settings::SettingsStore;
+use crate::settings::{SIDEBAR_PEEK_MAX_MS, SettingsStore};
 use crate::theme;
 
-/// How long the pointer must rest, still, on the column before the full sidebar opens over the
-/// content. Moving restarts it and a click cancels it: someone heading for a drive or a tab gets
-/// there and clicks without the sidebar opening under the pointer.
-const PEEK_OPEN: Duration = Duration::from_millis(500);
 /// How long the pointer can be outside the open sidebar before it closes (a slip past its edge
 /// doesn't close it).
 const PEEK_CLOSE: Duration = Duration::from_millis(200);
@@ -92,9 +94,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.sidebar.update(cx, |s, cx| {
-            s.peek.bump();
-            s.peek.held = false;
-            s.peek.open = false;
+            s.peek.reset();
             cx.notify();
         });
         let collapsing = !theme::sidebar_collapsed();
@@ -138,38 +138,41 @@ impl Workspace {
         }
     }
 
-    /// Keep the rail one icon wide. Its controls occupy real space in the adjacent title row,
-    /// except when the user has put the same pair in the visible pane toolbar.
-    pub(super) fn compact_header_controls(
+    /// Puts the sidebar controls in the title row next to the sidebar in both widths.
+    /// A pair explicitly placed in the visible pane toolbar uses that toolbar instead.
+    pub(super) fn header_sidebar_controls(
         pane_nav: bool,
         ws: gpui::WeakEntity<Self>,
         cx: &App,
     ) -> Option<AnyElement> {
-        if !theme::sidebar_collapsed() {
+        if theme::sidebar_gone() {
             return None;
         }
         let pen = crate::layout::Item::EditLayout;
         let store = SettingsStore::try_global(cx)?;
         let settings = &store.read(cx).settings;
-        let show_pen = !crate::layout::is_hidden(pen, settings);
-        if pane_nav
-            && show_pen
-            && !marks::on()
-            && crate::layout::nav_item_place(pen, settings) == crate::settings::NavPlace::PaneBar
-        {
+        let visible = !crate::layout::is_hidden(pen, settings);
+        let editing = marks::on();
+        let in_pane = pane_nav
+            && crate::layout::nav_item_place(pen, settings) == crate::settings::NavPlace::PaneBar;
+        if in_pane && visible && !editing {
             return None;
         }
-        Some(
+        let show_pen = !in_pane && (visible || editing);
+        let show_toggle = !settings.hide_sidebar_toggle;
+        (show_toggle || show_pen).then(|| {
             div()
+                .debug_selector(|| "sidebar-header-controls".to_owned())
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(theme::s_4())
                 .px(theme::s_4())
-                .child(Self::sidebar_toggle())
+                .when(show_toggle, |d| d.child(Self::sidebar_toggle()))
                 .when(show_pen, |d| {
                     d.child(
                         marks::mark(div(), Mark::Item(pen))
+                            .when(!visible, |d| d.opacity(0.35))
                             .on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, _, cx| {
                                 let _ = ws.update(cx, |ws, cx| {
                                     let items = super::arrange::nav_item_menu(pen, cx);
@@ -179,8 +182,8 @@ impl Workspace {
                             .child(crate::explorer::edit_layout_button()),
                     )
                 })
-                .into_any_element(),
-        )
+                .into_any_element()
+        })
     }
 
     /// The button that collapses or expands the sidebar of window `ws`.
@@ -217,16 +220,19 @@ impl Workspace {
     /// leaving before then cancels it.
     fn rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         let ticket = self.sidebar.update(cx, |s, _| s.peek.bump());
-        if !hovered
-            || self.sidebar.read(cx).peek.open
-            || !SettingsStore::global(cx).read(cx).settings.sidebar_peek
-        {
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        if !hovered || self.sidebar.read(cx).peek.open || !settings.sidebar_peek {
             return;
         }
+        let delay = settings.sidebar_peek_delay_ms.min(SIDEBAR_PEEK_MAX_MS);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PEEK_OPEN).await;
+            cx.background_executor().timer(Duration::from_millis(u64::from(delay))).await;
             let _ = this.update(cx, |this, cx| {
-                if this.sidebar.read(cx).peek.is_current(ticket) && theme::sidebar_collapsed() {
+                let settings = &SettingsStore::global(cx).read(cx).settings;
+                if this.sidebar.read(cx).peek.is_current(ticket)
+                    && settings.sidebar_collapsed
+                    && settings.sidebar_peek
+                {
                     this.sidebar.update(cx, |s, cx| {
                         s.peek.open = true;
                         cx.notify();
@@ -333,7 +339,8 @@ impl Sidebar {
                 .flex_none()
                 .size(theme::icon())
                 .mr(theme::s_8() * progress)
-                .child(crate::brand::sidebar_mark())
+                // The colored mark's ink sits left of the center of the image box.
+                .child(div().relative().left(theme::scaled_px(1.)).child(crate::brand::sidebar_mark()))
         };
         let view = self.props.view.clone()?;
         let (can_back, can_forward, can_refresh) = view.read(cx).nav_state();
@@ -347,9 +354,8 @@ impl Sidebar {
         };
         let props = &self.props;
         let (back_tip, forward_tip) = props.nav_tips.clone();
-        // The navigation group's buttons put here (#707), in their order, each unless hidden
-        // (while the layout editor is open, the hidden ones too, faded). Whatever is in the
-        // panes' bars leaves the row the mark, the drag area and the sidebar's button.
+        // Back, Forward and Refresh stay here when assigned to the sidebar, in their saved
+        // order. The layout editor also shows hidden navigation buttons, faded.
         let editing = marks::on();
         let here: Vec<(crate::layout::Item, bool)> = SettingsStore::try_global(cx).map_or_else(
             || {
@@ -368,37 +374,18 @@ impl Sidebar {
                     .collect()
             },
         );
+        let here: Vec<_> = here
+            .into_iter()
+            .filter(|(item, _)| *item != crate::layout::Item::EditLayout)
+            .collect();
         let here = if editing { here } else { Self::fitting(here) };
         // Where the layout editor finds the group's buttons and the row (`layout/marks.rs`).
         let mark = |item| marks::mark(div(), Mark::Item(item));
         let mut buttons: Vec<AnyElement> = Vec::new();
-        // Keep the permanent controls together, including at the narrow end of the animation.
-        let compact = self.compact();
-        let pen_in_pane = !editing
-            && (!props.page_shown() || props.home_open || props.computer_open)
-            && SettingsStore::try_global(cx).is_some_and(|store| {
-                let s = &store.read(cx).settings;
-                crate::layout::nav_item_place(crate::layout::Item::EditLayout, s)
-                    == crate::settings::NavPlace::PaneBar
-                    && !crate::layout::is_hidden(crate::layout::Item::EditLayout, s)
-            });
-        let mut toggle = (!compact && !pen_in_pane).then(Workspace::sidebar_toggle);
-        let spacer = || {
-            super::drag_area_of("brand", self.workspace.clone())
-                .h_full()
-                .flex_1()
-                .min_w_0()
-                .into_any_element()
-        };
-        let grouped = toggle.is_some();
-        if !here
-            .iter()
-            .any(|(i, _)| *i == crate::layout::Item::EditLayout)
-        {
-            if let Some(button) = toggle.take() {
-                buttons.extend([spacer(), button.into_any_element()]);
-            }
-        }
+        let spacer = super::drag_area_of("brand", self.workspace.clone())
+            .h_full()
+            .flex_1()
+            .min_w_0();
         for (item, hidden) in here {
             use crate::layout::Item;
             let el = match item {
@@ -424,19 +411,9 @@ impl Sidebar {
                         nav(|e, w, cx| e.refresh(&Refresh, w, cx)),
                     ))
                     .into_any_element(),
-                _ => mark(Item::EditLayout)
-                    .on_mouse_down(MouseButton::Right, self.nav_item_menu(Item::EditLayout))
-                    .child(crate::explorer::edit_layout_button())
-                    .into_any_element(),
+                _ => continue,
             };
-            if item == Item::EditLayout {
-                if compact {
-                    continue;
-                }
-                if let Some(button) = toggle.take() {
-                    buttons.extend([spacer(), button.into_any_element()]);
-                }
-            } else if progress == 0. {
+            if progress == 0. {
                 continue;
             }
             let el = div()
@@ -460,23 +437,26 @@ impl Sidebar {
                 .flex()
                 .items_center()
                 .gap(theme::s_2())
-                // Use the very same outer and inner insets as the Home row.
-                .pl(self.rail_gutter(theme::s_12()) + self.row_padding())
                 .pr(theme::s_8() * progress)
-                .child(logo())
+                .child(
+                    super::drag_area_of("brand-mark", self.workspace.clone())
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .pl(self.rail_gutter(theme::s_12()) + self.row_padding())
+                        .child(logo()),
+                )
                 .children(buttons)
-                .when(!grouped, |d| d.child(spacer())),
+                .child(spacer),
         )
     }
 
-    /// The buttons of the sidebar's top row a narrow sidebar has room for, beside the mark and the
-    /// sidebar's own button, which they pushed out over the tabs (#985). The layout editor's goes
-    /// first (it is in the menus too), then Refresh (F5), then Forward.
+    /// Which navigation buttons fit beside the mark when the sidebar is narrow. Back takes
+    /// priority, followed by Forward and Refresh.
     fn fitting(mut here: Vec<(crate::layout::Item, bool)>) -> Vec<(crate::layout::Item, bool)> {
         use crate::layout::Item;
         let mark = theme::s_4() + theme::icon() + theme::s_8() + theme::s_2();
-        let toggle = theme::s_2() + theme::h_ctl() + theme::s_8();
-        let room = theme::sidebar_full_width() - theme::s_12() - mark - toggle;
+        let room = theme::sidebar_full_width() - theme::s_12() - mark - theme::s_8();
         let button = theme::h_ctl() + theme::s_2();
         for item in [Item::Refresh, Item::Forward, Item::Back] {
             if button * here.len() as f32 <= room {
@@ -499,7 +479,7 @@ impl Sidebar {
         if props.settings_open
             || props.whats_new_open
             || props.welcome_open
-            || ((props.recycle_open || props.home_open) && !can_back)
+            || ((props.recycle_open || props.home_open || props.favorites_open) && !can_back)
         {
             // With Settings open, or a page with nothing before it, back closes
             // the page and shows the folder under it. Home and the Recycle Bin

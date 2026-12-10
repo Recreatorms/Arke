@@ -230,7 +230,7 @@ impl Sidebar {
             .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .hover(|s| s.bg(theme::wash()))
+            .map(|d| super::sidebar::nav_hover(d, "shelf-row"))
             .child(
                 svg()
                     .path(Icon::Shelf.path())
@@ -384,7 +384,7 @@ impl Sidebar {
                 };
                 crate::a11y::item_label(name, &[folder.as_str(), state.as_str()])
             })
-            .group(group.clone())
+            .relative()
             .h(theme::h_row_side())
             .flex()
             .flex_none()
@@ -395,7 +395,7 @@ impl Sidebar {
             .pr(theme::s_4())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .hover(|s| s.bg(theme::wash()))
+            .map(|d| super::sidebar::nav_hover(d, group.clone()))
             .when(missing, |d| d.opacity(0.5))
             .child(kind_icon(item_kind(item), theme::icon()))
             .when(!compact, |d| d.child(

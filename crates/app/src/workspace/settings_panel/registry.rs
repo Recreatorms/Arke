@@ -366,7 +366,8 @@ pub(super) struct Row {
     pub(super) sub: bool,
     /// Its name (a locale key), for the resets' words.
     pub(super) title: &'static str,
-    /// More words the search finds it by, besides its name and second line.
+    /// More words the search finds it by, besides its name and second line; one that is a locale
+    /// key (`settings.…`) stands for its words in the UI language.
     pub(super) keywords: &'static [&'static str],
     pub(super) holds: Holds,
     /// Changes Windows itself (registry, shortcuts, what runs at sign-in): "Reset all" leaves it
@@ -978,7 +979,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.start",
         startup::start_location,
     )
-    .words(&["startup", "session"])
+    .words(&["startup", "session", "settings.start_words"])
     .holds(plain!(start_location, |s| label_of(
         &startup::start_options(),
         &s.start_location
@@ -991,6 +992,21 @@ pub(super) static ROWS: &[Row] = &[
     )
     .holds(on_off!(single_window)),
     // Sidebar and Home.
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 1),
+        "sidebar-expanded",
+        "settings.sidebar_expanded",
+        tabs_sidebar::sidebar_expanded,
+    )
+    .words(&["ctrl+b"])
+    .holds(plain!(sidebar_collapsed, |s| on_off(!s.sidebar_collapsed))),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 2),
+        "show-sidebar-toggle",
+        "settings.show_sidebar_toggle",
+        tabs_sidebar::show_sidebar_toggle,
+    )
+    .holds(plain!(hide_sidebar_toggle, |s| on_off(!s.hide_sidebar_toggle))),
     Row::new(
         (P::SidebarHome, G::Sidebar, 7),
         "profile-in-this-pc",
@@ -1010,6 +1026,16 @@ pub(super) static ROWS: &[Row] = &[
         tabs_sidebar::sidebar_peek,
     )
     .holds(on_off!(sidebar_peek)),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 11),
+        "sidebar-peek-delay",
+        "settings.sidebar_peek_delay",
+        tabs_sidebar::sidebar_peek_delay,
+    )
+    .holds(plain!(sidebar_peek_delay_ms, |s| t!(
+        "settings.sidebar_peek_delay_value",
+        ms = s.sidebar_peek_delay_ms.min(crate::settings::SIDEBAR_PEEK_MAX_MS)
+    ))),
     Row::new(
         (P::SidebarHome, G::Sidebar, 20),
         "sidebar-follow",
@@ -1196,6 +1222,34 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["file explorer", "default"])
     .windows()
     .holds(on_off!(open_folders_in_arke)),
+    Row::new(
+        (P::Integration, G::WindowsShell, 35),
+        "archive-associations",
+        "settings.archive_associations",
+        startup::archive_associations,
+    )
+    .words(&["zip", "7z", "rar", "tar", "default"])
+    .windows(),
+    Row::new(
+        (P::Integration, G::WindowsShell, 36),
+        "archive-policy",
+        "settings.archive_policy",
+        startup::archive_policy,
+    )
+    .words(&["zip", "7z", "rar", "tar", "all users", "policy"])
+    .windows(),
+    Row::new(
+        (P::Integration, G::WindowsShell, 37),
+        "external-archive-open",
+        "settings.external_archive_open",
+        startup::external_archive_open,
+    )
+    .words(&["zip", "archive", "tab", "window"])
+    .windows()
+    .holds(plain!(external_archive_open, |s| label_of(
+        &startup::external_archive_options(),
+        &s.external_archive_open
+    ))),
     Row::new(
         (P::Integration, G::WindowsShell, 20),
         "win-e",

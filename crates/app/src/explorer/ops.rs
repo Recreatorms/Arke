@@ -1031,6 +1031,39 @@ pub(crate) struct PropertiesAsk {
     dest: Option<PathBuf>,
 }
 
+/// How long after an operation of Arke's own changed the folder shown its watch has to report it
+/// before the folder is listed again ([`Explorer::expect_change_notice`]).
+const CHANGE_NOTICE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl Explorer {
+    /// An operation of Arke's own changed the folder shown: unless the list changes within
+    /// [`CHANGE_NOTICE_WAIT`] (its watch told of the change), the folder is listed again. On one
+    /// PC the watch told of nothing, and what Arke had just made only showed after F5 (#1130).
+    /// Where the watch works the list has changed by then, and nothing more is done.
+    fn expect_change_notice(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let (generation, version) = (model.generation, model.version);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CHANGE_NOTICE_WAIT).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(model) = this.model.as_ref() else {
+                    return;
+                };
+                if model.generation == generation && model.version == version {
+                    log::info!(
+                        "no change notice for {} after an operation there: listing it again",
+                        model.path.display()
+                    );
+                    this.reload(cx);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
 /// Folders whose changes never reach the watcher: SFTP/WebDAV servers and WSL's 9P share. After
 /// an operation of Arke's own the list is read again (local disks and SMB deliver events).
 fn sends_no_changes(path: &Path) -> bool {
@@ -1230,6 +1263,17 @@ impl Explorer {
 
     /// Puts the selected files on the clipboard, to be moved (`cut`) or copied.
     pub(super) fn put_on_clipboard(&mut self, cut: bool, cx: &mut Context<Self>) {
+        if self.in_archive() {
+            if !cut {
+                self.archive_members(
+                    self.menu_targets(),
+                    crate::archive_browser::Action::Copy,
+                    None,
+                    cx,
+                );
+            }
+            return;
+        }
         let targets = self.selected_targets();
         if targets.is_empty() {
             return;
@@ -1268,7 +1312,7 @@ impl Explorer {
         cx.notify();
     }
 
-    pub(super) fn handle_clipboard_set(
+    pub(crate) fn handle_clipboard_set(
         &mut self,
         result: Result<u32, crate::shell::ShellError>,
         cut: bool,
@@ -1342,6 +1386,9 @@ impl Explorer {
     }
 
     pub(super) fn paste_files(&mut self, _: &PasteFiles, _: &mut Window, cx: &mut Context<Self>) {
+        if self.in_archive() {
+            return;
+        }
         let Some(dest) = self.current_path().map(PathBuf::from) else {
             return;
         };
@@ -1609,6 +1656,20 @@ impl Explorer {
         let Some(dest) = self.pane.peer.clone() else {
             return;
         };
+        if self.in_archive() {
+            if !is_move
+                && crate::archive_browser::Location::parse(&dest).is_none()
+                && !arke_core::remote::is_remote(&dest)
+            {
+                self.archive_members(
+                    self.menu_targets(),
+                    crate::archive_browser::Action::Extract,
+                    Some(dest),
+                    cx,
+                );
+            }
+            return;
+        }
         let sources: Vec<PathBuf> = self
             .selected_targets()
             .into_iter()
@@ -2221,10 +2282,9 @@ impl Explorer {
         }
     }
 
-    /// Multi-item rename like Explorer: the typed name minus extension becomes the stem, and items
-    /// are
-    /// renamed in display order to "name (1)", "name (2)", ... keeping their own extensions.
-    /// Runs as one operation with a single undo.
+    /// Multi-item rename like Explorer: the typed name minus extension becomes the stem, and the
+    /// items keep their own extensions, named as [`batch_names`] says in display order. Runs as
+    /// one operation with a single undo.
     fn commit_batch_rename(
         &mut self,
         dir: &Path,
@@ -2244,18 +2304,24 @@ impl Explorer {
         } else {
             typed.to_owned()
         };
-        let items: Vec<(PathBuf, String)> = renaming
+        let picked: Vec<(&Arc<str>, String)> = renaming
             .batch
             .iter()
-            .enumerate()
-            .filter_map(|(ix, name)| {
+            .filter_map(|name| {
                 let entry = view.iter().find(|e| e.name == *name)?;
                 let ext = (!entry.is_dir_like())
                     .then(|| Path::new(&**name).extension())
                     .flatten()
                     .map_or_default(|e| format!(".{}", e.to_string_lossy()));
-                let new_name = format!("{stem} ({}){ext}", ix + 1);
-                (new_name != arke_core::tree::leaf(name)).then(|| (dir.join(&**name), new_name))
+                Some((name, ext))
+            })
+            .collect();
+        let exts: Vec<&str> = picked.iter().map(|(_, ext)| ext.as_str()).collect();
+        let items: Vec<(PathBuf, String)> = picked
+            .iter()
+            .zip(batch_names(&stem, &exts))
+            .filter_map(|((name, _), new_name)| {
+                (new_name != arke_core::tree::leaf(name)).then(|| (dir.join(&***name), new_name))
             })
             .collect();
         if items.is_empty() {
@@ -2937,6 +3003,9 @@ impl Explorer {
     }
 
     pub(crate) fn run_op(&mut self, op: FileOp, follow: OpFollowUp, cx: &mut Context<Self>) {
+        if self.in_archive() {
+            return;
+        }
         let env = self.job_env(false, cx);
         let tx = self.events_tx.clone();
         self.running.start();
@@ -3095,6 +3164,8 @@ impl Explorer {
         // operation changed.
         if self.current_path().is_some_and(sends_no_changes) {
             self.reload(cx);
+        } else if follow.dest.is_some() && here && matches!(result, Ok(OpOutcome::Done)) {
+            self.expect_change_notice(cx);
         }
         if let Some(other) = follow
             .touched
@@ -3246,9 +3317,57 @@ fn undo_subject(undo: &Undo) -> Option<(String, usize)> {
     Some((first, undo.len()))
 }
 
+/// The names a rename of several items gives them, for `stem` and their extensions (with the
+/// dot; none for a folder), as File Explorer names them (#1173): all `stem` when no two share an
+/// extension, since they can't clash; else every one numbered, from 1 within each extension.
+/// Extensions are told apart as the file system does, ignoring case; folders and files without
+/// one are together, as their names would clash.
+fn batch_names(stem: &str, exts: &[&str]) -> Vec<String> {
+    let keys: Vec<String> = exts.iter().map(|ext| ext.to_lowercase()).collect();
+    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for key in &keys {
+        *counts.entry(key).or_default() += 1;
+    }
+    let numbered = counts.values().any(|&n| n > 1);
+    let mut taken: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    exts.iter()
+        .zip(&keys)
+        .map(|(ext, key)| {
+            if !numbered {
+                return format!("{stem}{ext}");
+            }
+            let n = taken.entry(key).or_default();
+            *n += 1;
+            format!("{stem} ({n}){ext}")
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Checked against File Explorer on Windows 11 (#1173): a.txt, b.docx and c.png renamed to
+    /// "x" become x.txt, x.docx and x.png; a.txt, b.docx, c.txt and d.png become x (1).txt,
+    /// x (1).docx, x (2).txt and x (1).png.
+    #[test]
+    fn several_items_are_named_as_file_explorer_names_them() {
+        assert_eq!(
+            batch_names("x", &[".txt", ".docx", ".png"]),
+            ["x.txt", "x.docx", "x.png"]
+        );
+        assert_eq!(
+            batch_names("x", &[".txt", ".docx", ".txt", ".png"]),
+            ["x (1).txt", "x (1).docx", "x (2).txt", "x (1).png"]
+        );
+        // The same extension in another case, and a folder with a file without one, would clash.
+        assert_eq!(
+            batch_names("x", &[".TXT", ".txt"]),
+            ["x (1).TXT", "x (2).txt"]
+        );
+        assert_eq!(batch_names("x", &["", ""]), ["x (1)", "x (2)"]);
+        assert_eq!(batch_names("x", &["", ".jpg"]), ["x", "x.jpg"]);
+    }
 
     #[test]
     fn the_recycle_bin_is_asked_about_once_per_drive() {

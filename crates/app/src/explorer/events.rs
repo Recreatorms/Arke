@@ -448,9 +448,23 @@ impl Explorer {
         kind: FailKind,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if kind == FailKind::AccessDenied
+            && self.pending.as_ref().is_some_and(|p| {
+                !p.tried_admin
+                    && (p.explicit_open
+                        || matches!(
+                            p.kind,
+                            NavKind::Back | NavKind::Forward | NavKind::Jump { .. }
+                        ))
+            })
+            && self.services.shell.can_elevate(std::slice::from_ref(&path))
+        {
+            self.launch_admin_folder(path, cx);
+            return;
+        }
         self.refresh_failed();
         let failed_nav = self.pending.take();
-        let explicit_open = failed_nav.as_ref().is_some_and(|p| p.explicit_open);
         let restore = failed_nav
             .as_ref()
             .is_some_and(|p| p.kind != NavKind::Refresh);
@@ -497,9 +511,6 @@ impl Explorer {
         if restore && let Some(back) = self.current_path().map(Path::to_path_buf) {
             self.navigate(back, NavKind::Refresh, cx);
         }
-        if explicit_open && matches!(self.error_action, Some(ErrorAction::OpenAdmin(_))) {
-            self.launch_admin_folder(path.clone(), cx);
-        }
         // Server unreachable: reopen automatically when it comes back (e.g. VPN connects).
         if offline {
             self.schedule_auto_retry(path, cx);
@@ -518,15 +529,15 @@ impl Explorer {
         }
         self.show_loading = false;
         self.loading_task = None;
-        let open_archive =
-            kind != NavKind::Refresh && crate::archive_browser::kind(&path).is_some();
+        if kind != NavKind::Refresh && crate::archive_browser::kind(&path).is_some() {
+            self.navigate(crate::archive_browser::root(&path), kind, cx);
+            return;
+        }
         // A refresh of a folder that has since become a file only shows the folder around it.
         let kind = if kind == NavKind::Refresh {
             NavKind::New
         } else {
-            if !open_archive {
-                self.open_file(path.clone(), cx);
-            }
+            self.open_file(path.clone(), cx);
             kind
         };
         match (arke_core::path::parent(&path), path.file_name()) {
@@ -540,9 +551,6 @@ impl Explorer {
                     self.navigate(back, NavKind::Refresh, cx);
                 }
             }
-        }
-        if open_archive {
-            self.open_file(path, cx);
         }
         cx.notify();
     }

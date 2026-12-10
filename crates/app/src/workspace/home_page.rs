@@ -1,6 +1,7 @@
 //! Home page. Opened from the top of the sidebar and replaces the panes, like the Recycle Bin page.
 //! The page itself is in `home.rs`; this handles open/close, the top bar, and yielding on navigation.
 
+use arke_core::NavPage;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px,
 };
@@ -18,7 +19,7 @@ use crate::settings::SettingsStore;
 use crate::theme;
 
 pub(super) struct HomeView {
-    pub(super) computer: bool,
+    pub(super) location: NavPage,
     view: Entity<HomePage>,
     /// Tab that owns the page.
     pub(super) owner: super::pages::Owner,
@@ -27,8 +28,12 @@ pub(super) struct HomeView {
 
 /// The favorites as the sidebar's tiles show them: same list and order, a name of its own first
 /// (#259), otherwise the place's (mapped drives keep their custom name) or the folder's; same icons.
-fn sidebar_favorites(places: &[crate::shell::Place], cx: &mut App) -> Vec<Favorite> {
-    super::sidebar::favorite_tiles(places, cx)
+fn sidebar_favorites(places: &[crate::shell::Place], location: NavPage, cx: &mut App) -> Vec<Favorite> {
+    match location {
+        NavPage::Favorites => super::sidebar::all_favorite_folders(places, cx),
+        NavPage::Home => super::sidebar::favorite_tiles(places, cx),
+        NavPage::ThisPc | NavPage::RecycleBin => Vec::new(),
+    }
 }
 
 /// The Home row at the top of the sidebar.
@@ -83,10 +88,9 @@ impl super::sidebar::Sidebar {
             .gap(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .when(open, |d| d.bg(theme::selection()).text_color(theme::text()))
+            .when(open, |d| d.text_color(theme::text()).child(super::sidebar::here_layer()))
             .when(!open, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                super::sidebar::nav_hover(d.text_color(theme::text_muted()), "open-home")
             })
             .child(crate::assets::tinted(Icon::KfHome, theme::icon(), theme::text()))
             .when(self.label_opacity.get() > 0., |d| d.child(div().flex_1().min_w_0().truncate().opacity(self.label_opacity.get()).child(t!("home.title").into_owned())))
@@ -127,7 +131,11 @@ impl Workspace {
     }
 
     pub(super) fn computer_open(&self) -> bool {
-        self.home_here().is_some_and(|p| p.computer)
+        self.home_here().is_some_and(|p| p.location == NavPage::ThisPc)
+    }
+
+    pub(super) fn favorites_open(&self) -> bool {
+        self.home_here().is_some_and(|p| p.location == NavPage::Favorites)
     }
 
     pub(super) fn home_disabled(cx: &App) -> bool {
@@ -255,11 +263,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let computer = Self::home_disabled(cx);
+        let location = if Self::home_disabled(cx) { NavPage::ThisPc } else { NavPage::Home };
         let existing = self
             .home_here()
-            .filter(|p| p.computer == computer)
-            .or_else(|| self.pages.homes.iter().find(|p| p.computer == computer))
+            .filter(|p| p.location == location)
+            .or_else(|| self.pages.homes.iter().find(|p| p.location == location))
             .map(|p| p.owner.clone());
         if self.go_to_page(existing.as_ref(), window, cx) {
             return;
@@ -286,12 +294,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !new_tab
-            && !start
-            && self
-                .home_here()
-                .is_some_and(|page| page.computer == computer)
-        {
+        let location = if computer { NavPage::ThisPc } else { NavPage::Home };
+        self.open_browser_location(location, new_tab, start, window, cx);
+    }
+
+    pub(super) fn open_favorites(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_browser_location(NavPage::Favorites, new_tab, new_tab, window, cx);
+    }
+
+    fn open_browser_location(
+        &mut self,
+        location: NavPage,
+        new_tab: bool,
+        start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !new_tab && !start && self.home_here().is_some_and(|page| page.location == location) {
             return;
         }
         if new_tab {
@@ -299,13 +318,8 @@ impl Workspace {
         } else {
             self.clear_pages_here();
         }
-        self.show_browser_page(computer, new_tab, window, cx);
+        self.show_browser_page(location, new_tab, window, cx);
         let view = self.active_view().clone();
-        let location = if computer {
-            arke_core::NavPage::ThisPc
-        } else {
-            arke_core::NavPage::Home
-        };
         if view.update(cx, |e, _| e.enter_page(location, start)) {
             self.note_navigation(view.entity_id(), cx);
         }
@@ -324,7 +338,7 @@ impl Workspace {
     /// history is the caller's: this only draws the page.
     pub(super) fn show_browser_page(
         &mut self,
-        computer: bool,
+        location: NavPage,
         new_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -335,11 +349,10 @@ impl Workspace {
             .settings
             .net_places
             .clone();
-        let favorites = sidebar_favorites(&places, cx);
+        let favorites = sidebar_favorites(&places, location, cx);
         let under = crate::spring::Target::Explorer(self.active_view().downgrade());
         let view = cx.new(|cx| {
-            let mut page = HomePage::new(&self.services, places, favorites, shares, window, cx);
-            page.computer = computer;
+            let mut page = HomePage::new(&self.services, location, places, favorites, shares, window, cx);
             page.set_drop_tab(under);
             page
         });
@@ -348,7 +361,7 @@ impl Workspace {
         // One page per tab: a page this tab already has is replaced.
         self.pages.homes.retain(|p| p.owner.view != owner.view);
         self.pages.homes.push(HomeView {
-            computer,
+            location,
             view,
             owner,
             _events: events,
@@ -527,8 +540,8 @@ impl Workspace {
     /// Also follows drive changes of the one shown (the others catch up when their tab shows).
     pub(super) fn home_follow_navigation(&mut self, cx: &mut App) {
         if Self::home_disabled(cx) {
-            for page in self.pages.homes.iter_mut().filter(|p| !p.computer) {
-                page.computer = true;
+            for page in self.pages.homes.iter_mut().filter(|p| p.location == NavPage::Home) {
+                page.location = NavPage::ThisPc;
                 page.view.update(cx, |home, cx| {
                     home.computer = true;
                     cx.notify();
@@ -571,7 +584,7 @@ impl Workspace {
             .place_rename
             .as_ref()
             .map(|r| (r.path.clone(), r.input.clone()));
-        let favorites = sidebar_favorites(&places, cx);
+        let favorites = sidebar_favorites(&places, page.location, cx);
         // This runs on every frame Home is shown: the settings are lent, not copied.
         page.view.update(cx, |home, cx| {
             let settings = &SettingsStore::global(cx).read(cx).settings;
@@ -596,7 +609,7 @@ impl Workspace {
             return;
         };
         let places = Arc::clone(&self.active_view().read(cx).places);
-        let favorites = sidebar_favorites(&places, cx);
+        let favorites = sidebar_favorites(&places, page.location, cx);
         let images = self.home_favorite_images(&favorites, window.scale_factor(), cx);
         page.view
             .update(cx, |home, cx| home.set_favorite_images(images, cx));
@@ -610,7 +623,8 @@ impl Workspace {
     ) -> HashMap<PathBuf, Arc<gpui::RenderImage>> {
         use crate::media::MediaKey;
         if favorites.is_empty()
-            || super::sidebar::section_hidden(crate::settings::SidebarSection::Favorites, cx)
+            || (!self.favorites_open()
+                && super::sidebar::section_hidden(crate::settings::SidebarSection::Favorites, cx))
         {
             return HashMap::new();
         }
@@ -684,21 +698,15 @@ impl Workspace {
             .filter(|_| in_title)
             .map(IntoElement::into_any_element);
         let path_row = view.update(cx, |e, cx| {
-            e.render_home_path_row(focus, in_row, page.computer, window, cx)
+            e.render_home_path_row(focus, in_row, page.location == NavPage::ThisPc, window, cx)
         });
+        // The pane's notices, which Home covers: one about a drive ejected from its card, a
+        // favorite taken off, or anything else done from here shows on Home too.
+        let toasts = view.update(cx, |e, cx| e.render_toast_stack(cx));
         let top_bar = (!in_title).then(|| {
             let middle = Self::page_title_middle(
-                if page.computer {
-                    t!("sidebar.this_pc")
-                } else {
-                    t!("home.title")
-                }
-                .into_owned(),
-                if page.computer {
-                    Icon::Drive
-                } else {
-                    Icon::KfHome
-                },
+                super::sidebar::location_name(&arke_core::Location::Page(page.location)),
+                self.page_icon(page.owner.view).unwrap_or(Icon::KfHome),
                 search.map(IntoElement::into_any_element),
                 ["home-drag", "home-drag-end"],
                 &cx.entity().downgrade(),
@@ -713,7 +721,7 @@ impl Workspace {
                 .gap(theme::s_2())
                 .pr(theme::s_8())
                 .children(Self::page_lead(cx))
-                .children(Self::compact_header_controls(
+                .children(Self::header_sidebar_controls(
                     true,
                     cx.entity().downgrade(),
                     cx,
@@ -752,14 +760,15 @@ impl Workspace {
                                 .flex_1()
                                 .min_h_0()
                                 .child(page.view.clone())
-                                .when(page.computer, |d| {
+                                .when(page.location == NavPage::ThisPc, |d| {
                                     d.debug_selector(|| "pc-drive-surface".to_owned()).child(
                                         view.update(cx, |_, cx| {
                                             crate::explorer::Explorer::render_zoom_capture(cx)
                                         }),
                                     )
                                 }),
-                        ),
+                        )
+                        .children(toasts),
                 )
                 .into_any_element(),
         )

@@ -34,8 +34,7 @@ pub(crate) struct MovedTab {
     /// The name a pinned tab was given.
     name: Option<String>,
     synced: bool,
-    home: bool,
-    computer: bool,
+    browser_page: Option<arke_core::NavPage>,
 }
 
 impl MovedTab {
@@ -359,8 +358,7 @@ impl Workspace {
             pinned: tab.pinned,
             name: tab.name.clone().filter(|_| tab.pinned),
             synced: tab.synced && panes.len() > 1,
-            home: self.tab_has_home(ix),
-            computer: self.tab_page(ix) == Some(crate::settings::SessionPage::ThisPc),
+            browser_page: self.pages.homes.iter().find(|p| self.tab_of(&p.owner) == Some(ix)).map(|p| p.location),
             panes,
         })
     }
@@ -439,22 +437,11 @@ impl Workspace {
         tab.ratio = moved.ratio.clamp(0.2, 0.8);
         tab.synced = moved.synced && tab.is_split();
         self.active = ix;
-        if moved.home {
+        if let Some(page) = moved.browser_page {
             // Its history already holds the page as the place it was left from.
-            self.active_view().update(cx, |e, _| {
-                e.set_page(Some(if moved.computer {
-                    arke_core::NavPage::ThisPc
-                } else {
-                    arke_core::NavPage::Home
-                }))
-            });
-            self.open_browser_page(
-                moved.computer || Self::home_disabled(cx),
-                false,
-                false,
-                window,
-                cx,
-            );
+            let view = self.active_view().clone();
+            view.update(cx, |e, _| e.set_page(Some(page)));
+            self.show_history_page(&view, page, window, cx);
         }
         self.focus_active(window, cx);
         cx.notify();

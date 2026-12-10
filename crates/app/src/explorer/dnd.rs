@@ -254,6 +254,7 @@ pub(crate) struct Dragged {
 /// window.
 pub(crate) struct PendingDragOut {
     pub(crate) paths: Vec<PathBuf>,
+    pub(crate) archive: Option<Arc<crate::archive_browser::ArchiveDrag>>,
     /// Remote items, handed over as virtual files (#529), listed already.
     pub(crate) remote: Option<Arc<crate::remote_shell::RemoteItems>>,
     /// Image that follows the cursor, once the background job finishes.
@@ -462,6 +463,29 @@ impl DragPreview {
         let count = paths.len();
         let first = paths.first().cloned();
         let shelf = dragged.shelf.is_some();
+        if paths
+            .iter()
+            .any(|path| crate::archive_browser::Location::parse(path).is_some())
+        {
+            if let Some(source) = dragged.source.upgrade() {
+                let services = source.read(cx).services.clone();
+                let items = dragged.items(cx);
+                if let Some(archive) =
+                    crate::archive_browser::ArchiveDrag::start(&items, services, cx)
+                {
+                    cx.set_global(PendingDragOut {
+                        paths: Vec::new(),
+                        archive: Some(archive),
+                        remote: None,
+                        image: None,
+                        shelf: false,
+                        recycled: None,
+                        id,
+                    });
+                }
+            }
+            return preview;
+        }
         if paths.iter().any(|p| arke_core::remote::is_remote(p)) {
             if let Some(source) = dragged.source.upgrade() {
                 Self::stage_remote(paths, id, shelf, &source.read(cx).services.clone(), cx);
@@ -470,6 +494,7 @@ impl DragPreview {
             cx.set_global(PendingDragOut {
                 paths,
                 remote: None,
+                archive: None,
                 image: None,
                 shelf,
                 recycled: None,
@@ -522,6 +547,7 @@ impl DragPreview {
         cx.set_global(PendingDragOut {
             paths: Vec::new(),
             remote: None,
+            archive: None,
             image: None,
             shelf: false,
             recycled: Some(RecycledOut {
@@ -610,6 +636,7 @@ impl DragPreview {
                     cx.set_global(PendingDragOut {
                         paths,
                         remote: Some(items),
+                        archive: None,
                         image: None,
                         shelf,
                         recycled: None,
@@ -1157,6 +1184,23 @@ impl FileDrag {
         window: &Window,
         cx: &App,
     ) -> DropDecision {
+        let archive = self
+            .paths
+            .iter()
+            .any(|path| crate::archive_browser::Location::parse(path).is_some());
+        if (archive && (dest.is_none() || target == Target::Program))
+            || dest.is_some_and(|path| crate::archive_browser::Location::parse(path).is_some())
+        {
+            return DropDecision {
+                op: Op::Nothing,
+                accepts: false,
+                ole_effect: None,
+                highlight: Highlight::Off,
+                label: None,
+                keys_matter: false,
+                spring: None,
+            };
+        }
         let dest_volume = dest.and_then(volume);
         let dest = dest.map(|path| {
             let (useful, here) = self.useful(target, path);
@@ -1174,12 +1218,28 @@ impl FileDrag {
                 in_temp: self.in_temp,
                 volume: self.volume.as_deref(),
             },
-            allowed: self.allowed,
+            allowed: if archive {
+                Allowed {
+                    copy: true,
+                    moves: false,
+                    links: false,
+                }
+            } else {
+                self.allowed
+            },
             target,
             zone,
             dest,
-            keys: Keys::from(window.modifiers()),
-            button: drag_button(self.source, cx),
+            keys: if archive {
+                Keys::default()
+            } else {
+                Keys::from(window.modifiers())
+            },
+            button: if archive {
+                Button::Left
+            } else {
+                drag_button(self.source, cx)
+            },
             drag_default: drag_default(cx),
         })
     }
@@ -1187,6 +1247,14 @@ impl FileDrag {
     /// Whether the favorites can add what is dragged, as the drop policy says for a place that
     /// only adds to them.
     pub(crate) fn adds_favorites(&self) -> bool {
+        if self
+            .paths
+            .first()
+            .is_some_and(|path| crate::archive_browser::Location::parse(path).is_some())
+        {
+            return false;
+        }
+
         let decision = policy::decide(&DropInput {
             source: self.source,
             payload: Payload {
@@ -2124,6 +2192,24 @@ pub(crate) fn apply(
         modifiers.shift,
         decision.op,
     );
+    if drag
+        .paths
+        .iter()
+        .any(|path| crate::archive_browser::Location::parse(path).is_some())
+    {
+        let archive = cx
+            .try_global::<PendingDragOut>()
+            .and_then(|pending| pending.archive.clone());
+        finish_drop(cx);
+        if let (Op::Transfer(Transfer::Copy), Some(dest), Some(archive)) =
+            (decision.op, dest, archive)
+        {
+            runner.update(cx, |explorer, cx| {
+                explorer.copy_archive_drop(archive, dest, cx)
+            });
+        }
+        return;
+    }
     finish_drop(cx);
     let FileDrag {
         source,
@@ -2481,6 +2567,13 @@ impl Explorer {
         is_move: bool,
         cx: &mut Context<Self>,
     ) {
+        if crate::archive_browser::Location::parse(&dest).is_some()
+            || sources
+                .iter()
+                .any(|p| crate::archive_browser::Location::parse(p).is_some())
+        {
+            return;
+        }
         // Not highlighted as a target, so no message either. A copy into the folder the items
         // are in already is what the drop menu offers there (#667): Windows names the copies.
         if !useful_drop(&sources, &dest) && (is_move || !already_in(&sources, &dest)) {
@@ -2643,6 +2736,7 @@ mod tests {
             PendingDragOut {
                 paths: Vec::new(),
                 remote: None,
+                archive: None,
                 image: None,
                 shelf,
                 recycled: None,

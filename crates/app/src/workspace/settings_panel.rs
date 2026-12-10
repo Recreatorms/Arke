@@ -197,10 +197,14 @@ pub(crate) struct SettingsPanel {
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
+    archive_associations: startup::ArchiveAssociationStatus,
+    archive_policy: startup::ArchivePolicyStatus,
     /// Open dropdown.
     dropdown: Option<rows::Dropdown>,
     /// Scroll position of a long dropdown list (fonts), so the open list can show the selection.
     list_scroll: UniformListScrollHandle,
+    /// The scrollbar of that list.
+    list_scrollbar: ScrollbarDrag,
     /// The open dropdown's list, as last drawn, for the window it is shown in.
     dropdown_panel: Rc<RefCell<Option<rows::PanelBuilder>>>,
     /// Which dropdown it is (`Single::serial`), 0 while none is open.
@@ -214,6 +218,7 @@ pub(crate) struct SettingsPanel {
     backdrop: Option<appearance::BackdropThumb>,
     /// Whether the opacity slider is being dragged.
     slider_drag: Rc<Cell<bool>>,
+    sidebar_delay_drag: Rc<Cell<bool>>,
     /// "Remove Arke from this PC" confirmation, when open.
     #[cfg(windows)]
     pub(super) uninstall: Option<super::uninstall_page::UninstallAsk>,
@@ -351,15 +356,19 @@ impl super::sidebar::Sidebar {
     ) -> gpui::Stateful<gpui::Div> {
         let open = self.props.settings_open;
         let gutter = self.rail_gutter(theme::s_12());
+        let end = self.rail_gutter(theme::s_8());
         div()
             .id("open-settings")
             .debug_selector(|| "open-settings".to_owned())
             .a11y(gpui::Role::Link, t!("settings.title"))
+            .aria_selected(open)
+            .group("open-settings")
             .relative()
             .flex_none()
             .h(theme::h_row_side())
             // The places and tabs' left edge, so its icon and text line up with theirs (#686).
-            .mx(gutter)
+            .ml(gutter)
+            .mr(end)
             .mb(gutter)
             .pl(self.row_padding())
             .flex()
@@ -368,12 +377,10 @@ impl super::sidebar::Sidebar {
             .rounded(theme::r_8())
             .cursor_pointer()
             .when(open, |d| {
-                d.text_color(theme::text())
-                    .hover(|s| s.bg(theme::wash()))
+                d.text_color(theme::text()).child(super::sidebar::here_layer())
             })
             .when(!open, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                super::sidebar::nav_hover(d.text_color(theme::text_muted()), "open-settings")
             })
             .child(
                 svg()
@@ -787,14 +794,18 @@ impl SettingsPanel {
             switch_input,
             shortcuts,
             backup: None,
+            archive_associations: Default::default(),
+            archive_policy: Default::default(),
             dropdown: None,
             list_scroll: UniformListScrollHandle::new(),
+            list_scrollbar: ScrollbarDrag::default(),
             dropdown_panel: Rc::default(),
             dropdown_shown: Rc::default(),
             dropdown_buttons: Rc::default(),
             dropdown_window,
             backdrop: None,
             slider_drag: Rc::default(),
+            sidebar_delay_drag: Rc::default(),
             #[cfg(windows)]
             uninstall: None,
             #[cfg(windows)]
@@ -1062,7 +1073,7 @@ impl SettingsPanel {
             .when(theme::sidebar_gone(), |d| {
                 d.child(Workspace::window_lead_of(self.workspace.clone()))
             })
-            .children(Workspace::compact_header_controls(false,self.workspace.clone(),cx)).children(middle)
+            .children(Workspace::header_sidebar_controls(false,self.workspace.clone(),cx)).children(middle)
             .child(crate::explorer::caption_buttons(window))
     }
 
@@ -1223,6 +1234,7 @@ impl SettingsPanel {
             view: cx.entity().downgrade(),
             viewport: window.viewport_size(),
             list_scroll: self.list_scroll.clone(),
+            list_scrollbar: Rc::clone(&self.list_scrollbar),
             panel: Rc::clone(&self.dropdown_panel),
             buttons: Rc::clone(&self.dropdown_buttons),
         };
@@ -1467,6 +1479,17 @@ impl SettingsPanel {
     /// The open dropdown's list as last drawn on the screen (physical pixels).
     pub(crate) fn dropdown_drawn_for_test(&self) -> Option<crate::popup::ScreenRect> {
         self.dropdown.as_ref()?.popup.drawn_on_screen()
+    }
+
+    /// Lists these as the installed fonts (the real list comes from the system).
+    pub(crate) fn set_fonts_for_test(&mut self, names: &[String]) {
+        self.fonts = Rc::new(names.iter().cloned().map(SharedString::from).collect());
+    }
+
+    /// Scroll offset and the most it can scroll, of the long dropdown list (fonts).
+    pub(crate) fn list_scroll_for_test(&self) -> (Pixels, Pixels) {
+        let handle = self.list_scroll.0.borrow().base_handle.clone();
+        (-handle.offset().y, handle.max_offset().y)
     }
 
     /// The open dropdown's keyboard cursor and whether it is shown.

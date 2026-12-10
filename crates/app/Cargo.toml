@@ -63,6 +63,7 @@ features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     # Always keep on this device / free up space (CfSetPinState)
     "Win32_Storage_CloudFilters",
@@ -77,6 +78,7 @@ features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Pipes",
+    "Win32_System_GroupPolicy",
     # The uninstaller finds Arke's other processes (EnumProcesses)
     "Win32_System_ProcessStatus",
     # The HKEY field in SHELLEXECUTEINFOW, and the folder handler registration (folder_handler.rs)

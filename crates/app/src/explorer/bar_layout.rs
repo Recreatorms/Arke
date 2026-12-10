@@ -110,6 +110,7 @@ impl Explorer {
             return None;
         }
         let (can_back, can_forward, can_refresh) = self.nav_state();
+        let show_sidebar_toggle = !SettingsStore::global(cx).read(cx).settings.hide_sidebar_toggle;
         let history = |back: bool| {
             cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -167,7 +168,10 @@ impl Explorer {
                         .flex()
                         .items_center()
                         .when(
-                            !editing && !theme::sidebar_gone() && self.pane.active,
+                            !editing
+                                && !theme::sidebar_gone()
+                                && self.pane.active
+                                && show_sidebar_toggle,
                             |d| d.child(crate::workspace::Workspace::sidebar_toggle()),
                         )
                         .child(self.bar_item(Item::EditLayout, edit_layout_button(), cx))

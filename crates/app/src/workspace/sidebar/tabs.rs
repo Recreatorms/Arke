@@ -268,8 +268,7 @@ impl Sidebar {
                 )
             })
             .when(!active, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                super::nav_hover(d.text_color(theme::text_muted()), group.clone())
             })
             // Dragging another tab over this one reorders live (workspace/tabdrag.rs); dropping on the right half
             // of the content area opens it side by side. Files dropped on a tab go into its current folder (#32).

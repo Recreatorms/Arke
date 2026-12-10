@@ -308,7 +308,9 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     let before = cx.update(|_, app| app.windows().len());
     menu_on(&view, cx, &["sample.ZIP"]);
     run_command(&view, cx, MenuCommand::Open);
-    cx.run_until_parked();
+    wait_until(cx, &view, "archive listed", |v| {
+        v.in_archive() && view_names(v) == ["src"]
+    });
     assert_eq!(cx.update(|_, app| app.windows().len()), before);
     assert_eq!(
         view.update(cx, |v, _| v.tab_title().to_string()),
@@ -316,7 +318,11 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     );
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
-    cx.simulate_keystrokes("down enter down ctrl-c");
+    cx.simulate_keystrokes("down enter");
+    wait_until(cx, &view, "archive folder listed", |v| {
+        view_names(v) == ["example.txt"]
+    });
+    cx.simulate_keystrokes("down ctrl-c");
     wait_until(cx, &view, "clipboard has extracted file", |_| {
         shell.clipboard.lock().is_some()
     });
@@ -329,9 +335,93 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     });
     assert_eq!(std::fs::read(&shell.opened.lock()[0]).unwrap(), b"hello");
     cx.simulate_keystrokes("backspace");
-    assert!(view.update(cx, |v, _| v.archive_view.is_some()));
+    wait_until(cx, &view, "back to archive root", |v| {
+        view_names(v) == ["src"]
+    });
     cx.simulate_keystrokes("backspace");
-    assert!(view.update(cx, |v, _| v.archive_view.is_none()));
+    wait_until(cx, &view, "back to real folder", |v| !v.in_archive());
     assert_eq!(std::fs::read(clipboard_file).unwrap(), b"hello");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[allow(non_snake_case)]
+#[gpui::test]
+fn TestArchiveFolderCopyAndDrag(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("package.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for name in [
+        "project/one.txt",
+        "project/src/nested/two.txt",
+        "ignored.txt",
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(name.as_bytes()).unwrap();
+    }
+    zip.add_directory(
+        "project/src/empty/",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.finish().unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(dir.path(), vec![file("package.zip", 100)]);
+    let shell = Arc::new(FakeShell::default());
+    let start = dir.path().to_string_lossy();
+    let (view, cx) = setup(cx, fs, shell.clone(), &start);
+    wait_until(cx, &view, "folder listed", loaded(&start));
+    menu_on(&view, cx, &["package.zip"]);
+    run_command(&view, cx, MenuCommand::Open);
+    wait_until(cx, &view, "archive listed", |v| {
+        v.in_archive() && view_names(v).len() == 2
+    });
+    let at = view.update(cx, |v, _| {
+        v.selection.select_names([Arc::<str>::from("project")]);
+        view_names(v)
+            .iter()
+            .position(|name| name == "project")
+            .unwrap()
+    });
+    cx.simulate_keystrokes("ctrl-c");
+    wait_until(cx, &view, "selection copied", |_| {
+        shell.clipboard.lock().is_some()
+    });
+    let copied = shell.clipboard.lock().as_ref().unwrap().0.paths.clone();
+    let (paths, archive) = cx.update(|_, app| {
+        let drag = crate::explorer::DraggedFiles::from_list(view.downgrade(), at);
+        let _ = crate::explorer::DragPreview::start(&drag, Default::default(), app);
+        let pending = app.remove_global::<crate::explorer::PendingDragOut>();
+        (pending.paths, pending.archive.unwrap())
+    });
+    assert!(
+        paths.is_empty(),
+        "virtual paths never go to an external drop target"
+    );
+    shell.drag_out_archive(&archive, None, false).unwrap();
+    assert_eq!(
+        shell.dragged_out_offers.lock().as_slice(),
+        &[crate::shell::DragOffers {
+            copy: true,
+            moves: false,
+            links: false
+        }]
+    );
+    let dragged = shell.dragged_out.lock()[0].clone();
+    drop(archive);
+    for paths in [copied, dragged] {
+        assert_eq!(paths.len(), 1);
+        let root = &paths[0];
+        assert_eq!(root.file_name().unwrap(), "project");
+        assert_eq!(
+            std::fs::read(root.join("one.txt")).unwrap(),
+            b"project/one.txt"
+        );
+        assert_eq!(
+            std::fs::read(root.join("src/nested/two.txt")).unwrap(),
+            b"project/src/nested/two.txt"
+        );
+        assert!(root.join("src/empty").is_dir());
+        assert!(!root.with_file_name("ignored.txt").exists());
+    }
 }

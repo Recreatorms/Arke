@@ -129,10 +129,15 @@ pub struct ListTiming {
 /// Receives [`IoEvent`]s on background threads.
 pub type Sink = Arc<dyn Fn(IoEvent) + Send + Sync>;
 
+/// Supplies entries for a virtual directory and observes the current request's cancellation.
+pub type VirtualListing =
+    Box<dyn FnOnce(&std::sync::atomic::AtomicBool) -> std::io::Result<crate::fs::DirIter> + Send>;
+
 /// Lists and watches directories on background threads (see the module docs).
 pub struct DirService {
     fs: Arc<dyn Fs>,
     current: Arc<AtomicU64>,
+    virtual_cancel: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
     sink: Sink,
     probe: Option<Arc<dyn NetProbe>>,
     cache: Arc<Mutex<NetCache>>,
@@ -194,6 +199,11 @@ const OUTCOME_PENDING: u8 = 0;
 const OUTCOME_LISTED: u8 = 1;
 const OUTCOME_FAILED: u8 = 2;
 
+/// How long after a network folder is asked for the probe's "down" may cut its listing short. A
+/// connection refused comes back at once, while Windows may still be connecting to a server that
+/// does answer it (its first folder there): the listing gets this long first (#1161). A server
+/// that doesn't answer at all takes the probe about this long anyway.
+const PROBE_GRACE: Duration = Duration::from_millis(1500);
 /// Streaming snapshot interval: slow (network) directories send what they have so far this often.
 pub const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(200);
 /// Debounce for coalescing watch events.
@@ -209,6 +219,7 @@ impl DirService {
         Self {
             fs,
             current: Arc::new(AtomicU64::new(0)),
+            virtual_cancel: Mutex::new(None),
             sink,
             probe: None,
             cache: Arc::default(),
@@ -241,14 +252,50 @@ impl DirService {
 
     /// Starts listing `path`. Returns the new generation immediately and does no I/O itself.
     pub fn navigate(&self, path: PathBuf, opts: ListOptions) -> Gen {
+        self.navigate_using(path, opts, None)
+    }
+
+    /// Lists a read-only virtual directory through the ordinary directory pipeline.
+    pub fn navigate_virtual(
+        &self,
+        path: PathBuf,
+        opts: ListOptions,
+        listing: VirtualListing,
+    ) -> Gen {
+        self.navigate_using(
+            path,
+            ListOptions {
+                watch: false,
+                follow_shortcut: false,
+                ..opts
+            },
+            Some(listing),
+        )
+    }
+
+    fn navigate_using(
+        &self,
+        path: PathBuf,
+        opts: ListOptions,
+        listing: Option<VirtualListing>,
+    ) -> Gen {
         let generation = self.current.fetch_add(1, Ordering::AcqRel) + 1;
         self.stop_threads();
+        let listing = listing.map(|load| {
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            *self.virtual_cancel.lock() = Some(cancel.clone());
+            (load, cancel)
+        });
         let job = Job {
             generation,
             fs: Arc::clone(&self.fs),
             current: Arc::clone(&self.current),
             sink: Arc::clone(&self.sink),
-            probe: self.probe.clone(),
+            probe: if listing.is_none() {
+                self.probe.clone()
+            } else {
+                None
+            },
             cache: Arc::clone(&self.cache),
             recheck: Arc::clone(&self.recheck),
             watch_stop: Arc::clone(&self.watch_stop),
@@ -265,7 +312,7 @@ impl DirService {
                 let failed = job.clone();
                 let shown = path.clone();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    job.list_dir(path, opts, requested_at);
+                    job.list_dir(path, opts, requested_at, listing);
                 }));
                 if result.is_err() {
                     failed.send(IoEvent::ListFailed {
@@ -291,6 +338,9 @@ impl DirService {
     /// Stops the previous folder's watch and wakes its recheck thread to quit (call after bumping
     /// the generation: a watch that registers later sees it is stale and stops by itself).
     fn stop_threads(&self) {
+        if let Some(cancel) = self.virtual_cancel.lock().take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         // Dropping the sender ends the recheck thread's wait.
         drop(self.recheck.lock().take());
         let stop = self.watch_stop.lock().take();
@@ -356,9 +406,9 @@ impl Job {
         }
     }
 
-    /// Reports failure (from probe or listing; only the first verdict is sent).
-    fn fail(&self, path: PathBuf, error: String, kind: FailKind) {
-        if self
+    /// Reports failure (from probe or listing; only the first verdict is sent). Whether it was.
+    fn fail(&self, path: PathBuf, error: String, kind: FailKind) -> bool {
+        let first = self
             .outcome
             .compare_exchange(
                 OUTCOME_PENDING,
@@ -366,8 +416,8 @@ impl Job {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             )
-            .is_ok()
-        {
+            .is_ok();
+        if first {
             self.send(IoEvent::ListFailed {
                 generation: self.generation,
                 path,
@@ -375,6 +425,7 @@ impl Job {
                 kind,
             });
         }
+        first
     }
 
     /// Whether `path` is a file (or a link to one) rather than a folder.
@@ -440,17 +491,25 @@ impl Job {
             let _ = std::thread::Builder::new()
                 .name(format!("probe-{}", self.generation))
                 .spawn(move || {
+                    if !crate::net::probe_trusted(&server) {
+                        return;
+                    }
                     let reach = probe.reach(&server);
                     // Only a server whose name resolves but doesn't answer is reported before the
                     // listing ends. A name the probe can't resolve may still work for Windows'
                     // network redirector (NetBIOS-only names, #262): the listing decides.
                     let down = reach == crate::net::Reach::Down;
-                    if let Some(error) = down
+                    let Some(error) = down
                         .then(|| crate::net::describe_reach(reach, &server))
                         .flatten()
-                    {
+                    else {
+                        return;
+                    };
+                    std::thread::sleep(PROBE_GRACE.saturating_sub(requested_at.elapsed()));
+                    if job.fail(path, error, FailKind::Offline) {
                         log::info!("{server} unreachable ({reach:?}), not waiting for listing");
-                        job.fail(path, error, FailKind::Offline);
+                    } else if job.outcome.load(Ordering::Acquire) == OUTCOME_LISTED {
+                        crate::net::probe_misjudged(&server);
                     }
                 });
         }
@@ -516,7 +575,13 @@ impl Job {
         clippy::too_many_lines,
         reason = "one pass: list, watch, snapshot, sort, answer"
     )]
-    fn list_dir(self, path: PathBuf, opts: ListOptions, requested_at: Instant) {
+    fn list_dir(
+        self,
+        path: PathBuf,
+        opts: ListOptions,
+        requested_at: Instant,
+        virtual_listing: Option<(VirtualListing, Arc<std::sync::atomic::AtomicBool>)>,
+    ) {
         let generation = self.generation;
         let unc = self.probe.as_ref().and_then(|p| p.unc(&path));
         let network = unc.is_some();
@@ -529,10 +594,34 @@ impl Job {
             self.fail(path, error, kind);
             return;
         }
-        let Some((iter, shares)) = self.open_listing(&path, network) else {
-            return;
+        let (iter, shares) = if let Some((load, cancel)) = virtual_listing {
+            match load(&cancel) {
+                Ok(iter) => (iter, false),
+                Err(error) => {
+                    let (message, kind) = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                        crate::net::describe(&error, false)
+                    } else {
+                        (error.to_string(), FailKind::Other)
+                    };
+                    self.fail(path, message, kind);
+                    return;
+                }
+            }
+        } else {
+            let Some(listing) = self.open_listing(&path, network) else {
+                return;
+            };
+            listing
         };
-        if self.is_stale() || !self.claim_listing() {
+        if self.is_stale() {
+            return;
+        }
+        if !self.claim_listing() {
+            // The probe said the server was down, yet Windows opened the folder: its word on this
+            // server doesn't count from now on, and retrying opens the folder.
+            if let Some(server) = unc.as_deref().and_then(crate::net::server_of) {
+                crate::net::probe_misjudged(&server);
+            }
             return;
         }
         // A server's share list can't be watched (F5 relists it).
@@ -902,6 +991,46 @@ mod tests {
         false
     }
 
+    #[test]
+    #[allow(non_snake_case)]
+    fn TestNavigateVirtual() {
+        let (service, events) = service(FakeFs::new());
+        let (started_tx, started_rx) = flume::bounded(1);
+        let (check_tx, check_rx) = flume::bounded(1);
+        let (cancelled_tx, cancelled_rx) = flume::bounded(1);
+        let first = service.navigate_virtual(
+            PathBuf::from("first"),
+            opts(true),
+            Box::new(move |cancel| {
+                started_tx.send(()).unwrap();
+                check_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                cancelled_tx.send(cancel.load(Ordering::Relaxed)).unwrap();
+                Ok(Box::new(std::iter::empty()))
+            }),
+        );
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let second = service.navigate_virtual(
+            PathBuf::from("second"),
+            opts(true),
+            Box::new(|_| {
+                Ok(Box::new(
+                    [Ok(Entry::new("folder", EntryKind::Dir, 0, None, 0))].into_iter(),
+                ))
+            }),
+        );
+        check_tx.send(()).unwrap();
+        assert!(cancelled_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(e,
+            IoEvent::Listing {generation,entries,complete:true,..} if *generation==second && entries[0].is_dir_like()
+        )));
+        assert!(
+            !events
+                .lock()
+                .iter()
+                .any(|e| matches!(e,IoEvent::Listing{generation,..} if *generation==first))
+        );
+    }
+
     fn complete_listing_of(events: &Events, path: &Path) -> Option<usize> {
         events.lock().iter().find_map(|e| match e {
             IoEvent::Listing {
@@ -1044,15 +1173,57 @@ mod tests {
             network_service(Arc::clone(&fs) as Arc<dyn Fs>, crate::net::Reach::Down);
         let started = Instant::now();
         let generation = svc.navigate(share.clone(), opts(false));
-        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+        assert!(wait_for(&events, Duration::from_secs(3), |e| matches!(
             e,
             IoEvent::ListFailed { generation: g, kind: FailKind::Offline, .. } if *g == generation
         )));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < PROBE_GRACE + Duration::from_secs(1));
         // The hung listing comes back later: failure was already reported, nothing more is sent.
         fs.release(&share);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(complete_listing_of(&events, &share), None);
+    }
+
+    /// A probe that finds the server down at once (a firewall refusing Arke's own connections)
+    /// doesn't beat a listing Windows is still connecting for: the folder opens, no "can't
+    /// connect" (#1161). And once the probe was wrong about a server, it isn't asked about it
+    /// again: a slower listing there isn't cut short either.
+    #[test]
+    fn a_probe_refused_at_once_waits_for_the_listing() {
+        let fs = FakeFs::new();
+        let share = PathBuf::from(r"\\192.168.1.100\photos");
+        fs.insert_many(&share, 3);
+        fs.hang(&share);
+        let (svc, events, _) =
+            network_service(Arc::clone(&fs) as Arc<dyn Fs>, crate::net::Reach::Down);
+        let generation = svc.navigate(share.clone(), opts(false));
+        std::thread::sleep(Duration::from_millis(300));
+        fs.release(&share);
+        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+            e,
+            IoEvent::Listing { generation: g, complete: true, entries, .. }
+                if *g == generation && entries.len() == 3
+        )));
+        std::thread::sleep(PROBE_GRACE);
+        let failed = |events: &Events| {
+            events
+                .lock()
+                .iter()
+                .any(|e| matches!(e, IoEvent::ListFailed { .. }))
+        };
+        assert!(!failed(&events), "not reported unreachable");
+        assert!(!crate::net::probe_trusted("192.168.1.100"));
+
+        events.lock().clear();
+        fs.hang(&share);
+        let generation = svc.navigate(share.clone(), opts(false));
+        std::thread::sleep(PROBE_GRACE + Duration::from_millis(500));
+        assert!(!failed(&events), "not cut short the second time");
+        fs.release(&share);
+        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+            e,
+            IoEvent::Listing { generation: g, complete: true, .. } if *g == generation
+        )));
     }
 
     /// A name the probe can't resolve doesn't fail the folder: Windows' redirector may still
@@ -1137,7 +1308,7 @@ mod tests {
         // Server down: failure reported (cached contents stay on screen).
         *probe.0.lock() = crate::net::Reach::Down;
         let generation = svc.navigate(share, opts(false));
-        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+        assert!(wait_for(&events, Duration::from_secs(3), |e| matches!(
             e,
             IoEvent::ListFailed { generation: g, kind: FailKind::Offline, .. } if *g == generation
         )));
@@ -1502,11 +1673,11 @@ mod tests {
         let svc = svc.with_probe(Arc::new(HungProbe));
         let started = Instant::now();
         let generation = svc.navigate(PathBuf::from(r"\\sleeping-nas"), opts(false));
-        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+        assert!(wait_for(&events, Duration::from_secs(3), |e| matches!(
             e,
             IoEvent::ListFailed { generation: g, kind: FailKind::Offline, .. } if *g == generation
         )));
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < PROBE_GRACE + Duration::from_millis(800));
     }
 
     #[test]

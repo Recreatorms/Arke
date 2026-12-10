@@ -187,6 +187,21 @@ pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
     let args = text_args();
     #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some(platform::windows::admin_listing::ARG) {
+        let path = std::env::args_os().nth(4).map(std::path::PathBuf::from);
+        let owner = args.get(2).and_then(|v| v.parse().ok());
+        let request = args.get(3).and_then(|v| v.parse().ok());
+        return match (owner, request, path) {
+            (Some(owner), Some(request), Some(path))
+                if platform::windows::admin_listing::serve(owner, request, &path).is_ok() =>
+            {
+                std::process::ExitCode::SUCCESS
+            }
+            _ => std::process::ExitCode::FAILURE,
+        };
+    }
+
+    #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(INDEXD_ARG) {
         return arke_indexd::cli::run(args[2..].to_vec(), Some(INDEXD_ARG));
     }
@@ -263,6 +278,12 @@ pub fn run() -> std::process::ExitCode {
     if args.bench == Some(BenchArg::List) {
         return bench_list::run(args.path.as_deref(), args.bench_out.as_deref());
     }
+    if !args.admin_folder
+        && args.bench.is_none()
+        && let Some(location) = args.path.as_deref().and_then(archive_browser::shell_target)
+    {
+        args.path = Some(location);
+    }
     app_main(args);
     std::process::ExitCode::SUCCESS
 }
@@ -310,6 +331,7 @@ fn app_main(mut args: Args) {
     theme::set_mica_available(use_mica());
     // From here any filesystem call on this thread trips a debug assertion.
     arke_core::fs::mark_ui_thread();
+    arke_core::archive::set_free_space(platform::sys::free_space);
 
     // Relative paths resolve against the launching process's cwd, so make them absolute before
     // handing off. std::path::absolute is string handling only (GetFullPathNameW) and never touches
@@ -347,6 +369,11 @@ fn app_main(mut args: Args) {
         && !args.embedding
         && platform::sys::restart_unguarded(settings::redirection_guard_by_policy)
     {
+        crashlog::flush(Duration::from_millis(200));
+        return;
+    }
+    // Started by the installer (#414): the same, so what it opens doesn't stay tied to Setup.
+    if !args.embedding && platform::sys::restart_outside_setup(args.from_setup) {
         crashlog::flush(Duration::from_millis(200));
         return;
     }

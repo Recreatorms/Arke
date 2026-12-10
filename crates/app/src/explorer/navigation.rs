@@ -52,9 +52,6 @@ impl Explorer {
     /// Tab title: the folder's ([`Self::folder_title`]), or "Search results in …" while search
     /// results show in its place, as File Explorer names a search tab (#562).
     pub(crate) fn tab_title(&self) -> SharedString {
-        if let Some((title, _)) = &self.archive_view {
-            return title.clone();
-        }
         match self.search_place() {
             Some(place) => t!("search.results_in", place = place).into_owned().into(),
             None => self.folder_title(),
@@ -64,6 +61,12 @@ impl Explorer {
     /// The folder's name for its tab: the folder name (`C:\` for drive roots, the share name for
     /// `\server\share`), or the name given to a mapped drive or network place.
     pub(crate) fn folder_title(&self) -> SharedString {
+        if let Some(location) = self
+            .display_path()
+            .and_then(crate::archive_browser::Location::parse)
+        {
+            return location.title().into();
+        }
         match self.display_path() {
             Some(p) => crate::place_names::shown_name(&self.display.place_names, p)
                 .unwrap_or_else(|| tab_title_for(p))
@@ -107,7 +110,7 @@ impl Explorer {
     ) {
         // Remote URLs in one spelling (`Path::join` adds backslashes), so history and the
         // sidebar compare them right.
-        let path = arke_core::remote::canonical(path);
+        let path = crate::archive_browser::canonical(path);
         // A pinned tab keeps its folder (QTTabBar's locked tabs): somewhere else opens beside it.
         if kind != NavKind::Refresh && self.locked_elsewhere(&path) {
             cx.emit(ExplorerEvent::LockedNav { path, select });
@@ -140,7 +143,7 @@ impl Explorer {
         select: Vec<Arc<str>>,
         cx: &mut Context<Self>,
     ) {
-        let path = arke_core::remote::canonical(path);
+        let path = crate::archive_browser::canonical(path);
         if arke_core::remote::is_remote(&path) || path.file_name().is_none() {
             cx.emit(ExplorerEvent::LockedNav { path, select });
             return;
@@ -201,7 +204,7 @@ impl Explorer {
         kind: NavKind,
         cx: &mut Context<Self>,
     ) {
-        let path = arke_core::remote::canonical(path);
+        let path = crate::archive_browser::canonical(path);
         self.go_to(path, kind, Vec::new(), cx);
     }
 
@@ -212,23 +215,49 @@ impl Explorer {
         select: Vec<Arc<str>>,
         cx: &mut Context<Self>,
     ) {
-        if kind != NavKind::Refresh {
-            self.archive_view = None;
-        }
+        self.go_to_using(path, kind, select, None, cx);
+    }
+
+    fn go_to_using(
+        &mut self,
+        path: PathBuf,
+        kind: NavKind,
+        select: Vec<Arc<str>>,
+        listing: Option<arke_core::service::VirtualListing>,
+        cx: &mut Context<Self>,
+    ) {
+        let archive = crate::archive_browser::Location::parse(&path);
         // A network location was opened, so the NAS is awake and global search can refresh its
         // index.
-        crate::global_search::GlobalSearch::wake(&path, cx);
+        if archive.is_none() {
+            crate::global_search::GlobalSearch::wake(&path, cx);
+        }
         // Before the request: the listing is sorted the way the target folder is shown.
         let folder_view = self.folder_view_on_navigate(&path, kind, cx);
-        let generation = self.dir_service.navigate(
-            path.clone(),
-            ListOptions {
-                sort: self.list_sort(),
-                show_hidden: self.display.show_hidden,
-                watch: true,
-                follow_shortcut: !self.shortcut_targets.iter().any(|t| same_folder(t, &path)),
-            },
-        );
+        let opts = ListOptions {
+            sort: self.list_sort(),
+            show_hidden: self.display.show_hidden,
+            watch: true,
+            follow_shortcut: !self.shortcut_targets.iter().any(|t| same_folder(t, &path)),
+        };
+        #[cfg(windows)]
+        let tried_admin = listing.is_some();
+        #[cfg(windows)]
+        let listing = listing.or_else(|| self.admin_listings.get(&path));
+        let generation = if let Some(listing) = listing {
+            self.dir_service
+                .navigate_virtual(path.clone(), opts, listing)
+        } else if let Some(archive) = archive {
+            let cache = self.archive_cache.clone();
+            let services = self.services.clone();
+            self.dir_service.navigate_virtual(
+                path.clone(),
+                opts,
+                Box::new(move |cancel| cache.list(archive, &services, cancel)),
+            )
+        } else {
+            self.dir_service.navigate(path.clone(), opts)
+        };
         self.retry_token += 1;
         if kind != NavKind::Refresh {
             // Navigated away via the sidebar or a path bar dropdown: drop the path input.
@@ -252,6 +281,8 @@ impl Explorer {
         self.probe_disc(&path, cx);
         self.pending = Some(PendingNav {
             explicit_open: false,
+            #[cfg(windows)]
+            tried_admin,
             generation,
             path,
             kind,
@@ -352,48 +383,41 @@ impl Explorer {
     }
 
     pub(super) fn launch_admin_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        // Remove the action while Windows owns the prompt to prevent duplicate clicks.
-        self.error_action = None;
         #[cfg(windows)]
         {
-            let previous = self.error.clone();
-            let original_failure = self.failed.as_ref().map(|f| f.path.clone());
-            let token = self.retry_token;
-            let (tx, rx) = flume::bounded(1);
-            let folder = path.clone();
-            spawn_thread("open-admin-folder", move || {
-                let _ = tx.send(crate::platform::windows::open_admin_folder(&folder));
-            });
-            cx.spawn(async move |this, cx| {
-                let Ok(result) = rx.recv_async().await else {
-                    return;
-                };
-                let _ = this.update(cx, |this, cx| {
-                    if this.retry_token != token
-                        || this.error != previous
-                        || this.failed.as_ref().map(|f| &f.path) != original_failure.as_ref()
-                    {
-                        return;
-                    }
-                    match result {
-                        Ok(()) => this.error = None,
-                        Err(err) => {
-                            if err.kind() != std::io::ErrorKind::Interrupted {
-                                this.error = Some(
-                                    t!("error.open_failed", name = path.display(), error = err)
-                                        .into_owned(),
-                                );
-                            }
-                            this.error_action = Some(ErrorAction::OpenAdmin(path));
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+            let previous = self.pending.take();
+            let kind = previous.as_ref().map_or(NavKind::New, |p| p.kind);
+            let select = previous
+                .as_ref()
+                .map_or_else(Vec::new, |p| p.select.clone());
+            if let Some(pending) = previous {
+                self.folder_view_on_fail(pending.folder_view, cx);
+            }
+            self.error = None;
+            self.error_action = None;
+            self.request_admin_listing(path, kind, select, cx);
         }
         #[cfg(not(windows))]
         let _ = (path, cx);
+    }
+
+    #[cfg(windows)]
+    fn request_admin_listing(
+        &mut self,
+        path: PathBuf,
+        kind: NavKind,
+        select: Vec<Arc<str>>,
+        cx: &mut Context<Self>,
+    ) {
+        let source = path.clone();
+        let cache = self.admin_listings.clone();
+        self.go_to_using(
+            path,
+            kind,
+            select,
+            Some(Box::new(move |cancel| cache.request(&source, cancel))),
+            cx,
+        );
     }
 
     /// Opens again (refreshes if it's the same location, without adding a history entry).
@@ -443,7 +467,11 @@ impl Explorer {
                     let up = probe
                         .unc(&target)
                         .and_then(|unc| arke_core::net::server_of(&unc))
-                        .is_some_and(|server| probe.reach(&server) == arke_core::net::Reach::Up);
+                        .is_some_and(|server| {
+                            // A server the probe misjudged (#1161) is tried again as it is.
+                            !arke_core::net::probe_trusted(&server)
+                                || probe.reach(&server) == arke_core::net::Reach::Up
+                        });
                     let _ = tx.send(up);
                 });
                 if rx.recv_async().await.unwrap_or(false) {
@@ -531,9 +559,6 @@ impl Explorer {
     }
 
     pub(crate) fn go_back(&mut self, _: &GoBack, _: &mut Window, cx: &mut Context<Self>) {
-        if self.archive_back(cx) {
-            return;
-        }
         if !self.locked {
             self.step_history(NavKind::Back, cx);
         }
@@ -768,27 +793,15 @@ impl Explorer {
         !self.locked && steps != 0 && self.step_history(NavKind::Jump { back, steps }, cx)
     }
 
-    fn archive_back(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((_, browser)) = &self.archive_view else {
-            return false;
-        };
-        if !browser.update(cx, |b, cx| b.ascend(cx)) {
-            self.archive_view = None;
-            cx.notify();
-        }
-        true
-    }
-
     pub(crate) fn go_up(&mut self, _: &GoUp, _: &mut Window, cx: &mut Context<Self>) {
-        if self.archive_back(cx) {
-            return;
-        }
         let Some(here) = self.display_path().map(Path::to_path_buf) else {
             return;
         };
-        if let Some(parent) = arke_core::path::parent(&here) {
+        if let Some(parent) = crate::archive_browser::parent(&here) {
             // From a share root (`\\server\docs`) up to the server: select the share.
-            let came_from = arke_core::path::leaf_name(&here).map(Arc::from);
+            let came_from = crate::archive_browser::Location::parse(&here)
+                .map(|location| Arc::from(location.title()))
+                .or_else(|| arke_core::path::leaf_name(&here).map(Arc::from));
             self.navigate_selecting(parent, NavKind::New, came_from, cx);
         } else if is_drive_root(&here) {
             // A drive's root has no folder above it: Home lists the drives (#878).
@@ -799,7 +812,7 @@ impl Explorer {
     /// Whether Up has somewhere to go: a parent folder, or Home from a drive's root.
     pub(super) fn can_go_up(&self) -> bool {
         self.display_path()
-            .is_some_and(|p| arke_core::path::parent(p).is_some() || is_drive_root(p))
+            .is_some_and(|p| crate::archive_browser::parent(p).is_some() || is_drive_root(p))
     }
 
     /// Whether the folder shown (or opening) is a drive's root, which Up leaves for Home.
@@ -808,8 +821,20 @@ impl Explorer {
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        if self.in_archive() {
+            self.archive_cache.clear();
+        }
         self.folder_sizes.invalidate();
         self.revisit_cloud_folder();
+        #[cfg(windows)]
+        if let Some(path) = self
+            .current_path()
+            .filter(|path| self.admin_listings.get(path).is_some())
+            .map(Path::to_owned)
+        {
+            self.request_admin_listing(path, NavKind::Refresh, Vec::new(), cx);
+            return;
+        }
         self.reload(cx);
         // Once the listing lands, the list shows it was refreshed (#612).
         self.await_refresh_flash();
