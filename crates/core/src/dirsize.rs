@@ -944,6 +944,17 @@ mod tests {
     use crate::entry::{Entry, EntryKind};
     use crate::fake::FakeFs;
 
+    /// The fake file table expects a two-component volume root. Windows provides a drive
+    /// prefix and root separator. Unix fixtures use the root separator and a drive directory.
+    fn volume_path(path: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(path)
+        } else {
+            let (drive, rest) = path.split_once('/').unwrap();
+            Path::new("/").join(drive.to_ascii_uppercase()).join(rest)
+        }
+    }
+
     /// A count from the drive's whole-volume listing (the file table) matches a walk: totals,
     /// categories, space on disk, folders, each folder inside, for the drive and a folder on it,
     /// whatever the letter case; links don't count, nor does anything outside the folder.
@@ -979,11 +990,11 @@ mod tests {
             hidden_system,                       // 11
         ];
         let journal = FakeJournal::new(1);
-        journal.set_listing(r"C:\", listing);
+        journal.set_listing(volume_path("C:/"), listing);
         let fs = FakeFs::new();
-        fs.insert_dir(r"C:\", vec![dir("w"), dir("other")]);
+        fs.insert_dir(volume_path("C:/"), vec![dir("w"), dir("other")]);
         fs.insert_dir(
-            r"C:\w",
+            volume_path("C:/w"),
             vec![
                 file("a.mp4", 5000),
                 dir("docs"),
@@ -991,44 +1002,48 @@ mod tests {
                 Entry::new("jl", EntryKind::Link { is_dir: true }, 0, None, 0),
             ],
         );
-        fs.insert_dir(r"C:\w\docs", vec![file("x.pdf", 300), dir("old")]);
-        fs.insert_dir(r"C:\w\docs\old", vec![file("y.txt", 9000)]);
         fs.insert_dir(
-            r"C:\w\src",
+            volume_path("C:/w/docs"),
+            vec![file("x.pdf", 300), dir("old")],
+        );
+        fs.insert_dir(volume_path("C:/w/docs/old"), vec![file("y.txt", 9000)]);
+        fs.insert_dir(
+            volume_path("C:/w/src"),
             vec![
                 file("main.rs", 40),
                 Entry::new("cache", EntryKind::Dir, 0, None, 0x2 | 0x4),
             ],
         );
-        fs.insert_dir(r"C:\w\src\cache", vec![file("big.msi", 6000), dir("in")]);
-        fs.insert_dir(r"C:\w\src\cache\in", vec![file("p.msp", 700)]);
-        fs.insert_dir(r"C:\other", vec![file("z.bin", 77)]);
+        fs.insert_dir(
+            volume_path("C:/w/src/cache"),
+            vec![file("big.msi", 6000), dir("in")],
+        );
+        fs.insert_dir(volume_path("C:/w/src/cache/in"), vec![file("p.msp", 700)]);
+        fs.insert_dir(volume_path("C:/other"), vec![file("z.bin", 77)]);
         let cancel = AtomicBool::new(false);
-        for dir in [r"C:\w", r"C:\"] {
-            let walked = usage(&*fs, Path::new(dir), 4096, &cancel, &mut |_| {}).unwrap();
+        for dir in ["C:/w", "C:/"] {
+            let walked = usage(&*fs, &volume_path(dir), 4096, &cancel, &mut |_| {}).unwrap();
             let listed =
-                usage_from_listing(&*journal, &*fs, Path::new(dir), 4096, None, &cancel).unwrap();
+                usage_from_listing(&*journal, &*fs, &volume_path(dir), 4096, None, &cancel)
+                    .unwrap();
             assert_eq!(listed, walked, "{dir}");
         }
         let upper = usage_from_listing(
             &*journal,
             &*fs,
-            Path::new(r"C:\W\DOCS"),
+            &volume_path("C:/W/DOCS"),
             4096,
             None,
             &cancel,
         )
         .unwrap();
         assert_eq!(upper.usage.bytes, 9300);
-        assert_eq!(
-            upper.children,
-            vec![(PathBuf::from(r"C:\W\DOCS\old"), 9000)]
-        );
+        assert_eq!(upper.children, vec![(volume_path("C:/W/DOCS/old"), 9000)]);
         // Both known only once the whole listing is read: it took as long as the table takes.
         let inside = usage_from_listing(
             &*journal,
             &*fs,
-            Path::new(r"C:\w\src\cache"),
+            &volume_path("C:/w/src/cache"),
             4096,
             None,
             &cancel,
@@ -1036,14 +1051,21 @@ mod tests {
         .unwrap_err();
         assert_eq!(inside.kind(), std::io::ErrorKind::Unsupported);
         assert!(listed_to_end(&inside));
-        let missing =
-            usage_from_listing(&*journal, &*fs, Path::new(r"C:\nope"), 4096, None, &cancel)
-                .unwrap_err();
+        let missing = usage_from_listing(
+            &*journal,
+            &*fs,
+            &volume_path("C:/nope"),
+            4096,
+            None,
+            &cancel,
+        )
+        .unwrap_err();
         assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
         assert!(listed_to_end(&missing));
         cancel.store(true, Ordering::Relaxed);
-        let stopped = usage_from_listing(&*journal, &*fs, Path::new(r"C:\w"), 4096, None, &cancel)
-            .unwrap_err();
+        let stopped =
+            usage_from_listing(&*journal, &*fs, &volume_path("C:/w"), 4096, None, &cancel)
+                .unwrap_err();
         assert_eq!(stopped.kind(), std::io::ErrorKind::Interrupted);
         assert!(!listed_to_end(&stopped));
     }
@@ -1059,19 +1081,22 @@ mod tests {
             |name: &str, size| Entry::new(name, EntryKind::File, size, None, 0x400 | 0x40_0000);
         let cloud_dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, CLOUD_DIR);
         let fs = FakeFs::new();
-        fs.insert_dir(r"C:\", vec![dir("w")]);
-        fs.insert_dir(r"C:\w", vec![file("a.txt", 10), cloud_dir("OneDrive")]);
+        fs.insert_dir(volume_path("C:/"), vec![dir("w")]);
         fs.insert_dir(
-            r"C:\w\OneDrive",
+            volume_path("C:/w"),
+            vec![file("a.txt", 10), cloud_dir("OneDrive")],
+        );
+        fs.insert_dir(
+            volume_path("C:/w/OneDrive"),
             vec![online_only("doc.docx", 5000), cloud_dir("sub")],
         );
-        fs.insert_dir(r"C:\w\OneDrive\sub", vec![file("deep.txt", 7)]);
+        fs.insert_dir(volume_path("C:/w/OneDrive/sub"), vec![file("deep.txt", 7)]);
         let journal = FakeJournal::new(1);
-        journal.set_listing_from(&*fs, r"C:\");
+        journal.set_listing_from(&*fs, volume_path("C:/"));
         let cancel = AtomicBool::new(false);
-        let walked = usage(&*fs, Path::new(r"C:\w"), 4096, &cancel, &mut |_| {}).unwrap();
+        let walked = usage(&*fs, &volume_path("C:/w"), 4096, &cancel, &mut |_| {}).unwrap();
         let listed =
-            usage_from_listing(&*journal, &*fs, Path::new(r"C:\w"), 4096, None, &cancel).unwrap();
+            usage_from_listing(&*journal, &*fs, &volume_path("C:/w"), 4096, None, &cancel).unwrap();
         assert_eq!(listed, walked);
         assert_eq!(
             (listed.usage.bytes, listed.usage.folders),
@@ -1095,7 +1120,7 @@ mod tests {
         };
         let journal = FakeJournal::new(1);
         journal.set_listing(
-            r"C:\",
+            volume_path("C:/"),
             vec![
                 item(LISTED_ROOT, "Users", true, 0), // 0
                 item(0, "me", true, 0),              // 1
@@ -1109,55 +1134,68 @@ mod tests {
         let fs = FakeFs::new();
         // Default can be read; Bob's folder can't (not in the fake: listing it fails).
         fs.insert_dir(
-            r"C:\Users\Default",
+            volume_path("C:/Users/Default"),
             vec![dir("AppData"), file("NTUSER.DAT", 300)],
         );
-        fs.insert_dir(r"C:\Users\Default\AppData", vec![file("x", 4000)]);
+        fs.insert_dir(
+            volume_path("C:/Users/Default/AppData"),
+            vec![file("x", 4000)],
+        );
         // Walks go below `dir` as it is spelled (Windows doesn't mind the case; the fake does).
         fs.insert_dir(
-            r"c:\users\Default",
+            volume_path("c:/users/Default"),
             vec![dir("AppData"), file("NTUSER.DAT", 300)],
         );
-        fs.insert_dir(r"c:\users\Default\AppData", vec![file("x", 4000)]);
+        fs.insert_dir(
+            volume_path("c:/users/Default/AppData"),
+            vec![file("x", 4000)],
+        );
         let profiles = Profiles {
-            dir: PathBuf::from(r"C:\Users"),
-            mine: Some(PathBuf::from(r"C:\Users\me")),
+            dir: volume_path("C:/Users"),
+            mine: Some(volume_path("C:/Users/me")),
         };
         let cancel = AtomicBool::new(false);
         let count = |dir: &str| {
-            usage_from_listing(&*journal, &*fs, Path::new(dir), 0, Some(&profiles), &cancel)
+            usage_from_listing(
+                &*journal,
+                &*fs,
+                &volume_path(dir),
+                0,
+                Some(&profiles),
+                &cancel,
+            )
         };
-        for dir in [r"C:\", r"C:\Users", r"c:\users"] {
+        for dir in ["C:/", "C:/Users", "c:/users"] {
             let space = count(dir).unwrap();
             assert_eq!(space.usage.bytes, 10 + 20 + 300 + 4000, "{dir}");
             assert!(space.usage.partial, "{dir}: Bob's can't be read");
         }
-        let users = count(r"C:\Users").unwrap();
+        let users = count("C:/Users").unwrap();
         assert!(
             users
                 .children
-                .contains(&(PathBuf::from(r"C:\Users\Default"), 4300)),
+                .contains(&(volume_path("C:/Users/Default"), 4300)),
             "{:?}",
             users.children
         );
-        let mine = count(r"C:\Users\me").unwrap();
+        let mine = count("C:/Users/me").unwrap();
         assert_eq!((mine.usage.bytes, mine.usage.partial), (10, false));
         let lists = journal.list_calls();
-        for dir in [r"C:\Users\Default", r"C:\users\bob\x"] {
+        for dir in ["C:/Users/Default", "C:/users/bob/x"] {
             let err = count(dir).unwrap_err();
             assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{dir}");
             assert!(!listed_to_end(&err));
         }
         assert_eq!(journal.list_calls(), lists, "not read for those");
         assert!(!profiles.hides("PUBLIC") && !profiles.hides("Me") && profiles.hides("default"));
-        assert!(!profiles.hidden(Path::new(r"C:\Users")));
-        assert!(profiles.hidden(Path::new(r"C:\USERS\Bob")));
+        assert!(!profiles.hidden(&volume_path("C:/Users")));
+        assert!(profiles.hidden(&volume_path("C:/USERS/Bob")));
         assert_eq!(
-            profiles.way_down(Path::new(r"c:\")),
+            profiles.way_down(&volume_path("c:/")),
             Some(vec!["users".to_owned()])
         );
-        assert_eq!(profiles.way_down(Path::new(r"C:\Users\me")), None);
-        assert_eq!(profiles.way_down(Path::new(r"D:\")), None);
+        assert_eq!(profiles.way_down(&volume_path("C:/Users/me")), None);
+        assert_eq!(profiles.way_down(&volume_path("D:/")), None);
     }
 
     /// Several roots in one pass count the same as walking each one alone, each into its own
@@ -1165,18 +1203,18 @@ mod tests {
     #[test]
     fn usage_of_many_matches_walking_each_root() {
         let fs = FakeFs::new();
-        fs.insert_dir(r"C:\a", vec![file("a.mp4", 5000), dir("x")]);
-        fs.insert_dir(r"C:\a\x", vec![file("y.txt", 7), dir("z")]);
-        fs.insert_dir(r"C:\a\x\z", vec![file("deep.rs", 11)]);
-        fs.insert_dir(r"C:\b", vec![file("b.pdf", 300)]);
+        fs.insert_dir("a", vec![file("a.mp4", 5000), dir("x")]);
+        fs.insert_dir("a/x", vec![file("y.txt", 7), dir("z")]);
+        fs.insert_dir("a/x/z", vec![file("deep.rs", 11)]);
+        fs.insert_dir("b", vec![file("b.pdf", 300)]);
         // C:\gone can't be listed.
         let cancel = AtomicBool::new(false);
         let cluster = 4096;
         let roots = vec![
-            (PathBuf::from(r"C:\a"), 0),
-            (PathBuf::from(r"C:\b"), 1),
-            (PathBuf::from(r"C:\gone"), 2),
-            (PathBuf::from(r"C:\a\x"), 0),
+            (PathBuf::from("a"), 0),
+            (PathBuf::from("b"), 1),
+            (PathBuf::from("gone"), 2),
+            (PathBuf::from("a/x"), 0),
         ];
         let many = usage_of_many(&*fs, roots, 3, cluster, &cancel, &mut |_| {}).unwrap();
         let alone = |path: &str| {
@@ -1184,11 +1222,11 @@ mod tests {
                 .unwrap()
                 .usage
         };
-        let mut first = alone(r"C:\a");
-        first += alone(r"C:\a\x");
+        let mut first = alone("a");
+        first += alone("a/x");
         assert_eq!(many[0], first);
-        assert_eq!(many[1], alone(r"C:\b"));
-        assert_eq!(many[2], alone(r"C:\gone"));
+        assert_eq!(many[1], alone("b"));
+        assert_eq!(many[2], alone("gone"));
         assert!(many[2].partial && !many[0].partial && !many[1].partial);
         let none = usage_of_many(&*fs, Vec::new(), 2, 0, &cancel, &mut |_| {
             panic!("no report")
@@ -1200,14 +1238,14 @@ mod tests {
     #[test]
     fn usage_of_many_reports_progress() {
         let fs = FakeFs::new();
-        fs.insert_dir(r"C:\a", vec![file("f", 10), dir("slow")]);
-        fs.insert_dir(r"C:\a\slow", vec![file("g", 5)]);
-        fs.set_delay(r"C:\a\slow", std::time::Duration::from_millis(350));
+        fs.insert_dir("a", vec![file("f", 10), dir("slow")]);
+        fs.insert_dir("a/slow", vec![file("g", 5)]);
+        fs.set_delay("a/slow", std::time::Duration::from_millis(350));
         let cancel = AtomicBool::new(false);
         let mut seen: Vec<u64> = Vec::new();
         let done = usage_of_many(
             &*fs,
-            vec![(PathBuf::from(r"C:\a"), 0)],
+            vec![(PathBuf::from("a"), 0)],
             1,
             0,
             &cancel,
@@ -1224,9 +1262,9 @@ mod tests {
     fn usage_of_many_stops_when_cancelled() {
         let fs = FakeFs::new();
         let names: Vec<String> = (0..40).map(|i| format!("d{i}")).collect();
-        fs.insert_dir(r"C:\a", names.iter().map(|n| dir(n.as_str())).collect());
+        fs.insert_dir("a", names.iter().map(|n| dir(n.as_str())).collect());
         for name in &names {
-            let path = Path::new(r"C:\a").join(name);
+            let path = Path::new("a").join(name);
             fs.set_delay(path.clone(), std::time::Duration::from_millis(100));
             fs.insert_dir(path, vec![file("f", 1)]);
         }
@@ -1234,7 +1272,7 @@ mod tests {
         let started = std::time::Instant::now();
         let result = usage_of_many(
             &*fs,
-            vec![(PathBuf::from(r"C:\a"), 0)],
+            vec![(PathBuf::from("a"), 0)],
             1,
             0,
             &cancel,
@@ -1247,7 +1285,7 @@ mod tests {
         let before = fs.read_dir_calls();
         let again = usage_of_many(
             &*fs,
-            vec![(PathBuf::from(r"C:\a"), 0)],
+            vec![(PathBuf::from("a"), 0)],
             1,
             0,
             &cancel,
@@ -1262,19 +1300,19 @@ mod tests {
     #[test]
     fn a_panicking_walker_leaves_a_partial_count() {
         let fs = FakeFs::new();
-        fs.insert_dir(r"C:\q", vec![dir("bad"), dir("good")]);
-        fs.insert_dir(r"C:\q\good", vec![file("g", 5)]);
-        fs.crash(r"C:\q\bad");
+        fs.insert_dir("q", vec![dir("bad"), dir("good")]);
+        fs.insert_dir("q/good", vec![file("g", 5)]);
+        fs.crash("q/bad");
         let cancel = AtomicBool::new(false);
-        let space = usage(&*fs, Path::new(r"C:\q"), 0, &cancel, &mut |_| {}).unwrap();
+        let space = usage(&*fs, Path::new("q"), 0, &cancel, &mut |_| {}).unwrap();
         assert_eq!((space.usage.bytes, space.usage.partial), (5, true));
 
         let names: Vec<String> = (0..WALKERS + 2).map(|i| format!("d{i}")).collect();
-        fs.insert_dir(r"C:\all", names.iter().map(|n| dir(n.as_str())).collect());
+        fs.insert_dir("all", names.iter().map(|n| dir(n.as_str())).collect());
         for name in &names {
-            fs.crash(Path::new(r"C:\all").join(name));
+            fs.crash(Path::new("all").join(name));
         }
-        let space = usage(&*fs, Path::new(r"C:\all"), 0, &cancel, &mut |_| {}).unwrap();
+        let space = usage(&*fs, Path::new("all"), 0, &cancel, &mut |_| {}).unwrap();
         assert!(space.usage.partial);
     }
 
@@ -1283,20 +1321,17 @@ mod tests {
         let fs = FakeFs::new();
         let placeholder = 0x40_0000;
         fs.insert_dir(
-            r"C:\u",
+            "u",
             vec![
                 dir("a"),
                 file("small", 1),
                 Entry::new("cloud", EntryKind::File, 9000, None, placeholder),
             ],
         );
-        fs.insert_dir(
-            r"C:\u\a",
-            vec![file("x", 4096), file("y", 4097), dir("gone")],
-        );
+        fs.insert_dir("u/a", vec![file("x", 4096), file("y", 4097), dir("gone")]);
         let cancel = AtomicBool::new(false);
         let mut steps = 0;
-        let got = usage(&*fs, Path::new(r"C:\u"), 4096, &cancel, &mut |_| steps += 1)
+        let got = usage(&*fs, Path::new("u"), 4096, &cancel, &mut |_| steps += 1)
             .unwrap()
             .usage;
         assert_eq!(got.bytes, 1 + 9000 + 4096 + 4097);
@@ -1307,7 +1342,7 @@ mod tests {
         assert!(steps >= 1, "progress as it goes");
         cancel.store(true, Ordering::Relaxed);
         assert_eq!(
-            usage(&*fs, Path::new(r"C:\u"), 4096, &cancel, &mut |_| {}),
+            usage(&*fs, Path::new("u"), 4096, &cancel, &mut |_| {}),
             None
         );
     }
@@ -1340,16 +1375,16 @@ mod tests {
     fn space_splits_by_category_and_by_folder() {
         let fs = FakeFs::new();
         fs.insert_dir(
-            r"C:\s",
+            "s",
             vec![dir("big"), dir("small"), dir("empty"), file("loose.txt", 7)],
         );
-        fs.insert_dir(r"C:\s\big", vec![dir("deep"), file("a.mp4", 1000)]);
-        fs.insert_dir(r"C:\s\big\deep", vec![file("b.jpg", 500), file("c.rs", 20)]);
-        fs.insert_dir(r"C:\s\small", vec![file("d.zip", 30)]);
-        fs.insert_dir(r"C:\s\empty", vec![]);
+        fs.insert_dir("s/big", vec![dir("deep"), file("a.mp4", 1000)]);
+        fs.insert_dir("s/big/deep", vec![file("b.jpg", 500), file("c.rs", 20)]);
+        fs.insert_dir("s/small", vec![file("d.zip", 30)]);
+        fs.insert_dir("s/empty", vec![]);
         let cancel = AtomicBool::new(false);
         let mut seen = Vec::new();
-        let space = usage(&*fs, Path::new(r"C:\s"), 0, &cancel, &mut |s| {
+        let space = usage(&*fs, Path::new("s"), 0, &cancel, &mut |s| {
             seen.push(s.usage.bytes);
         })
         .unwrap();
@@ -1366,8 +1401,8 @@ mod tests {
         assert_eq!(
             space.largest(3),
             vec![
-                (PathBuf::from(r"C:\s\big"), 1520),
-                (PathBuf::from(r"C:\s\small"), 30),
+                (PathBuf::from("s/big"), 1520),
+                (PathBuf::from("s/small"), 30),
             ],
             "folders with nothing in them are left out"
         );
@@ -1409,21 +1444,21 @@ mod tests {
     #[test]
     fn sums_nested_files_and_skips_links() {
         let fs = FakeFs::new();
-        fs.insert_dir(r"C:\s", vec![dir("a"), file("top.txt", 10)]);
-        fs.insert_dir(r"C:\s\a", vec![dir("b"), file("x", 100)]);
-        fs.insert_dir(r"C:\s\a\b", vec![file("y", 1000), file("z", 1)]);
+        fs.insert_dir("s", vec![dir("a"), file("top.txt", 10)]);
+        fs.insert_dir("s/a", vec![dir("b"), file("x", 100)]);
+        fs.insert_dir("s/a/b", vec![file("y", 1000), file("z", 1)]);
         let cancel = AtomicBool::new(false);
-        let size = dir_size(&*fs, Path::new(r"C:\s"), &cancel).unwrap();
+        let size = dir_size(&*fs, Path::new("s"), &cancel).unwrap();
         assert_eq!((size.bytes, size.files, size.partial), (1111, 4, false));
 
         // Unreadable subfolder: marked partial, the rest still counted.
-        fs.insert_dir(r"C:\t", vec![dir("gone"), file("k", 5)]);
-        let size = dir_size(&*fs, Path::new(r"C:\t"), &cancel).unwrap();
+        fs.insert_dir("t", vec![dir("gone"), file("k", 5)]);
+        let size = dir_size(&*fs, Path::new("t"), &cancel).unwrap();
         assert_eq!((size.bytes, size.partial), (5, true));
 
-        assert_eq!(dir_size(&*fs, Path::new(r"C:\nope"), &cancel), None);
+        assert_eq!(dir_size(&*fs, Path::new("nope"), &cancel), None);
         cancel.store(true, Ordering::Relaxed);
-        assert_eq!(dir_size(&*fs, Path::new(r"C:\s"), &cancel), None, "cancel");
+        assert_eq!(dir_size(&*fs, Path::new("s"), &cancel), None, "cancel");
     }
 
     #[test]
@@ -1431,24 +1466,24 @@ mod tests {
         let fs = FakeFs::new();
         let at = |s| Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s));
         fs.insert_dir(
-            r"C:\s",
+            "s",
             vec![Entry::new("a", EntryKind::Dir, 0, at(1), 0), file("top", 1)],
         );
         fs.insert_dir(
-            r"C:\s\a",
+            "s/a",
             vec![
                 Entry::new("b", EntryKind::Dir, 0, at(2), 0),
                 dir("gone"),
                 file("x", 10),
             ],
         );
-        fs.insert_dir(r"C:\s\a\b", vec![dir("c"), file("y", 100)]);
-        fs.insert_dir(r"C:\s\a\b\c", vec![file("z", 1000)]);
+        fs.insert_dir("s/a/b", vec![dir("c"), file("y", 100)]);
+        fs.insert_dir("s/a/b/c", vec![file("z", 1000)]);
         let cancel = AtomicBool::new(false);
         let mut found = Vec::new();
         let total =
-            dir_size_tree(&*fs, Path::new(r"C:\s"), 2, &cancel, &mut |s| found.push(s)).unwrap();
-        assert_eq!(total, dir_size(&*fs, Path::new(r"C:\s"), &cancel).unwrap());
+            dir_size_tree(&*fs, Path::new("s"), 2, &cancel, &mut |s| found.push(s)).unwrap();
+        assert_eq!(total, dir_size(&*fs, Path::new("s"), &cancel).unwrap());
         assert_eq!((total.bytes, total.partial), (1111, true));
         let sizes: Vec<(&Path, Option<SystemTime>, u64)> = found
             .iter()
@@ -1458,13 +1493,13 @@ mod tests {
         assert_eq!(
             sizes,
             [
-                (Path::new(r"C:\s\a\b"), at(2), 1100),
-                (Path::new(r"C:\s\a"), at(1), 1110),
+                (Path::new("s/a/b"), at(2), 1100),
+                (Path::new("s/a"), at(1), 1110),
             ]
         );
         cancel.store(true, Ordering::Relaxed);
         assert_eq!(
-            dir_size_tree(&*fs, Path::new(r"C:\s"), 2, &cancel, &mut |_| {}),
+            dir_size_tree(&*fs, Path::new("s"), 2, &cancel, &mut |_| {}),
             None
         );
     }
@@ -1475,10 +1510,10 @@ mod tests {
     fn real_fs_walk_matches_listing() {
         let tmp_dir = tempfile::tempdir().unwrap();
         let root = tmp_dir.path().to_path_buf();
-        std::fs::create_dir_all(root.join(r"a\b")).unwrap();
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
         std::fs::write(root.join("one"), [0u8; 10]).unwrap();
-        std::fs::write(root.join(r"a\two"), [0u8; 200]).unwrap();
-        std::fs::write(root.join(r"a\b\three"), [0u8; 3000]).unwrap();
+        std::fs::write(root.join("a/two"), [0u8; 200]).unwrap();
+        std::fs::write(root.join("a/b/three"), [0u8; 3000]).unwrap();
         let cancel = AtomicBool::new(false);
         let real = crate::fs::RealFs;
         let size = dir_size(&real, &root, &cancel).unwrap();

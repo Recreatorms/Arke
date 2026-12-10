@@ -1215,12 +1215,16 @@ Extra text.
 
     #[test]
     fn only_paths_inside_the_folder_are_local_images() {
-        let local = |src: &str| local_image_path(src).map(|p| p.to_string_lossy().into_owned());
-        assert_eq!(local("a.png").as_deref(), Some("a.png"));
-        assert_eq!(local("./img/a.png").as_deref(), Some(r"img\a.png"));
-        assert_eq!(local(r"img\a b.png").as_deref(), Some(r"img\a b.png"));
-        assert_eq!(local("my%20pic.png").as_deref(), Some("my pic.png"));
-        assert_eq!(local("a.png?raw=true").as_deref(), Some("a.png"));
+        use std::path::Path;
+        for (src, expected) in [
+            ("a.png", "a.png"),
+            ("./img/a.png", "img/a.png"),
+            (r"img\a b.png", "img/a b.png"),
+            ("my%20pic.png", "my pic.png"),
+            ("a.png?raw=true", "a.png"),
+        ] {
+            assert_eq!(local_image_path(src).as_deref(), Some(Path::new(expected)));
+        }
         for outside in [
             "../a.png",
             "img/../../a.png",
@@ -1242,7 +1246,7 @@ Extra text.
             "#top",
             ".",
         ] {
-            assert_eq!(local(outside), None, "{outside}");
+            assert_eq!(local_image_path(outside), None, "{outside}");
         }
     }
 
