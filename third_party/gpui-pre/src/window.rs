@@ -3476,6 +3476,21 @@ impl Window {
         self.platform_window.window_controls()
     }
 
+    /// Whether the app-drawn title bar uses the system's window buttons.
+    pub fn has_native_caption(&self) -> bool {
+        self.platform_window.has_native_caption()
+    }
+
+    /// Width to reserve at the right edge for the system's buttons.
+    pub fn native_caption_width(&self) -> Pixels {
+        self.platform_window.native_caption_width()
+    }
+
+    /// Switches the controls in the app-drawn title bar where supported.
+    pub fn set_native_caption(&self, native: bool) {
+        self.platform_window.set_native_caption(native);
+    }
+
     /// Updates the window's title at the platform level.
     pub fn set_window_title(&mut self, title: &str) {
         self.platform_window.set_title(title);
@@ -4055,8 +4070,9 @@ impl Window {
         self.invalidator.replace_views(views);
     }
 
+    /// Submits the most recently drawn frame, including before a hidden window is shown.
     #[profiling::function]
-    fn present(&mut self) {
+    pub fn present(&mut self) {
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]

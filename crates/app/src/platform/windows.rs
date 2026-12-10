@@ -102,7 +102,7 @@ fn compressed_size(path: &Path) -> Option<u64> {
     Some((u64::from(high) << 32) | u64::from(low))
 }
 
-fn known_folder(id: &GUID) -> Option<PathBuf> {
+pub(crate) fn known_folder(id: &GUID) -> Option<PathBuf> {
     // SAFETY: id points to a valid GUID constant. KF_FLAG_DONT_VERIFY skips the existence check,
     // so a folder redirected to a network share doesn't hit the network. Freed below.
     let pwstr = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None) }.ok()?;
@@ -2539,11 +2539,20 @@ pub(crate) fn open_in_explorer(target: &str) -> bool {
 /// `SetForegroundWindow` allowed. It runs on its own thread because activating the window sends
 /// messages to it, which must not happen while the UI thread is busy inside GPUI.
 pub(crate) fn bring_to_front(window: WindowRef, also: Option<u32>) {
+    bring_to_front_when(window, also, false, || true);
+}
+
+pub(crate) fn bring_to_front_when(
+    window: WindowRef,
+    also: Option<u32>,
+    show_hidden: bool,
+    allowed: impl Fn() -> bool + Send + 'static,
+) {
     let hwnd = window.raw();
     let spawned = std::thread::Builder::new()
         .name("to-front".into())
         .spawn(move || {
-            let front = raise(hwnd, also);
+            let front = raise(hwnd, also, show_hidden, allowed);
             log::info!("window to front: {}", if front { "yes" } else { "no" });
         });
     if let Err(err) = spawned {
@@ -2649,12 +2658,16 @@ const RAISE_FOR: std::time::Duration = std::time::Duration::from_millis(800);
 const RAISE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(40);
 
 /// Returns whether the window ended up in front. Runs on the `to-front` thread.
-fn raise(hwnd: isize, also: Option<u32>) -> bool {
+fn raise(hwnd: isize, also: Option<u32>, show_hidden: bool, allowed: impl Fn() -> bool) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, IsIconic, SW_RESTORE, ShowWindowAsync,
     };
     let target = HWND(hwnd as *mut _);
+    if !allowed() {
+        // SAFETY: the foreground may already be the requested target.
+        return unsafe { GetForegroundWindow() } == target;
+    }
     // SAFETY: a plain Win32 call on Arke's own window.
     if unsafe { IsIconic(target) }.as_bool() {
         // Ignored: whether the window came to the front is read back at the end.
@@ -2674,7 +2687,8 @@ fn raise(hwnd: isize, also: Option<u32>) -> bool {
     loop {
         tries += 1;
         // SAFETY: no arguments.
-        if unsafe { GetForegroundWindow() } == target || take_foreground(target, also) {
+        let already_in_front = unsafe { GetForegroundWindow() } == target;
+        if already_in_front || (allowed() && take_foreground(target, also, show_hidden)) {
             if tries > 1 {
                 log::info!(
                     "window to front: took {tries} tries over {} ms",
@@ -2682,6 +2696,9 @@ fn raise(hwnd: isize, also: Option<u32>) -> bool {
                 );
             }
             return true;
+        }
+        if !allowed() {
+            return false;
         }
         if started.elapsed() >= RAISE_FOR {
             // SAFETY: no arguments.
@@ -2694,6 +2711,28 @@ fn raise(hwnd: isize, also: Option<u32>) -> bool {
             return false;
         }
         std::thread::sleep(RAISE_RETRY_AFTER);
+    }
+}
+
+pub(crate) fn show_prepared_window(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, SW_SHOWNORMAL, SetWindowPlacement, WINDOWPLACEMENT,
+    };
+
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the placement is a correctly sized local for Arke's own window.
+    let result = unsafe { GetWindowPlacement(hwnd, &mut placement) }.and_then(|()| {
+        // Show at the current bounds using Windows' normal opening transition. Unlike
+        // ShowWindow, this is unaffected by the helper's hidden startup state.
+        placement.showCmd = SW_SHOWNORMAL.0 as u32;
+        // SAFETY: only the show command changed in the placement read for this window.
+        unsafe { SetWindowPlacement(hwnd, &placement) }
+    });
+    if let Err(error) = result {
+        log::warn!("cannot show the prepared window: {error}");
     }
 }
 
@@ -2711,10 +2750,15 @@ fn window_class(hwnd: windows::Win32::Foundation::HWND) -> String {
 
 /// One try at making `target` the foreground window, sharing input state with the thread that holds
 /// the foreground (and `also`) while `SetForegroundWindow` runs. True when it is in front after.
-fn take_foreground(target: windows::Win32::Foundation::HWND, also: Option<u32>) -> bool {
+fn take_foreground(
+    target: windows::Win32::Foundation::HWND,
+    also: Option<u32>,
+    show_hidden: bool,
+) -> bool {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+        SetForegroundWindow,
     };
     // SAFETY: no arguments.
     let front = unsafe { GetForegroundWindow() };
@@ -2736,12 +2780,15 @@ fn take_foreground(target: windows::Win32::Foundation::HWND, also: Option<u32>) 
         // that is gone; every attach is detached again below.
         .filter(|&t| unsafe { AttachThreadInput(me, t, true) }.as_bool())
         .collect();
-    // Ignored, both: whether the window came to the front is read back at the end, and the
-    // caller logs it.
-    // SAFETY: a plain Win32 call on Arke's own window.
-    let _ = unsafe { BringWindowToTop(target) };
-    // SAFETY: as above.
-    let _ = unsafe { SetForegroundWindow(target) };
+    // SAFETY: the foreground worker changes only the requested window.
+    if show_hidden && !unsafe { IsWindowVisible(target) }.as_bool() {
+        show_prepared_window(target);
+    } else {
+        let _ = unsafe { BringWindowToTop(target) };
+    }
+    if unsafe { GetForegroundWindow() } != target {
+        let _ = unsafe { SetForegroundWindow(target) };
+    }
     for thread in attached {
         // Ignored: a detach fails only for a thread that is gone, which leaves nothing attached.
         // SAFETY: undoes an attach made above, with the same thread ids.

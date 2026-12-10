@@ -15,6 +15,28 @@ use crate::{
     workspace,
 };
 
+pub(crate) fn follow_native_caption(store: &gpui::Entity<settings::SettingsStore>, cx: &mut App) {
+    if !cfg!(windows) {
+        return;
+    }
+    let mut native = store.read(cx).settings.native_caption;
+    cx.observe(store, move |store, cx| {
+        let wanted = store.read(cx).settings.native_caption;
+        if wanted == native {
+            return;
+        }
+        native = wanted;
+        for handle in cx.windows() {
+            if handle.downcast::<workspace::Workspace>().is_some()
+                || handle.downcast::<crate::properties::Properties>().is_some()
+            {
+                let _ = handle.update(cx, |_, window, _| window.set_native_caption(wanted));
+            }
+        }
+    })
+    .detach();
+}
+
 /// Drives removed, locked or dismounted from outside Arke: watchers on them were already closed
 /// on the notification thread (`platform/src/windows/devnotify.rs`); here every window moves its tabs off the drive.
 /// A drive plugged in or pulled out also has every sidebar read its drives again.

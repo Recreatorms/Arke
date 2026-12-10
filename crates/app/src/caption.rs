@@ -12,6 +12,20 @@ use gpui::{
     WindowControlArea, canvas, fill, point, px,
 };
 
+pub(crate) fn native_caption(cx: &gpui::App) -> bool {
+    cfg!(windows)
+        && crate::settings::SettingsStore::try_global(cx)
+            .is_some_and(|store| store.read(cx).settings.native_caption)
+}
+
+pub(crate) fn caption_width(window: &gpui::Window) -> Pixels {
+    if window.has_native_caption() {
+        window.native_caption_width()
+    } else {
+        crate::theme::h_ctl() * 3. + crate::theme::s_2() * 2.
+    }
+}
+
 /// How far from an edge a button may sit and still be stretched to it: the title bar's padding.
 /// A button further in (not in the window's top-right corner) keeps its own size.
 fn edge_reach() -> gpui::Pixels {

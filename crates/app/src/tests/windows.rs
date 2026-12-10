@@ -115,6 +115,214 @@ fn no_window_yet(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(windows)]
+#[gpui::test]
+fn file_dialog_footer_keeps_type_right_of_name_and_buttons_below(cx: &mut TestAppContext) {
+    no_window_yet(cx);
+    let services = services(&fake_fs());
+    let window = cx.update(|cx| {
+        let _ = crate::file_dialogs::set_test_picker(cx);
+        crate::app_windows::open_file_dialog_window(cx, &services, p(r"C:\a"), None).unwrap()
+    });
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    let name = visual.debug_bounds("file-dialog-name").unwrap();
+    let kind = visual.debug_bounds("file-dialog-type").unwrap();
+    let open = visual.debug_bounds("file-dialog-open").unwrap();
+    let cancel = visual.debug_bounds("file-dialog-cancel").unwrap();
+    assert!(kind.origin.x >= name.origin.x + name.size.width);
+    assert!((kind.center().y - name.center().y).abs() <= gpui::px(1.));
+    assert!(open.origin.y >= kind.origin.y + kind.size.height);
+    assert!(cancel.origin.x > open.origin.x);
+    assert!(visual.debug_bounds("file-dialog-restore").is_none());
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn file_dialog_cancel_closes_only_the_arke_picker_and_cancels_the_native_request(
+    cx: &mut TestAppContext,
+) {
+    no_window_yet(cx);
+    let services = services(&fake_fs());
+    let (other, picker, cancelled) = cx.update(|cx| {
+        assert!(crate::app_windows::open_explorer(
+            cx,
+            &services,
+            Some(p(r"C:\b")),
+            None,
+            Instant::now()
+        ));
+        let other = crate::app_windows::last_window(cx).unwrap();
+        let cancelled = crate::file_dialogs::set_test_picker(cx);
+        let picker =
+            crate::app_windows::open_file_dialog_window(cx, &services, p(r"C:\a"), None).unwrap();
+        crate::file_dialogs::observe_test_picker_window(picker.window_id(), cx);
+        (other, picker, cancelled)
+    });
+    let mut visual = VisualTestContext::from_window(picker.into(), cx);
+    let cancel = visual.debug_bounds("file-dialog-cancel").unwrap();
+    visual.simulate_click(cancel.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(picker.read(cx).is_err());
+        assert!(other.read(cx).is_ok());
+    });
+    assert!(
+        cancelled(),
+        "closing Arke must cancel the original request without restoring it"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires the actual Windows DirectX renderer"]
+fn file_dialog_workspace_draws_into_a_hidden_native_window() {
+    use ::windows::Win32::Foundation::HWND;
+    use ::windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+    let (result, rendered) = flume::bounded(1);
+    gpui_platform::application()
+        .with_assets(crate::assets::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx| {
+            let _ = crate::file_dialogs::set_test_picker(cx);
+            let services = services(&fake_fs());
+            let picker =
+                crate::app_windows::open_file_dialog_window(cx, &services, p(r"C:\a"), None)
+                    .expect("creating the file picker");
+            let frame = gpui::AnyWindowHandle::from(picker)
+                .update(cx, |_, window, cx| {
+                    let hwnd = HWND(crate::shell::window_ref(window).unwrap().raw() as *mut _);
+                    // SAFETY: this test owns the real picker window and keeps it hidden.
+                    assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+                    window.draw(cx).clear(cx);
+                    window.present();
+                    assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+                    window.render_to_image()
+                })
+                .and_then(std::convert::identity);
+            let drawn = frame
+                .map(|image| {
+                    let first = *image.get_pixel(0, 0);
+                    let varied_pixels = image
+                        .pixels()
+                        .filter(|pixel| **pixel != first)
+                        .take(100)
+                        .count();
+                    (image.width(), image.height(), varied_pixels)
+                })
+                .map_err(|error| error.to_string());
+            let _ = result.send(drawn);
+            cx.quit();
+        });
+    let (width, height, varied_pixels) = rendered.try_recv().unwrap().unwrap();
+    assert!(
+        width >= 400 && height >= 300,
+        "bad render target dimensions {width}×{height}"
+    );
+    assert_eq!(varied_pixels, 100);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a native Windows window"]
+fn file_dialog_native_caption_changes_only_the_buttons_in_the_client_title_row() {
+    use ::windows::Win32::Foundation::{HWND, POINT, RECT};
+    use ::windows::Win32::Graphics::Gdi::ClientToScreen;
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetClientRect, GetWindowLongW, IsWindowVisible, WINDOW_STYLE, WS_CAPTION,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    };
+
+    let client_top_and_height = |hwnd| {
+        let mut origin = POINT::default();
+        let mut rect = RECT::default();
+        // SAFETY: this reads the client geometry of the test window into local buffers.
+        unsafe {
+            GetClientRect(hwnd, &mut rect).unwrap();
+            assert!(ClientToScreen(hwnd, &mut origin).as_bool());
+        }
+        (origin.y, rect.bottom)
+    };
+    let (result, observed) = flume::bounded(1);
+    gpui_platform::application()
+        .with_assets(crate::assets::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx| {
+            let store = crate::settings::SettingsStore::global(cx);
+            crate::follow_settings::follow_native_caption(&store, cx);
+            let _ = crate::file_dialogs::set_test_picker(cx);
+            let services = services(&fake_fs());
+            let picker =
+                crate::app_windows::open_file_dialog_window(cx, &services, p(r"C:\a"), None)
+                    .expect("creating the file picker");
+            let picker = gpui::AnyWindowHandle::from(picker);
+            let original_client = picker
+                .update(cx, |_, window, _| {
+                    client_top_and_height(HWND(
+                        crate::shell::window_ref(window).unwrap().raw() as *mut _
+                    ))
+                })
+                .unwrap();
+            cx.spawn(async move |cx| {
+                for wanted in [true, false] {
+                    cx.update(|cx| {
+                        store.update(cx, |store, cx| {
+                            store.update(|settings| settings.native_caption = wanted, cx);
+                        });
+                    });
+                    let mut matched = false;
+                    for _ in 0..50 {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(10))
+                            .await;
+                        matched = picker
+                            .update(cx, |_, window, _| {
+                                let hwnd =
+                                    HWND(crate::shell::window_ref(window).unwrap().raw() as *mut _);
+                                // SAFETY: only reads this test's hidden picker window.
+                                let style =
+                                    WINDOW_STYLE(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32);
+                                assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+                                assert!(
+                                    style.contains(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
+                                );
+                                let applied = window.has_native_caption() == wanted
+                                    && style.contains(WS_CAPTION) == wanted;
+                                if applied {
+                                    let client = client_top_and_height(hwnd);
+                                    // The resize frame can differ by a device pixel with
+                                    // WS_CAPTION. The app row must start at the same top edge.
+                                    assert_eq!(client.0, original_client.0);
+                                    assert!(client.1.abs_diff(original_client.1) <= 2);
+                                    assert_eq!(
+                                        window.native_caption_width() > gpui::Pixels::ZERO,
+                                        wanted
+                                    );
+                                }
+                                applied
+                            })
+                            .unwrap();
+                        if matched {
+                            break;
+                        }
+                    }
+                    if !matched {
+                        break;
+                    }
+                    if !wanted {
+                        let _ = result.send(());
+                    }
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    observed
+        .try_recv()
+        .expect("native frame must follow both switch changes");
+}
+
 #[gpui::test]
 fn an_archive_at_startup_loads_in_place(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

@@ -972,6 +972,8 @@ pub(crate) struct Explorer {
     /// The query's result over this folder and the filter computing it (`filters.rs` keeps
     /// it).
     filter: filters::ListFilter,
+    #[cfg(windows)]
+    dialog_type_filter: Option<crate::file_dialogs::TypeFilter>,
     /// The search panel under the box: its filter menu, keyboard position and whether it is
     /// open (`scope.rs` keeps it).
     panel: scope::SearchPanel,
@@ -1356,6 +1358,8 @@ impl Explorer {
             query: String::new(),
             filter_terms: Vec::new(),
             filter: filters::ListFilter::default(),
+            #[cfg(windows)]
+            dialog_type_filter: crate::file_dialogs::active_filter(cx),
             panel: scope::SearchPanel::new(cx.focus_handle()),
             search_pick: search_select::SearchPick::default(),
             similar: similar::Similar::new(),

@@ -332,6 +332,11 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   `src/window.rs` `a11y_tree_update` and `src/events.rs` `handle_activate_msg`: `told_focused`
   remembers what the adapter was told; a `WM_ACTIVATE` that found the adapter borrowed is told on
   the next tree update instead of being lost.
+- `src/window.rs` `WindowsWindow::new`: initializes the DirectX swap chain from the client area.
+  Windows that start hidden can draw at their actual size before the first `WM_SIZE`.
+- `src/window.rs` and `src/events.rs`: the appearance switch puts DWM's buttons in the
+  app-drawn title row. The client starts at the same top edge in either mode and DWM answers
+  hit tests over its own buttons.
 - Windows 10 top border, ported from Zed PR #63821 (not merged upstream yet; every hunk is marked
   `zed#63821`): `src/util.rs` `is_windows_10`, `top_border_color` and `configure_dwm_dark_mode`;
   `src/events.rs` `top_border_height`, `needs_win10_top_border`, `update_top_border`,
@@ -594,6 +599,11 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   `Window::new`: right after `a11y_init` the platform window is asked to show a window it kept
   hidden until then (gpui-pre-windows does, see there), and only after that are its activation,
   visibility and maximized or fullscreen state read and applied, so they are the shown window's.
+- `src/window.rs` `Window::present`: the file picker can submit its first frame while the window
+  is hidden and show it after the frame is ready.
+- `src/window.rs` `Window::has_native_caption`, `Window::native_caption_width` and
+  `Window::set_native_caption`: tell the app when to reserve the system buttons' space in
+  its title row and when to draw its own buttons.
 
 The test platform, which only builds with the `test-support` feature:
 

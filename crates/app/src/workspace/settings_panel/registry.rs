@@ -657,6 +657,15 @@ pub(super) static ROWS: &[Row] = &[
         &appearance::density_options(),
         &s.density
     ))),
+    Row::new(
+        (P::Appearance, G::Type, 35),
+        "native-caption",
+        "settings.native_caption",
+        appearance::native_caption,
+    )
+    .when(appearance::native_caption_shown)
+    .words(&["windows", "title bar", "minimize", "maximize", "close"])
+    .holds(on_off!(native_caption)),
     // Where the layout editor and the way back to the built-in arrangement can always be found,
     // whatever was hidden; the arrangement itself isn't a setting of any row (`layout.rs`).
     Row::new(

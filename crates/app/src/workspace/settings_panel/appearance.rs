@@ -98,6 +98,21 @@ pub(super) fn edit_button(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEl
     )
 }
 
+pub(super) fn native_caption_shown(_: &Page<'_>) -> bool {
+    cfg!(windows)
+}
+
+pub(super) fn native_caption(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Window,
+        t!("settings.native_caption"),
+        None,
+        super::rows::switch("native-caption", p.s.native_caption, |s| {
+            s.native_caption = !s.native_caption;
+        }),
+    )
+}
+
 /// The materials of the sidebar and the top bar (Windows 11 only).
 pub(super) fn material_options() -> [(Material, Cow<'static, str>); 4] {
     [

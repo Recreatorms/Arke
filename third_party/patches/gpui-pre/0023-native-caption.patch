@@ -1,0 +1,64 @@
+Arke: keep the system's window buttons in the app-drawn title bar.
+
+diff --git a/src/platform.rs b/src/platform.rs
+index ab3b5fbc..8678bdac 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1496,6 +1496,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn window_controls(&self) -> WindowControls {
+         WindowControls::default()
+     }
++    fn has_native_caption(&self) -> bool {
++        false
++    }
++    fn native_caption_width(&self) -> Pixels {
++        Pixels::ZERO
++    }
++    fn set_native_caption(&self, _native: bool) {}
+     fn set_client_inset(&self, _inset: Pixels) {}
+     fn set_client_corner_radii(&self, _radii: Corners<Pixels>) {}
+     fn gpu_specs(&self) -> Option<GpuSpecs>;
+@@ -2920,6 +2927,7 @@ impl Default for WindowOptions {
+             titlebar: Some(TitlebarOptions {
+                 title: Default::default(),
+                 appears_transparent: Default::default(),
++                native_caption_buttons: false,
+                 traffic_light_position: Default::default(),
+             }),
+             focus: true,
+@@ -2954,6 +2962,9 @@ pub struct TitlebarOptions {
+     /// Refer to [`WindowOptions::window_decorations`] on Linux
+     pub appears_transparent: bool,
+ 
++    /// Keep the native Windows buttons in an app-drawn title bar.
++    pub native_caption_buttons: bool,
++
+     /// The position of the macOS traffic light buttons
+     pub traffic_light_position: Option<Point<Pixels>>,
+ }
+diff --git a/src/window.rs b/src/window.rs
+index 472443e1..0e00152e 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3476,6 +3476,21 @@ impl Window {
+         self.platform_window.window_controls()
+     }
+ 
++    /// Whether the app-drawn title bar uses the system's window buttons.
++    pub fn has_native_caption(&self) -> bool {
++        self.platform_window.has_native_caption()
++    }
++
++    /// Width to reserve at the right edge for the system's buttons.
++    pub fn native_caption_width(&self) -> Pixels {
++        self.platform_window.native_caption_width()
++    }
++
++    /// Switches the controls in the app-drawn title bar where supported.
++    pub fn set_native_caption(&self, native: bool) {
++        self.platform_window.set_native_caption(native);
++    }
++
+     /// Updates the window's title at the platform level.
+     pub fn set_window_title(&mut self, title: &str) {
+         self.platform_window.set_title(title);

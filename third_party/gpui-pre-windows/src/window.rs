@@ -123,6 +123,8 @@ pub(crate) struct WindowsWindowInner {
     system_settings: WindowsSystemSettings,
     pub(crate) handle: AnyWindowHandle,
     pub(crate) hide_title_bar: bool,
+    pub(crate) native_caption: Cell<bool>,
+    pub(crate) frame_margin: Cell<i32>,
     pub(crate) is_movable: bool,
     pub(crate) is_resizable: bool,
     pub(crate) is_minimizable: bool,
@@ -335,6 +337,8 @@ impl WindowsWindowInner {
             state,
             handle: context.handle,
             hide_title_bar: context.hide_title_bar,
+            native_caption: Cell::new(context.native_caption),
+            frame_margin: Cell::new(0),
             is_movable: context.is_movable,
             is_resizable: context.is_resizable,
             is_minimizable: context.is_minimizable,
@@ -482,6 +486,7 @@ struct WindowCreateContext {
     inner: Option<Result<Rc<WindowsWindowInner>>>,
     handle: AnyWindowHandle,
     hide_title_bar: bool,
+    native_caption: bool,
     display: WindowsDisplay,
     is_movable: bool,
     is_resizable: bool,
@@ -567,6 +572,12 @@ impl WindowsWindow {
             .as_ref()
             .map(|titlebar| titlebar.appears_transparent)
             .unwrap_or(true);
+        let native_caption = hide_title_bar
+            && params.kind == WindowKind::Normal
+            && params
+                .titlebar
+                .as_ref()
+                .is_some_and(|titlebar| titlebar.native_caption_buttons);
         let window_name = HSTRING::from(
             params
                 .titlebar
@@ -584,6 +595,9 @@ impl WindowsWindow {
             (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WINDOW_STYLE(0x0))
         } else {
             let mut dwstyle = WS_SYSMENU;
+            if !hide_title_bar || native_caption {
+                dwstyle |= WS_CAPTION;
+            }
 
             if params.is_resizable {
                 dwstyle |= WS_THICKFRAME | WS_MAXIMIZEBOX;
@@ -626,6 +640,7 @@ impl WindowsWindow {
             inner: None,
             handle,
             hide_title_bar,
+            native_caption,
             display,
             is_movable: params.is_movable && popup.is_none(),
             is_resizable: params.is_resizable && popup.is_none(),
@@ -697,7 +712,27 @@ impl WindowsWindow {
         // so check the inner result first.
         let this = context.inner.take().transpose()?;
         let hwnd = creation_result?;
-        let this = this.unwrap();
+        let window = Self(this.unwrap());
+        let this = &window.0;
+
+        // A window can draw before its first WM_SIZE, especially when opened without
+        // activation or left hidden for offscreen rendering. Its initial swap chain
+        // is 1×1, so initialize it from the real client rectangle now.
+        let mut client = RECT::default();
+        // SAFETY: CreateWindowExW succeeded and the rectangle is a writable local.
+        unsafe { GetClientRect(hwnd, &raw mut client) }.context("Getting initial client area")?;
+        let client_size = size(
+            DevicePixels((client.right - client.left).max(1)),
+            DevicePixels((client.bottom - client.top).max(1)),
+        );
+        this.state
+            .renderer
+            .borrow_mut()
+            .resize(client_size)
+            .context("Sizing the initial DirectX swap chain")?;
+        this.state
+            .logical_size
+            .set(client_size.to_pixels(this.state.scale_factor.get()));
 
         if popup.is_some() {
             set_non_rude_hwnd(hwnd, true);
@@ -708,10 +743,10 @@ impl WindowsWindow {
                 // Returns whether it was visible before, not an error.
                 let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             }
-            return Ok(Self(this));
+            return Ok(window);
         }
 
-        register_drag_drop(&this)?;
+        register_drag_drop(this)?;
         set_non_rude_hwnd(hwnd, true);
         // zed#63821: a dark DWM frame for the Windows 10 top border.
         configure_dwm_dark_mode(hwnd, appearance, this.needs_win10_top_border());
@@ -740,7 +775,7 @@ impl WindowsWindow {
             }));
         }
 
-        Ok(Self(this))
+        Ok(window)
     }
 }
 
@@ -795,6 +830,87 @@ impl PlatformWindow for WindowsWindow {
 
     fn is_maximized(&self) -> bool {
         self.state.is_maximized()
+    }
+
+    fn has_native_caption(&self) -> bool {
+        self.0.native_caption.get()
+    }
+
+    fn native_caption_width(&self) -> Pixels {
+        if !self.0.embedded_caption() {
+            return Pixels::ZERO;
+        }
+        let mut buttons = RECT::default();
+        let mut outer = RECT::default();
+        let mut client = RECT::default();
+        let mut origin = POINT::default();
+        let hwnd = self.0.hwnd;
+        // SAFETY: the live HWND belongs to this window and the output buffers are local.
+        let measured = unsafe {
+            IsWindowVisible(hwnd).as_bool()
+                && !IsIconic(hwnd).as_bool()
+                && DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_CAPTION_BUTTON_BOUNDS,
+                    (&raw mut buttons).cast(),
+                    size_of::<RECT>() as u32,
+                )
+                .is_ok()
+                && buttons.left >= 0
+                && buttons.right > buttons.left
+                && GetWindowRect(hwnd, &mut outer).is_ok()
+                && GetClientRect(hwnd, &mut client).is_ok()
+                && ClientToScreen(hwnd, &mut origin).as_bool()
+        };
+        let width = origin.x + client.right - outer.left - buttons.left;
+        if measured && width > 0 && width <= client.right {
+            px(width as f32 / self.0.state.scale_factor.get())
+        } else {
+            // Before the window is visible DWM has no button rectangle to report.
+            px(138.)
+        }
+    }
+
+    fn set_native_caption(&self, native: bool) {
+        let this = self.0.clone();
+        if this.popup || !this.hide_title_bar {
+            return;
+        }
+        // Changing the frame sends window messages synchronously. Finish the app update first.
+        self.0
+            .executor
+            .spawn(async move {
+                if !unsafe { IsWindow(Some(this.hwnd)) }.as_bool()
+                    || this.native_caption.replace(native) == native
+                {
+                    return;
+                }
+                configure_dwm_dark_mode(
+                    this.hwnd,
+                    this.state.appearance.get(),
+                    this.needs_win10_top_border(),
+                );
+                // The client area can keep exactly the same size, so a resize isn't
+                // required to schedule a new frame for the app's buttons.
+                this.state.force_render_pending.set(true);
+                this.state.frames.wake();
+                if let Some(mut restored) = this.state.fullscreen.get() {
+                    restored.style = with_native_caption(restored.style, native);
+                    this.state.fullscreen.set(Some(restored));
+                    return;
+                }
+                // SAFETY: this is the live HWND owned by this UI thread.
+                unsafe {
+                    let style = WINDOW_STYLE(get_window_long(this.hwnd, GWL_STYLE) as u32);
+                    let style = with_native_caption(style, native);
+                    set_window_long(this.hwnd, GWL_STYLE, style.0 as isize);
+                }
+                this.set_caption_theme(this.hwnd);
+                this.update_frame_margins(this.hwnd);
+                crate::events::notify_frame_changed(this.hwnd);
+                this.state.border_offset.update(this.hwnd).log_err();
+            })
+            .detach();
     }
 
     fn window_bounds(&self) -> WindowBounds {
@@ -1403,6 +1519,14 @@ impl PlatformWindow for WindowsWindow {
 
     fn a11y_update_window_bounds(&self) {
         // Windows UIA handles window bounds tracking automatically.
+    }
+}
+
+fn with_native_caption(style: WINDOW_STYLE, native: bool) -> WINDOW_STYLE {
+    if native {
+        style | WS_CAPTION
+    } else {
+        style & !WS_CAPTION
     }
 }
 

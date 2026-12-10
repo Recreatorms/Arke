@@ -209,6 +209,7 @@ impl Shared {
             // reported (their records name a parent that's gone), so these are compared with the
             // index once the batch is in.
             let mut dirs: Vec<PathBuf> = Vec::new();
+            let before = self.shared_cache.then(|| self.overlay.lock().seq());
             // For the index status: changes per folder, once per batch under one lock. Only
             // what got here counts, so folders the index skips (exclusions) never do.
             self.count_changes(&paths);
@@ -249,6 +250,9 @@ impl Shared {
             }
             self.forget_what_is_gone(&dirs, &listed);
             self.drop_needless_removals();
+            if before.is_some_and(|seq| self.overlay.lock().seq() != seq) {
+                (self.on_change)();
+            }
             let recorded = self.overlay.lock().len();
             if recorded > OVERLAY_MAX {
                 self.request_build(Rebuild::OverlayFull(recorded));

@@ -697,6 +697,9 @@ impl Explorer {
     /// Windows opens with Arke itself isn't handed over: that would only start Arke with it again,
     /// over and over (#913); the tab says so instead.
     pub(super) fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if crate::file_dialogs::submit(cx, std::slice::from_ref(&path)) {
+            return;
+        }
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
         if crate::archive_browser::Location::parse(&path).is_some() {
@@ -761,6 +764,9 @@ impl Explorer {
         mut paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        if crate::file_dialogs::submit(cx, &paths) {
+            return;
+        }
         if self.in_archive() {
             if let Some(path) = paths.into_iter().next() {
                 self.open_file(path, cx);

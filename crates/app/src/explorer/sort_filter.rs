@@ -244,6 +244,25 @@ impl Explorer {
 
     /// The displayed list: filter results when there's a query, otherwise the whole folder.
     pub(crate) fn view(&self) -> Option<Arc<Vec<Entry>>> {
+        let view = self.untyped_view()?;
+        #[cfg(windows)]
+        if let Some(filter) = &self.dialog_type_filter {
+            return Some(filter.apply(view));
+        }
+        Some(view)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn refresh_file_dialog_filter(&mut self, cx: &mut Context<Self>) {
+        self.dialog_type_filter = crate::file_dialogs::active_filter(cx);
+        if let Some(view) = self.view() {
+            self.selection.retain_visible(&view);
+        }
+        self.resolve_cursor();
+        cx.notify();
+    }
+
+    fn untyped_view(&self) -> Option<Arc<Vec<Entry>>> {
         let model = self.model.as_ref()?;
         if self.is_filtering()
             && let Some(f) = self
