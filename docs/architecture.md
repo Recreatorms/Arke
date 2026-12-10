@@ -107,8 +107,7 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
   the theme; controls come from the components (a function named like a control draws one, or
   is on the list of those that stay local, with its reason); no source names one particular
   third-party program.
-- **CI:** the portable crates (`arke-core`, `arke-formats`, `arke-notes`, `arke-remote`,
-  `arke-platform`, and `arke-ui` with GPUI's Linux platform) and the app are also checked on
-  Linux, so Windows-only code can't slip into shared code unnoticed. The app builds there on the
-  platform layer's stand-ins (`platform/unported.rs`), which answer "unsupported"; its build
-  script stops on other systems unless `ARKE_UNPORTED=1` is set.
+- **Local Linux checks** cover the portable crates (`arke-core`, `arke-formats`, `arke-notes`,
+  `arke-remote`, `arke-platform`, and `arke-ui` with GPUI's Linux platform). Set
+  `ARKE_UNPORTED=1` to check the app with its unsupported-platform stand-ins
+  (`platform/unported.rs`). Run the full app test suite on Windows.
