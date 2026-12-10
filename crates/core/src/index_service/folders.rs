@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::IndexService;
-use crate::dirsize::Usage;
-use crate::index::{Index, Overlay};
+use crate::dirsize::{DirSize, Usage};
+use crate::index::{Index, IndexedDirSize, Overlay};
 
 /// A count from the index taken apart ([`IndexService::split_count`]).
 struct Split {
@@ -244,53 +244,59 @@ impl IndexService {
         dir: &Path,
         cancel: &AtomicBool,
     ) -> Option<Vec<(String, crate::dirsize::DirSize)>> {
-        let shared = &self.shared;
-        let root = shared
-            .opts
-            .roots
-            .iter()
-            .position(|r| crate::path::is_within(dir, r))?;
-        let live = shared.journaled.lock().get(root).copied().unwrap_or(false)
-            && shared.caught_up.lock().get(root).copied().unwrap_or(false);
-        if !live {
-            return None;
-        }
-        let index = shared.index.read().clone()?;
-        let overlay = shared.overlay.lock().under(dir);
-        let sizes = index.child_dir_sizes(dir, &overlay, cancel)?;
-        let mut out = Vec::with_capacity(sizes.len());
-        for child in sizes {
-            let mut size = child.size;
-            // Skipped folders: their totals from the listing, or a walk's since they changed.
-            let mut walk = child.unindexed;
-            {
-                let skipped = shared.skipped.lock();
-                for (path, recorded) in child.skipped {
-                    match skipped.usage(&path, &recorded, None) {
-                        Some(counted) => {
-                            size.bytes += counted.bytes;
-                            size.files += counted.files;
-                        }
-                        None => walk.push(path),
+        let sizes = self.child_dir_size_parts(dir, cancel)?;
+        sizes
+            .into_iter()
+            .map(|child| {
+                self.complete_dir_size(child, cancel, |path| {
+                    crate::dirsize::dir_size(self.shared.fs.as_ref(), path, cancel)
+                })
+            })
+            .collect()
+    }
+
+    /// Indexed sizes and the paths still needing disk reads, without walking those paths.
+    pub fn child_dir_size_parts(
+        &self,
+        dir: &Path,
+        cancel: &AtomicBool,
+    ) -> Option<Vec<IndexedDirSize>> {
+        let (index, overlay) = self.live_index_for(dir)?;
+        index.child_dir_sizes(dir, &overlay, cancel)
+    }
+
+    /// Completes one requested child's size, walking only the branches that the index lacks.
+    pub fn complete_dir_size(
+        &self,
+        child: IndexedDirSize,
+        cancel: &AtomicBool,
+        mut walk_size: impl FnMut(&Path) -> Option<DirSize>,
+    ) -> Option<(String, DirSize)> {
+        let mut size = child.size;
+        let mut walk = child.unindexed;
+        {
+            let skipped = self.shared.skipped.lock();
+            for (path, recorded) in child.skipped {
+                match skipped.usage(&path, &recorded, None) {
+                    Some(counted) => {
+                        size.bytes += counted.bytes;
+                        size.files += counted.files;
                     }
+                    None => walk.push(path),
                 }
             }
-            for path in &walk {
-                if cancel.load(Ordering::Relaxed) {
-                    return None;
-                }
-                match crate::dirsize::dir_size(shared.fs.as_ref(), path, cancel) {
-                    Some(walked) => {
-                        size.bytes += walked.bytes;
-                        size.files += walked.files;
-                        size.partial |= walked.partial;
-                    }
-                    None => size.partial = true,
-                }
-            }
-            out.push((child.name, size));
         }
-        Some(out)
+        for path in &walk {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(walked) = walk_size(path) {
+                size += walked;
+            } else {
+                size.partial = true;
+            }
+        }
+        (!cancel.load(Ordering::Relaxed)).then_some((child.name, size))
     }
 
     /// Every item below `dir` this index has, with the changes seen since its build, handed to

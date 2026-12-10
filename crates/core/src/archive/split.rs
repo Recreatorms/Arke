@@ -495,6 +495,7 @@ fn spanned_zip(archive: &Path, end: &EndRecord) -> Result<SplitFile, ArchiveErro
         .and_then(|start| start.checked_add(cd_offset))
         .filter(|start| *start <= parts.end())
         .ok_or_else(|| corrupt("central directory is on a disk that isn't there"))?;
+    super::zip_limits::check_directory(0, cd_size)?;
     if cd_size > parts.end() {
         return Err(corrupt("central directory is larger than the archive"));
     }
@@ -593,6 +594,7 @@ pub(super) fn rewrite_central_directory(
     let mut count = 0u64;
     let mut at = 0;
     while at < cd.len() {
+        super::zip_limits::check_directory(count + 1, cd.len() as u64)?;
         let head = cd
             .get(at..at + CDFH_LEN)
             .filter(|head| le32(head, 0) == CDFH_SIG)

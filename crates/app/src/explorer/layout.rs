@@ -168,7 +168,7 @@ pub(super) struct FitInput {
 /// window, kept between 280 and 380 px so it neither crowds a laptop screen nor turns into a
 /// billboard on a wide monitor. Dragged: that width, between [`preview_min()`] and
 /// [`preview_drag_max()`]. Either way [`fit`] may still squeeze or hide it in a narrow pane.
-pub(super) fn preview_width(window: Pixels, user: Option<Pixels>) -> Pixels {
+pub(crate) fn preview_width(window: Pixels, user: Option<Pixels>) -> Pixels {
     user.map_or_else(
         || (window * PREVIEW_SHARE).clamp(preview_w_min(), preview_w_max()),
         |w| w.clamp(preview_min(), preview_drag_max()),
@@ -251,6 +251,7 @@ pub(crate) fn shared_gap() -> gpui::Pixels {
 /// A split tab's preview: one for the whole tab, at its right end after both panes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SharedPreview {
+    pub(crate) fraction: f32,
     /// Width of the preview.
     pub(crate) width: Pixels,
     /// Widest it may be dragged before a pane would get narrower than its bare list.
@@ -260,7 +261,7 @@ pub(crate) struct SharedPreview {
 impl SharedPreview {
     /// Room the preview takes at the right end of the tab, its gap to the right pane included.
     pub(crate) fn reserve(self) -> Pixels {
-        self.width + shared_gap()
+        (self.width + shared_gap()) * self.fraction
     }
 }
 
@@ -283,6 +284,7 @@ pub(crate) fn shared_preview(
         return None;
     }
     Some(SharedPreview {
+        fraction: 1.,
         width: preview_width(window, user).min(room),
         room: room.min(preview_drag_max()),
     })

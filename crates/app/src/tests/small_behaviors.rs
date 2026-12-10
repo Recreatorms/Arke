@@ -186,6 +186,11 @@ fn home_hides_recent_files_when_windows_does(cx: &mut TestAppContext) {
         .recent_off
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let (_ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.favorites = Some(vec![PathBuf::from(r"C:\t")]), cx);
+        });
+    });
     screen::connect(cx);
     open_home(cx, false);
     let heading = |screen: &screen::Screen, title: &str| {
@@ -195,7 +200,7 @@ fn home_hides_recent_files_when_windows_does(cx: &mut TestAppContext) {
     let deadline = Instant::now() + Duration::from_secs(20);
     let screen = loop {
         let screen = screen::Screen::read(cx);
-        if heading(&screen, t!("home.drives").as_ref())
+        if heading(&screen, t!("sidebar.favorites").as_ref())
             && !heading(&screen, t!("home.recent").as_ref())
         {
             break screen;

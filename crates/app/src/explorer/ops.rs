@@ -1263,6 +1263,17 @@ impl Explorer {
 
     /// Puts the selected files on the clipboard, to be moved (`cut`) or copied.
     pub(super) fn put_on_clipboard(&mut self, cut: bool, cx: &mut Context<Self>) {
+        if self.in_archive() {
+            if !cut {
+                self.archive_members(
+                    self.menu_targets(),
+                    crate::archive_browser::Action::Copy,
+                    None,
+                    cx,
+                );
+            }
+            return;
+        }
         let targets = self.selected_targets();
         if targets.is_empty() {
             return;
@@ -1301,7 +1312,7 @@ impl Explorer {
         cx.notify();
     }
 
-    pub(super) fn handle_clipboard_set(
+    pub(crate) fn handle_clipboard_set(
         &mut self,
         result: Result<u32, crate::shell::ShellError>,
         cut: bool,
@@ -1374,7 +1385,14 @@ impl Explorer {
         ))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the paste dispatch uses the same destination and clipboard state"
+    )]
     pub(super) fn paste_files(&mut self, _: &PasteFiles, _: &mut Window, cx: &mut Context<Self>) {
+        if self.in_archive() {
+            return;
+        }
         let Some(dest) = self.current_path().map(PathBuf::from) else {
             return;
         };
@@ -1642,6 +1660,20 @@ impl Explorer {
         let Some(dest) = self.pane.peer.clone() else {
             return;
         };
+        if self.in_archive() {
+            if !is_move
+                && crate::archive_browser::Location::parse(&dest).is_none()
+                && !arke_core::remote::is_remote(&dest)
+            {
+                self.archive_members(
+                    self.menu_targets(),
+                    crate::archive_browser::Action::Extract,
+                    Some(dest),
+                    cx,
+                );
+            }
+            return;
+        }
         let sources: Vec<PathBuf> = self
             .selected_targets()
             .into_iter()
@@ -2975,6 +3007,9 @@ impl Explorer {
     }
 
     pub(crate) fn run_op(&mut self, op: FileOp, follow: OpFollowUp, cx: &mut Context<Self>) {
+        if self.in_archive() {
+            return;
+        }
         let env = self.job_env(false, cx);
         let tx = self.events_tx.clone();
         self.running.start();

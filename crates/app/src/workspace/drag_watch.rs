@@ -213,15 +213,18 @@ fn hand_drag_to_windows(
     // Enter the Windows drag loop only after this mouse event is handled, outside GPUI's event
     // dispatch.
     cx.spawn(async move |cx| {
-        let end = match (&pending.recycled, &pending.remote) {
-            (Some(recycled), _) => match &recycled.ids {
+        let end = match (&pending.recycled, &pending.remote, &pending.archive) {
+            (Some(recycled), _, _) => match &recycled.ids {
                 Some(ids) => shell.drag_out_recycled(ids, pending.image.as_ref(), after_lost_press),
                 None => Ok(crate::shell::DragOutEnd::Finished),
             },
-            (None, Some(items)) => {
+            (None, Some(items), _) => {
                 shell.drag_out_remote(items, pending.image.as_ref(), after_lost_press)
             }
-            (None, None) => shell.drag_out(
+            (None, None, Some(archive)) => {
+                shell.drag_out_archive(archive, pending.image.as_ref(), after_lost_press)
+            }
+            (None, None, None) => shell.drag_out(
                 &pending.paths,
                 offers,
                 pending.image.as_ref(),
@@ -243,6 +246,14 @@ fn hand_drag_to_windows(
                 // again.
                 cx.set_global(pending);
             } else {
+                if let Some(error) = pending.archive.as_ref().and_then(|archive| archive.error())
+                    && let Some(workspace) = window.root::<Workspace>().flatten()
+                {
+                    let view = workspace.read(cx).active_view().clone();
+                    view.update(cx, |this, cx| {
+                        this.archive_drag_failed(error.to_owned(), cx);
+                    });
+                }
                 crate::explorer::stop_drag(window, cx);
             }
             window.refresh();

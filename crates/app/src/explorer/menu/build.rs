@@ -254,13 +254,49 @@ impl Explorer {
 
     /// The menu for the selected items (or the folder background), with its Windows menu and
     /// pinned commands' sources asked for.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "collects entries and background lookups for the same menu"
+    )]
     fn make_context_menu(
         &mut self,
         position: Point<Pixels>,
         extended: bool,
         cx: &mut Context<Self>,
     ) -> ContextMenu {
+        use MenuCommand as C;
         let targets = self.menu_targets();
+        if self.in_archive() {
+            let entries = if targets.is_empty() {
+                vec![self.sort_submenu()]
+            } else {
+                let mut entries = vec![item(t!("menu.open"), Some("Enter"), C::Open)];
+                if matches!(targets.as_slice(), [(_, true)]) {
+                    entries.extend([
+                        item(
+                            t!("menu.open_in_new_tab"),
+                            Some("Ctrl+Enter"),
+                            C::OpenInNewTab,
+                        ),
+                        item(t!("menu.open_in_split"), None, C::OpenInSplit),
+                        item(t!("menu.open_new_window"), None, C::OpenInNewWindow),
+                    ]);
+                }
+                entries.push(item(t!("menu.copy"), Some("Ctrl+C"), C::Copy));
+                if self.pane.peer.as_ref().is_some_and(|p| {
+                    crate::archive_browser::Location::parse(p).is_none()
+                        && !arke_core::remote::is_remote(p)
+                }) {
+                    entries.push(item(
+                        t!("menu.copy_to_other_pane"),
+                        Some("Alt+C"),
+                        C::CopyToPeer,
+                    ));
+                }
+                entries
+            };
+            return ContextMenu::new(position, entries, cx.focus_handle(), targets);
+        }
         let pinned = {
             let store = SettingsStore::global(cx);
             let settings = &store.read(cx).settings;
@@ -397,42 +433,67 @@ impl Explorer {
     /// Background menu "View" submenu: the three layouts, the current one checked, as in
     /// Explorer's and Files' menus.
     fn view_submenu(&self) -> MenuEntry {
+        use super::super::IconSize;
+        use crate::settings::BrowseLayout;
         use MenuCommand as C;
+
         let mode = self.view_mode;
         let label = t!("menu.view");
         let access = own_access("view", &label, None);
+        let mut views = Vec::new();
+        for layout in BrowseLayout::ALL {
+            let (key, keys) = match layout {
+                BrowseLayout::Details => ("view_details", Some("Ctrl+Shift+6")),
+                BrowseLayout::Icons(IconSize::EXTRA_LARGE) => {
+                    ("view_icons_xl", Some("Ctrl+Shift+1"))
+                }
+                BrowseLayout::Icons(IconSize::LARGE) => ("view_icons", Some("Ctrl+Shift+2")),
+                BrowseLayout::Icons(IconSize::MEDIUM) => {
+                    ("view_icons_medium", Some("Ctrl+Shift+3"))
+                }
+                BrowseLayout::Icons(_) => ("view_icons_small", Some("Ctrl+Shift+4")),
+                BrowseLayout::List => ("view_list", None),
+                BrowseLayout::Tiles => ("view_tiles", None),
+                BrowseLayout::Content => ("view_content", None),
+            };
+            let checked = layout.mode() == mode
+                && match layout {
+                    BrowseLayout::Icons(size) => size == self.icons.size,
+                    _ => true,
+                };
+            let command = if layout == BrowseLayout::Details {
+                C::ViewDetails
+            } else {
+                C::ViewPreset(layout)
+            };
+            views.push(checked_item(
+                lab(key, layout.label()),
+                keys,
+                command,
+                checked,
+            ));
+        }
+        views.extend([
+            checked_item(
+                lab("view_columns", t!("settings.view_columns")),
+                None,
+                C::ViewColumns,
+                mode == ViewMode::Columns,
+            ),
+            checked_item(
+                lab("view_photos", t!("view.photos")),
+                Some("Ctrl+Shift+9"),
+                C::ViewPhotos,
+                mode == ViewMode::Photos,
+            ),
+        ]);
         MenuEntry::Submenu {
             label: label.into(),
             access,
             enabled: true,
             icon: None,
             glyph: None,
-            children: vec![
-                checked_item(
-                    lab("view_details", t!("menu.view_details")),
-                    Some("Ctrl+Shift+6"),
-                    C::ViewDetails,
-                    mode == ViewMode::Details,
-                ),
-                checked_item(
-                    lab("view_icons", t!("view.icons")),
-                    None,
-                    C::ViewIcons,
-                    mode == ViewMode::Icons,
-                ),
-                checked_item(
-                    lab("view_columns", t!("settings.view_columns")),
-                    None,
-                    C::ViewColumns,
-                    mode == ViewMode::Columns,
-                ),
-                checked_item(
-                    lab("view_photos", t!("view.photos")),
-                    Some("Ctrl+Shift+9"),
-                    C::ViewPhotos,
-                    mode == ViewMode::Photos,
-                ),
-            ],
+            children: views,
             shell: false,
             lazy: None,
             key: Some("view"),
@@ -613,16 +674,19 @@ impl Explorer {
         }
         let single = targets.len() == 1;
         let (path, is_dir) = &targets[0];
+        let folder_like = single && (*is_dir || is_archive(path));
         // Inside this folder, as at the top of VS Code's explorer menu. A server's shares are
         // only listed, so nothing can be made in `\\server` itself.
         let new_in = single && *is_dir && arke_core::net::bare_server(path).is_none();
         let mut entries = vec![item(lab("open", t!("menu.open")), Some("Enter"), C::Open)];
-        if single && *is_dir {
+        if folder_like {
             entries.push(item(
                 lab("open_tab", t!("menu.open_in_new_tab")),
                 Some("Ctrl+Enter"),
                 C::OpenInNewTab,
             ));
+        }
+        if single && *is_dir {
             entries.push(MenuEntry::Separator);
             if new_in {
                 entries.push(Self::new_submenu(vec![
@@ -745,7 +809,7 @@ impl Explorer {
             ));
         }
         entries.push(MenuEntry::Separator);
-        if single && *is_dir {
+        if folder_like {
             entries.push(item(
                 lab("new_window", t!("menu.open_new_window")),
                 None,
@@ -1083,8 +1147,8 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             C::Properties => Some("properties"),
             C::SetBackground => Some("set_background"),
             C::ImportSettings => Some("import_settings"),
-            C::ViewDetails
-            | C::ViewIcons
+            C::ViewPreset(_)
+            | C::ViewDetails
             | C::ViewColumns
             | C::ViewPhotos
             | C::SortBy(_)

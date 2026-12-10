@@ -277,6 +277,7 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContex
     fs.insert_dir(r"C:\w\sub", vec![file("a.txt", 4)]);
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(crate::shell::Place {
+        drive_details: None,
         label: "Local Disk (C:)".to_owned(),
         path: PathBuf::from(r"C:\"),
         kind: crate::shell::PlaceKind::Drive {

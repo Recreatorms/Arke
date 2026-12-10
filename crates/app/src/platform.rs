@@ -39,6 +39,10 @@ pub(crate) use arke_platform::{disc, error, menu_handler, paths, shell_new, type
 mod unported;
 #[cfg(windows)]
 pub(crate) mod windows;
+#[cfg(all(windows, not(test)))]
+pub(crate) use windows::archive_associations;
+#[cfg(windows)]
+pub(crate) use windows::{admin_listing, archive_policy};
 
 /// The operating system's [`crate::shell::Shell`].
 #[cfg(not(windows))]

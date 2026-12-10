@@ -1,5 +1,5 @@
 //! GPUI tests for the sidebar's sections (`workspace/sidebar.rs`): Favorites, This PC and Network
-//! each collapse to their heading and expand again with a click (remembered in the
+//! each collapse to their heading and expand again via their chevron (remembered in the
 //! settings), Favorites' heading comes before its tiles (#648), a drop on a collapsed heading still
 //! lands, and a shadow under the Home row shows
 //! while the places are scrolled. Home, Favorites and This PC hide and come back from the
@@ -94,8 +94,11 @@ fn favorites_collapse_and_still_take_a_drop(cx: &mut TestAppContext) {
     assert!(drawn(cx, "pin-row-0"), "c is listed");
     assert!(drawn(cx, "tile-slot-0"), "a is a tile");
 
-    let heading = bounds(cx, "pin-list-label");
-    click(cx, heading.center());
+    let heading = bounds(cx, "pin-list-label").center();
+    cx.simulate_mouse_move(heading, None, Modifiers::none());
+    refresh(cx);
+    let fold = bounds(cx, "pin-list-label-fold").center();
+    click(cx, fold);
     assert!(
         collapsed(cx, SidebarSection::Favorites),
         "kept in the settings"
@@ -140,13 +143,40 @@ fn favorites_collapse_and_still_take_a_drop(cx: &mut TestAppContext) {
     );
 
     refresh(cx);
-    let at = bounds(cx, "pin-list-label").center();
+    let at = bounds(cx, "pin-list-label-fold").center();
     click(cx, at);
     assert!(!collapsed(cx, SidebarSection::Favorites));
     assert!(
         drawn(cx, "pin-row-0") && drawn(cx, "pin-row-1") && drawn(cx, "tile-slot-0"),
         "the tiles and the list are back"
     );
+}
+
+#[gpui::test]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function or feature under test"
+)]
+fn TestOpenFavorites(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a")]);
+        st.pinned = vec![p("c")];
+        st.toggle_collapsed(SidebarSection::Favorites);
+    });
+    refresh(cx);
+
+    let heading = bounds(cx, "pin-list-label-icon").center();
+    click(cx, heading);
+
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    assert_eq!(
+        view.update(cx, |explorer, _| explorer.page()),
+        Some(arke_core::NavPage::Favorites),
+    );
+    assert!(drawn(cx, "home-favorite a"));
+    assert!(drawn(cx, "home-favorite c"));
+    assert!(collapsed(cx, SidebarSection::Favorites));
 }
 
 /// #648: the Favorites heading comes before what it owns: Home's row, then a rule, the heading,
@@ -234,7 +264,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     change(cx, |st| st.pinned = vec![p("c")]);
     refresh(cx);
-    let at = bounds(cx, "this-pc-header").center();
+    let at = bounds(cx, "this-pc-header-fold").center();
     click(cx, at);
     let at = bounds(cx, "network-header").center();
     click(cx, at);
@@ -243,7 +273,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
         vec![SidebarSection::ThisPc, SidebarSection::Network]
     );
     assert!(drawn(cx, "pin-row-0"), "Favorites is still open");
-    let at = bounds(cx, "this-pc-header").center();
+    let at = bounds(cx, "this-pc-header-fold").center();
     click(cx, at);
     assert_eq!(
         current(cx).collapsed_sections,
@@ -270,6 +300,7 @@ fn a_click_during_the_drop_in_still_lands(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\w", 1);
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(crate::shell::Place {
+        drive_details: None,
         label: "Local Disk (C:)".into(),
         path: PathBuf::from(r"C:\"),
         kind: crate::shell::PlaceKind::Drive {
@@ -286,7 +317,7 @@ fn a_click_during_the_drop_in_still_lands(cx: &mut TestAppContext) {
     let drive = "sidebar Local Disk (C:)";
     assert!(!drawn(cx, drive), "This PC starts collapsed");
 
-    let at = bounds(cx, "this-pc-header").center();
+    let at = bounds(cx, "this-pc-header-fold").center();
     click(cx, at);
     assert!(!collapsed(cx, SidebarSection::ThisPc));
     // Drawn mid-transition (the cue's clock is real time, so it is set going again here).
@@ -444,7 +475,12 @@ fn hide_label(name: &str) -> String {
 /// A section heading's menu, as drawn, with nothing hidden: Hide (`hide`), Move up and Move down
 /// where it can go (R-2), a line, then the rest of the menu of the sidebar's empty space (#465).
 fn heading_menu(hide: &str, up: bool, down: bool) -> Vec<String> {
-    let mut rows = vec![hide.to_owned()];
+    let mut rows = Vec::new();
+    if hide == hide_label("sidebar.network") {
+        rows.push(t!("sidebar.add_location").into_owned());
+        rows.push("-".to_owned());
+    }
+    rows.push(hide.to_owned());
     if up {
         rows.push(format!("{} [Shift+Alt+↑]", t!("layout.move_up")));
     }
@@ -698,6 +734,57 @@ fn the_favorites_heading_opens_the_sections_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_network_heading_opens_the_sections_menu(cx: &mut TestAppContext) {
     heading_opens_the_sections_menu(cx, "network-header");
+}
+
+#[gpui::test]
+fn the_compact_network_icon_opens_add_location(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| {
+        st.sidebar_collapsed = true;
+        st.sidebar_peek = false;
+    });
+    refresh(cx);
+    assert!(!drawn(cx, "network-header-fold"));
+    for (label, folded) in [
+        (t!("sidebar.collapse_section"), true),
+        (t!("sidebar.expand_section"), false),
+    ] {
+        let at = bounds(cx, "network-header-icon").center();
+        right_click(cx, at);
+        assert_eq!(
+            labels(cx).unwrap().first(),
+            Some(&t!("sidebar.add_location").into_owned())
+        );
+        pick(&ws, cx, &label);
+        assert_eq!(collapsed(cx, SidebarSection::Network), folded);
+    }
+    let at = bounds(cx, "network-header-icon").center();
+    right_click(cx, at);
+    let add = t!("sidebar.add_location").into_owned();
+    assert_eq!(labels(cx).unwrap().first(), Some(&add));
+    pick(&ws, cx, &add);
+    assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test().is_some()));
+}
+
+#[gpui::test]
+fn the_compact_shelf_folds_from_its_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.sidebar_collapsed = true);
+    cx.update(|_, cx| {
+        crate::shelf::ShelfStore::global(cx).update(cx, |s, cx| s.add([(p("a"), true)], cx));
+    });
+    refresh(cx);
+    for (command, open) in [
+        (t!("sidebar.expand_section"), true),
+        (t!("sidebar.collapse_section"), false),
+    ] {
+        let at = bounds(cx, "shelf-row").center();
+        right_click(cx, at);
+        pick(&ws, cx, &command);
+        refresh(cx);
+        assert_eq!(drawn(cx, "shelf-item-0"), open);
+        assert!(!drawn(cx, "shelf-copy-here"));
+    }
 }
 
 #[gpui::test]

@@ -398,13 +398,18 @@ pub(super) fn list(
     path: &Path,
     max: usize,
     decode_legacy: &dyn Fn(&[u8]) -> String,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<ArchiveListing, ArchiveError> {
     let mut reader = Reader::open(api, kind, &volumes_for(kind, path), decode_legacy)?;
     let mut listing = ArchiveListing {
         complete: true,
         ..ArchiveListing::default()
     };
-    while let Some(header) = reader.next(kind)? {
+    loop {
+        super::check_browse(cancel)?;
+        let Some(header) = reader.next(kind)? else {
+            break;
+        };
         if header.kind == EntryType::Other {
             continue;
         }
@@ -452,7 +457,12 @@ pub(super) fn extract(
             summary.cancelled = true;
             return Ok(summary);
         }
-        let Some(rel) = places.relative(&header.name, opts.decode_legacy) else {
+        let Some(super::SelectedPath(rel)) =
+            places.member(&header.name, header.kind == EntryType::Dir, opts)
+        else {
+            continue;
+        };
+        let Some(rel) = rel else {
             summary.skipped_unsafe += 1;
             continue;
         };

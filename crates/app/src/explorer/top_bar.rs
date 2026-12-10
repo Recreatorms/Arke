@@ -90,14 +90,10 @@ pub(crate) fn tabs_in_title_bar_of(settings: &crate::settings::Settings) -> bool
 /// of their own (Settings, Home, the Recycle Bin) draw it as far into their first row as the path
 /// box is into the pane bar, with the tabs in the title bar ([`page_search_row`]): where a folder
 /// tab's path box is, however far the sidebar reaches now.
-/// And, with the tabs not in the title bar, where the active pane's search box was drawn last in
-/// the title row (`title`: its distance from the row's start and its width), where the pages put
-/// theirs in their own title row ([`title_search_place`]).
 #[derive(Clone, Default)]
 struct PathBoxSlot {
     path: Rc<Cell<Bounds<Pixels>>>,
     bar: Rc<Cell<Bounds<Pixels>>>,
-    title: Rc<Cell<Option<TitlePlace>>>,
 }
 
 impl gpui::Global for PathBoxSlot {}
@@ -106,23 +102,11 @@ impl gpui::Global for PathBoxSlot {}
 /// were then.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TitlePlace {
-    /// From the row's start.
+    /// From the left edge of the window.
     inset: Pixels,
     width: Pixels,
     row: Pixels,
     window: Pixels,
-}
-
-/// Where a page's own title row puts its search box: as far into the row (from where the page's
-/// name starts) and as wide as a folder tab's search box was drawn last, so switching between
-/// them leaves it in place. `None` before a folder's title row was drawn.
-///
-/// A window resized on a page since (maximized there) has a wider or narrower row than the
-/// folder's was: the box keeps to its middle as the folder's would, at the width the folder's
-/// would have at rest, rather than stay where the old row had it.
-pub(crate) fn title_search_place(window: &Window, cx: &gpui::App) -> Option<(Pixels, Pixels)> {
-    let place = cx.try_global::<PathBoxSlot>()?.title.get()?;
-    Some(place.resized(window.viewport_size().width))
 }
 
 impl TitlePlace {
@@ -139,11 +123,6 @@ impl TitlePlace {
         let inset = self.inset + (grown - (width - self.width)) / 2.;
         (inset.max(px(0.)), width)
     }
-}
-
-/// How wide a page's name is drawn in its title row (strong, at the row's text size).
-pub(crate) fn title_name_width(name: &str, window: &Window) -> Pixels {
-    text_width(name, theme::fs_14(), theme::FW_STRONG, window)
 }
 
 /// Where a page's search box goes with the tabs in the title bar: its distance from the page's
@@ -225,6 +204,26 @@ fn path_min_split() -> gpui::Pixels {
 pub(crate) struct TitleLayout {
     row: Rc<Cell<Bounds<Pixels>>>,
     middle: Rc<Cell<Bounds<Pixels>>>,
+    last_search: Rc<Cell<Option<TitlePlace>>>,
+    page_lead: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl TitleLayout {
+    /// Room between the end of a page's real leading controls and the folder search box.
+    pub(crate) fn page_search(&self, window: &Window) -> Option<(Pixels, Pixels)> {
+        let (x, width) = self
+            .last_search
+            .get()?
+            .resized(window.viewport_size().width);
+        Some((
+            (x - self.page_lead.get().left() - theme::s_2()).max(px(0.)),
+            width,
+        ))
+    }
+
+    pub(crate) fn measure_page_lead(&self) -> AnyElement {
+        measure(&self.page_lead)
+    }
 }
 
 /// Title row state kept between frames.
@@ -424,6 +423,7 @@ impl Explorer {
     pub(crate) fn render_title_row(
         &mut self,
         title: &TitleLayout,
+        leading: impl IntoIterator<Item = AnyElement>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -439,20 +439,21 @@ impl Explorer {
             let last = (middle.right() - width).max(middle.left());
             centered.clamp(middle.left(), last) - middle.left()
         });
-        // Where the pages put their search box in their own title row (`title_search_place`).
+        // Where the pages put their search box in their own title row.
         if let Some(lead) = lead {
             let place = TitlePlace {
-                inset: middle.left() - row.left() + lead,
+                inset: middle.left() + lead,
                 width,
                 row: row.size.width,
                 window: window.viewport_size().width,
             };
-            cx.default_global::<PathBoxSlot>().title.set(Some(place));
+            title.last_search.set(Some(place));
         }
         let mut controls: Vec<AnyElement> = Vec::new();
         controls.push(
             div()
                 .id("title-middle")
+                .debug_selector(|| "title-middle".to_owned())
                 .relative()
                 .flex()
                 .flex_1()
@@ -485,7 +486,8 @@ impl Explorer {
             .items_center()
             .h(theme::h_bar())
             .child(measure(&title.row))
-            .children(Self::title_drag_bands(caption_w, cx));
+            .children(Self::title_drag_bands(caption_w, cx))
+            .children(leading);
         for (i, control) in controls.into_iter().enumerate() {
             if i > 0 {
                 bar = bar.child(Self::title_drag(("title-gap", i), cx).w(theme::s_2()));
@@ -707,6 +709,7 @@ impl Explorer {
         &mut self,
         home: FocusHandle,
         search: Option<AnyElement>,
+        computer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -734,6 +737,10 @@ impl Explorer {
             .pr(theme::s_12())
             .child(up)
             .child(div().flex().flex_1().min_w(path_min()).h_full().child(path))
+            .when(computer, |d| {
+                d.child(self.render_view_options(false, window, cx))
+                    .child(super::view::preview_button(self.display.preview_pane, cx))
+            })
             .children(search.map(crate::page_filter::title_slot))
             .children(overlays);
         match nav {

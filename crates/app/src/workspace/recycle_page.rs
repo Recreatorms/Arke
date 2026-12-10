@@ -234,11 +234,11 @@ impl Workspace {
         });
         let top_bar = (!in_title).then(|| {
             let middle = Self::page_title_middle(
-                t!("recycle.title").into_owned(),
-                Icon::Trash,
+                (t!("recycle.title").into_owned(), Icon::Trash),
                 search.map(IntoElement::into_any_element),
                 ["recycle-drag", "recycle-drag-end"],
                 &cx.entity().downgrade(),
+                &self.title_layout,
                 window,
                 cx,
             );
@@ -250,6 +250,11 @@ impl Workspace {
                 .gap(theme::s_2())
                 .pr(theme::s_8())
                 .children(Self::page_lead(cx))
+                .children(Self::header_sidebar_controls(
+                    false,
+                    cx.entity().downgrade(),
+                    cx,
+                ))
                 .children(middle)
                 .when(!pinned, |d| d.child(pin()))
                 .children(Self::page_caption(window, cx))
@@ -276,7 +281,7 @@ impl Workspace {
                         .mb(theme::paper_gap())
                         .rounded(theme::r_paper())
                         .bg(theme::paper())
-                        .shadow(theme::elev_2())
+                        .shadow(theme::workspace_paper_shadow())
                         .overflow_hidden()
                         .children(search_row)
                         .child(div().flex().flex_1().min_h_0().child(page.view.clone())),

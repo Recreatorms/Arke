@@ -102,9 +102,10 @@ impl Workspace {
 
     /// Shows or hides the items; opening rechecks which ones still exist.
     pub(super) fn toggle_shelf(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.update(cx, |s, _| {
+        self.sidebar.update(cx, |s, cx| {
             s.shelf_open = !s.shelf_open;
             s.shelf_cue.fire();
+            cx.notify();
         });
         if self.sidebar.read(cx).shelf_open {
             let fs = Arc::clone(&self.services.fs);
@@ -179,6 +180,7 @@ impl Sidebar {
         let held = ShelfStore::global(cx).read(cx).shelf().clone();
         let present: Vec<PathBuf> = held.present();
         let open = self.shelf_open;
+        let compact = self.compact();
         let Some(source) = self.props.view.as_ref().map(gpui::Entity::downgrade) else {
             return Vec::new();
         };
@@ -223,21 +225,12 @@ impl Sidebar {
             .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_4())
-            .pl(theme::s_4())
+            .gap(theme::s_8())
+            .pl(self.row_padding())
             .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .hover(|s| s.bg(theme::wash()))
-            .child(
-                div()
-                    .size(theme::s_20())
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .child(glyph),
-            )
+            .map(|d| super::sidebar::nav_hover(d, "shelf-row"))
             .child(
                 svg()
                     .path(Icon::Shelf.path())
@@ -245,15 +238,24 @@ impl Sidebar {
                     .flex_none()
                     .text_color(theme::text_muted()),
             )
-            .child(
+            .when(!compact, |d| d.child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .pl(theme::s_4())
+                    .opacity(self.label_opacity.get())
                     .child(t!("shelf.title").into_owned()),
-            )
-            .when(!held.is_empty(), |d| {
+            ))
+            .when(!compact && self.label_opacity.get() > 0., |d| d.child(
+                div().opacity(self.label_opacity.get())
+                    .size(theme::s_20())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph),
+            ))
+            .when(!compact && !held.is_empty(), |d| {
                 d.child(
                     div()
                         .flex_none()
@@ -263,15 +265,18 @@ impl Sidebar {
                 )
             })
             // Explains itself until it's in use.
+            .when(compact && !held.is_empty(), |d| d.tooltip(crate::workspace::tooltip(format!("{} ({})", t!("shelf.title"), held.len()))))
             .when(held.is_empty(), |d| {
                 d.tooltip(crate::workspace::tooltip(t!("shelf.tip").into_owned()))
             })
-            .on_click(self.on_window(|this, _: &ClickEvent, _, cx| this.toggle_shelf(cx)))
+            .when(!compact, |d| d.on_click(self.on_window(|this, _: &ClickEvent, _, cx| this.toggle_shelf(cx))))
             .on_mouse_down(
                 MouseButton::Right,
                 self.on_window(move |this, e: &MouseDownEvent, _, cx| {
                     // Its own actions, then Hide and the sections to show again (#323).
+                    cx.stop_propagation();
                     let mut items = this.shelf_menu(cx);
+                    if compact { items.insert(0, super::sidebar::fold_row(SidebarSection::Shelf, !open)); }
                     items.extend(section_menu(SidebarSection::Shelf, cx));
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
@@ -299,7 +304,7 @@ impl Sidebar {
             });
         }
         let mut out = vec![header.into_any_element()];
-        if !open {
+        if !open || (compact && held.is_empty()) {
             return out;
         }
         let mut rows = Vec::new();
@@ -321,7 +326,9 @@ impl Sidebar {
             for (ix, item) in held.items().iter().enumerate() {
                 rows.push(self.shelf_item_row(ix, item, &source));
             }
-            rows.push(self.shelf_actions(&held, cx));
+            if !compact {
+                rows.push(self.shelf_actions(&held, cx));
+            }
         }
         match self.cue_progress(&self.shelf_cue) {
             Some(t) => out.extend(crate::motion::drop_in(rows, t)),
@@ -364,8 +371,10 @@ impl Sidebar {
         let remove = path.clone();
         let reveal = path.clone();
         let spoken = (name.clone(), folder, missing);
+        let compact = self.compact();
         let row = div()
             .id(("shelf-item", ix))
+            .debug_selector(move || format!("shelf-item-{ix}"))
             .a11y_lazy(gpui::Role::ListItem, move || {
                 let (name, folder, missing) = &spoken;
                 let state = if *missing {
@@ -375,21 +384,21 @@ impl Sidebar {
                 };
                 crate::a11y::item_label(name, &[folder.as_str(), state.as_str()])
             })
-            .group(group.clone())
+            .relative()
             .h(theme::h_row_side())
             .flex()
             .flex_none()
             .items_center()
             .gap(theme::s_8())
             // Lines up under the Shelf label, like a tree child.
-            .pl(item_indent())
+            .pl(if compact {self.row_padding()} else {item_indent()})
             .pr(theme::s_4())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .hover(|s| s.bg(theme::wash()))
+            .map(|d| super::sidebar::nav_hover(d, group.clone()))
             .when(missing, |d| d.opacity(0.5))
             .child(kind_icon(item_kind(item), theme::icon()))
-            .child(
+            .when(!compact, |d| d.child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -440,7 +449,7 @@ impl Sidebar {
                     cx.stop_propagation();
                     ShelfStore::global(cx).update(cx, |s, cx| s.remove(&remove, cx));
                 }),
-            )
+            ))
             .tooltip(crate::workspace::tooltip(tip))
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                 this.reveal_from_shelf(reveal.clone(), window, cx);
@@ -448,6 +457,7 @@ impl Sidebar {
             .on_mouse_down(
                 MouseButton::Right,
                 self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
                     this.open_sidebar_menu(e.position, menu.clone(), cx);
                 }),
             );

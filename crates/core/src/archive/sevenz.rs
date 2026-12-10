@@ -49,6 +49,7 @@ pub(super) fn list(
     mut reader: impl Read + Seek,
     max: usize,
     decode_legacy: &dyn Fn(&[u8]) -> String,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<ArchiveListing, ArchiveError> {
     let archive =
         Archive::read(&mut reader, &Password::empty()).map_err(|e| map_error(e, false, false))?;
@@ -58,6 +59,7 @@ pub(super) fn list(
     };
     // Anti-items are deletion markers for update archives, not content.
     for entry in archive.files.iter().filter(|e| !e.is_anti_item) {
+        super::check_browse(cancel)?;
         let item = ArchiveItem {
             path: display_name(entry.name.as_bytes(), decode_legacy),
             size: if entry.is_directory { 0 } else { entry.size },
@@ -66,6 +68,51 @@ pub(super) fn list(
         listing.push(item, max);
     }
     Ok(listing)
+}
+
+fn selected_entries(header: &Archive, opts: &ExtractOptions<'_>) -> Option<Vec<bool>> {
+    opts.selection.map(|selection| {
+        header
+            .files
+            .iter()
+            .map(|e| {
+                !e.is_anti_item
+                    && selection
+                        .relative_name(
+                            &display_name(e.name.as_bytes(), opts.decode_legacy),
+                            e.is_directory,
+                        )
+                        .is_some()
+            })
+            .collect::<Vec<_>>()
+    })
+}
+
+fn selected_size(header: &Archive, selected: Option<&[bool]>) -> u64 {
+    header
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| !e.is_directory && !e.is_anti_item && selected.is_none_or(|s| s[*i]))
+        .fold(0u64, |sum, (_, e)| sum.saturating_add(e.size))
+}
+
+fn validate_selected_password(
+    header: &Archive,
+    selected: Option<&[bool]>,
+    file: &mut (impl Read + Seek),
+    password: &Password,
+    given: bool,
+) -> Result<bool, ArchiveError> {
+    let encrypted = (0..header.files.len())
+        .any(|i| selected.is_none_or(|s| s[i]) && header.is_file_encrypted(i));
+    if encrypted && !given {
+        return Err(ArchiveError::Encrypted);
+    }
+    if encrypted {
+        check_password(file, header.clone(), password)?;
+    }
+    Ok(encrypted)
 }
 
 /// Extracts a 7z with the shared rules (safe paths, never overwrite, links skipped).
@@ -79,22 +126,11 @@ pub(super) fn extract(
     let mut file = BufReader::new(source);
     let header = Archive::read(&mut file, &password).map_err(|e| map_error(e, false, given))?;
     // Ask for the password, or check it, before writing anything rather than halfway through.
-    let encrypted = (0..header.files.len()).any(|i| header.is_file_encrypted(i));
-    if encrypted && !given {
-        return Err(ArchiveError::Encrypted);
-    }
-    if encrypted {
-        check_password(&mut file, header.clone(), &password)?;
-    }
-    let mut reader = ArchiveReader::from_archive(header, &mut file, password);
-    let archive = reader.archive();
+    let selected = selected_entries(&header, opts);
+    let encrypted =
+        validate_selected_password(&header, selected.as_deref(), &mut file, &password, given)?;
     let mut progress = ExtractProgress {
-        total: archive
-            .files
-            .iter()
-            .filter(|e| !e.is_directory && !e.is_anti_item)
-            .map(|e| e.size)
-            .sum(),
+        total: selected_size(&header, selected.as_deref()),
         ..ExtractProgress::default()
     };
     (opts.progress)(progress);
@@ -102,14 +138,18 @@ pub(super) fn extract(
     let mut summary = ExtractSummary::default();
     // The callback must return the crate's error type; ours is kept here and wins.
     let mut failure = None;
-    let result = reader.for_each_entries_with_decision(|entry, data| {
+    let mut visit = |entry: &ArchiveEntry, data: &mut dyn Read| {
         if cancelled(opts) {
             return Ok(EntryDecision::Stop);
         }
         if entry.is_anti_item {
             return Ok(EntryDecision::Continue);
         }
-        let rel = places.relative(entry.name.as_bytes(), opts.decode_legacy);
+        let Some(super::SelectedPath(rel)) =
+            places.member(entry.name.as_bytes(), entry.is_directory, opts)
+        else {
+            return Ok(EntryDecision::Continue);
+        };
         let Some(rel) = rel.filter(|_| !is_link(entry)) else {
             summary.skipped_unsafe += 1;
             // Skipped data is still decoded (and the bar must reach the end).
@@ -156,7 +196,20 @@ pub(super) fn extract(
         } else {
             EntryDecision::Continue
         })
-    });
+    };
+    let result = if let Some(selected) = selected {
+        visit_selected(
+            &header,
+            &mut file,
+            &password,
+            &selected,
+            opts.cancel,
+            &mut visit,
+        )
+    } else {
+        ArchiveReader::from_archive(header, &mut file, password)
+            .for_each_entries_with_decision(visit)
+    };
     // Data that doesn't decode in an encrypted archive is most likely a wrong password (7-Zip
     // asks the same: "Data error in encrypted file. Wrong password?").
     if let Some(e) = failure {
@@ -171,6 +224,58 @@ pub(super) fn extract(
     })?;
     summary.cancelled = cancelled(opts);
     Ok(summary)
+}
+
+/// A solid block must be decoded up to its last chosen member. Other blocks can be
+/// skipped altogether, even when they use another codec or password.
+fn visit_selected<R: Read + Seek>(
+    archive: &Archive,
+    source: &mut R,
+    password: &Password,
+    selected: &[bool],
+    cancel: &std::sync::atomic::AtomicBool,
+    visit: &mut impl FnMut(&ArchiveEntry, &mut dyn Read) -> Result<EntryDecision, sevenz_rust2::Error>,
+) -> Result<(), sevenz_rust2::Error> {
+    use std::sync::atomic::Ordering;
+    for block in 0..archive.blocks.len() {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let start = archive.stream_map.block_first_file_index[block];
+        let decoder = sevenz_rust2::BlockDecoder::new(1, block, archive, password, source);
+        let end = start + decoder.entry_count();
+        let Some(last) = (start..end).rfind(|&i| selected[i]) else {
+            continue;
+        };
+        let mut next = start;
+        let mut stop = false;
+        decoder.for_each_entries(&mut |entry, data| {
+            let i = next;
+            next += 1;
+            if i > last || cancel.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
+            if selected[i] {
+                stop = visit(entry, data)? == EntryDecision::Stop;
+            }
+            Ok(!stop)
+        })?;
+        if stop {
+            return Ok(());
+        }
+    }
+    for (i, entry) in archive.files.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if selected[i]
+            && archive.stream_map.file_block_index[i].is_none()
+            && visit(entry, &mut std::io::empty())? == EntryDecision::Stop
+        {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// How much of the first encrypted file is decoded to check a password: a wrong key turns the

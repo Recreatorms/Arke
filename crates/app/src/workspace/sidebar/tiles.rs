@@ -12,7 +12,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::pin_drag::start_pin_drag;
-use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook, here_layer, here_look};
+use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook, place_layer, place_look};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{DraggedFiles, TakesDrops as _};
@@ -57,17 +57,13 @@ fn tile_snap(
 pub(in crate::workspace) const TILE_LIFT: f32 = 1.1;
 
 /// A favorite tile's height: the large ones (three a row) are taller.
-pub(super) fn tile_height(large: bool) -> Pixels {
-    theme::scaled_px(if large { 56. } else { 48. })
+pub(super) fn tile_height(_large: bool) -> Pixels {
+    theme::h_row_side()
 }
 
 /// A favorite tile's icon size: the large ones have the larger icon.
-pub(super) fn tile_icon_size(large: bool) -> Pixels {
-    if large {
-        theme::s_20()
-    } else {
-        theme::scaled_px(18.)
-    }
+pub(super) fn tile_icon_size(_large: bool) -> Pixels {
+    theme::icon()
 }
 
 impl Sidebar {
@@ -122,8 +118,8 @@ impl Sidebar {
 
     /// How many of `count` tiles a row (`split_tiles`), in the width the places list had last
     /// frame (an estimate from the sidebar's width before the first).
-    pub(super) fn tile_layout(&self, count: usize) -> TileLayout {
-        split_tiles(self.places_width(), count)
+    pub(super) fn tile_layout() -> TileLayout {
+        TileLayout { per_row: 1 }
     }
 
     /// Right after the places scrolled to the current folder's row (the frame before): when
@@ -231,7 +227,6 @@ impl Sidebar {
                 .into_any_element(),
             None => div()
                 .max_w_full()
-                .px(theme::s_4())
                 .truncate()
                 .child(label.clone())
                 .into_any_element(),
@@ -248,36 +243,35 @@ impl Sidebar {
                 here,
             }),
         };
+        let group = SharedString::from(format!("tile-{}", path.display()));
         let tile = div()
-            .id(SharedString::from(format!("tile-{}", path.display())))
+            .id(group.clone())
+            .group(group.clone())
+            .relative()
             .a11y_lazy(gpui::Role::TreeItem, || label.clone())
             .debug_selector(move || format!("tile {label}"))
             // "Selected" only on the current place, as on tree rows.
             .when(here, |d| d.aria_selected(true))
             .h(tile_height(large))
             .flex()
-            .flex_col()
             .items_center()
-            .justify_center()
-            .gap(if large { theme::s_4() } else { theme::s_2() })
+            .pl(self.row_padding())
+            .gap(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
-            .text_size(theme::fs_12())
             .when(here, |d| {
                 // Drawn by the tile once its highlight has travelled here (#605).
                 let glide = &self.places_glide;
-                d.relative()
-                    .when(!glide.moving(), |d| d.child(here_layer()))
-                    .child(glide.mark(here_look()))
+                d.when(!glide.moving(), |d| d.child(place_layer()))
+                    .child(glide.mark(place_look()))
                     .text_color(theme::text())
             })
             // No background by default (six gray tiles look heavy), only on hover. The current location gets the paper surface.
             .when(!here, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
+                super::nav_hover(d.text_color(theme::text_muted()), group)
             })
             .child(glyph)
-            .child(name)
+            .when(self.label_opacity.get() > 0., |d| d.child(div().min_w_0().flex_1().opacity(self.label_opacity.get()).child(name)))
             .with_file_drop(Workspace::favorite_drop_place(path, true, ix, self.workspace.clone()), cx)
             // Drag to reorder (live, see `tile_drag_shell`) or onto the list below.
             .on_drag(dragged, move |dragged, grab, _, cx| {
@@ -589,49 +583,6 @@ impl TileLayout {
     }
 }
 
-/// The narrowest a tile's name gets before it is cut to a few letters ("Descargas", "EVO1 (C:)",
-/// four or five CJK characters), at 100%.
-const TILE_NAME_MIN: f32 = 56.;
-
-/// Lays out `count` favorite tiles in a places list `list` wide: never more a row than leave each
-/// tile room for a readable name, four at most, two at least (#371: eight favorites went four a
-/// row in the default sidebar, their names cut to "Des…"). Where both four and three fit, the one
-/// whose last row is fuller: six go three and three, eight four and four. Every favorite is a
-/// tile: where a folder goes (the tiles or the list below) is the user's choice, by dragging it or
-/// "Move to the list". A name too long for its tile is cut off, and the tile's tooltip shows the
-/// whole path. (Up to 0.8 such a favorite was drawn as a row instead, #174, which looked like the
-/// list but wasn't.)
-fn split_tiles(list: Pixels, count: usize) -> TileLayout {
-    let min = theme::scaled_px(TILE_NAME_MIN);
-    let per_row = match [4, 3]
-        .into_iter()
-        .find(|&n| tile_text_width(list, n) >= min)
-    {
-        Some(4) if last_row_fill(count, 3) > last_row_fill(count, 4) => 3,
-        Some(n) => n,
-        None => 2,
-    };
-    TileLayout { per_row }
-}
-
-/// How full the last of the rows `count` tiles take `per_row` a row is, in twelfths (exact for
-/// three and four a row).
-const fn last_row_fill(count: usize, per_row: usize) -> usize {
-    match count % per_row {
-        0 => 12,
-        left => left * 12 / per_row,
-    }
-}
-
-/// Room for a tile's name when `per_row` tiles share a row `list` wide.
-fn tile_text_width(list: Pixels, per_row: usize) -> Pixels {
-    let per_row = per_row as f32;
-    let gap = f32::from(theme::s_4());
-    let tile = (f32::from(list) - gap * (per_row - 1.)) / per_row;
-    // The name's own padding, on both sides.
-    px(tile - gap * 2.)
-}
-
 #[cfg(test)]
 impl Workspace {
     /// How much bigger a dragged tile is drawn under the pointer.
@@ -666,27 +617,5 @@ mod tests {
         assert_eq!(snap(0., 2, (500., 532.)), None);
         assert_eq!(snap(116., 2, (500., 532.)), None);
         assert_eq!(snap(78., 0, (500., 532.)), None);
-    }
-
-    /// The sidebar's width caps how many tiles a row (#371): four where each still has room for a
-    /// readable name, else three, else two. Where four fit, three when that fills the last row
-    /// more.
-    #[test]
-    fn the_width_decides_how_many_tiles_a_row() {
-        let per_row = |list: f32, count: usize| split_tiles(px(list), count).per_row();
-        // The default sidebar (a places list about 232 wide): three, not four cut to "Des…".
-        assert_eq!(per_row(232., 8), 3);
-        assert_eq!(per_row(232., 12), 3);
-        // Wide enough for four: whichever fills the last row more, four on a tie.
-        assert_eq!(per_row(284., 8), 4);
-        assert_eq!(per_row(284., 6), 3);
-        assert_eq!(per_row(364., 6), 3);
-        assert_eq!(per_row(364., 7), 4);
-        assert_eq!(per_row(364., 9), 3);
-        assert_eq!(per_row(364., 12), 4);
-        // Dragged narrow: two.
-        assert_eq!(per_row(170., 8), 2);
-        assert!(split_tiles(px(284.), 6).large());
-        assert!(!split_tiles(px(284.), 8).large());
     }
 }

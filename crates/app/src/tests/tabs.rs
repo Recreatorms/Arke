@@ -2128,10 +2128,7 @@ fn ctrl_b_collapses_the_sidebar(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-rail").is_none());
 }
 
-/// Ctrl+B gives the sidebar's column its new width at once, so the panes are laid out once, at
-/// their new size, and nothing waits on the motion; only the full sidebar moves. Collapsing, it
-/// slides back into the column of icons as an inert ghost that is gone after `motion::EXIT`;
-/// expanding, it slides out from there, already drawn where it takes clicks.
+/// The list follows the sidebar edge through a toggle and a mid-flight reversal.
 #[gpui::test]
 fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     crate::motion::force_for_test(true);
@@ -2141,42 +2138,214 @@ fn ctrl_b_slides_the_sidebar(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:"));
     let width = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar-column").unwrap().size.width;
-    let expanded =
-        |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar().read(cx).expand_serial());
-
+    let advance = |cx: &mut VisualTestContext, ms| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    let anchors = |cx: &mut VisualTestContext| {
+        (
+            cx.debug_bounds("arke-sidebar-mark").unwrap().origin,
+            cx.debug_bounds("open-settings").unwrap().origin,
+        )
+    };
+    let check_settings = |cx: &mut VisualTestContext| {
+        let sidebar = cx.debug_bounds("sidebar-column").unwrap();
+        let button = cx.debug_bounds("open-settings").unwrap();
+        let left = button.left() - sidebar.left();
+        assert_eq!(sidebar.right() - button.right(), left);
+        assert_eq!(sidebar.bottom() - button.bottom(), left);
+    };
+    check_settings(cx);
+    let initial = anchors(cx);
     cx.simulate_keystrokes("ctrl-b");
-    cx.run_until_parked();
-    assert!(settings(cx).sidebar_collapsed);
-    assert_eq!(width(cx), crate::theme::rail_w(), "the new width at once");
-    assert!(cx.debug_bounds("sidebar-rail").is_some());
-    assert!(
-        cx.debug_bounds("sidebar-leaving").is_some(),
-        "the full sidebar slides away over the content"
-    );
-    cx.executor()
-        .advance_clock(crate::motion::EXIT + Duration::from_millis(60));
-    cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("sidebar-leaving").is_none(),
-        "gone after the fade"
-    );
-
-    let before = expanded(cx);
+    advance(cx, 0);
+    advance(cx, 50);
+    assert_eq!(anchors(cx), initial);
+    let midway = width(cx);
+    assert!(crate::theme::rail_w() < midway && midway < crate::theme::sidebar_full_width());
     cx.simulate_keystrokes("ctrl-b");
-    cx.run_until_parked();
-    assert!(!settings(cx).sidebar_collapsed);
-    assert_eq!(
-        width(cx),
-        crate::theme::sidebar_full_width(),
-        "the new width at once"
-    );
-    assert!(cx.debug_bounds("sidebar-rail").is_none());
-    assert!(
-        cx.debug_bounds("sidebar-edge").is_some(),
-        "resizable right away"
-    );
-    assert_ne!(expanded(cx), before, "expanding slides it out");
+    advance(cx, 0);
+    assert_eq!(width(cx), midway);
+    advance(cx, 100);
+    assert_eq!(width(cx), crate::theme::sidebar_full_width());
+    cx.simulate_keystrokes("ctrl-b");
+    advance(cx, 0);
+    advance(cx, 100);
+    assert_eq!(width(cx), crate::theme::rail_w());
+    assert_eq!(anchors(cx), initial);
+    check_settings(cx);
+    let rail = cx.debug_bounds("sidebar-column").unwrap();
+    let home = cx.debug_bounds("open-home").unwrap();
+    assert!(home.left() > rail.left() && home.right() < rail.right());
+    assert_eq!(home.size.width, home.size.height);
+    assert_eq!(home.center().x, rail.center().x);
+    change(cx, |s| s.tab_layout = crate::settings::TabLayout::Vertical);
+    let tab = cx.debug_bounds("tab-0").unwrap();
+    assert_eq!(tab.size.width, tab.size.height);
+    assert_eq!(tab.center().x, rail.center().x);
+    assert!(cx.debug_bounds("tab-title-0").is_none());
+    assert!(cx.debug_bounds("compact-tabs-menu").is_some());
+    assert!(cx.debug_bounds("active-folder-title").is_some());
+    change(cx, |s| {
+        s.tab_layout = crate::settings::TabLayout::Horizontal;
+    });
+    assert!(cx.debug_bounds("active-folder-title").is_none());
+    let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
+    let pen = cx.debug_bounds("edit-layout").unwrap();
+    assert!(toggle.left() >= rail.right());
+    assert_eq!(toggle.center().y, pen.center().y);
+    assert!(toggle.right() <= pen.left());
+    change(cx, |s| {
+        crate::layout::set_hidden(s, crate::layout::Item::EditLayout, true);
+    });
+    let button = cx.debug_bounds("sidebar-toggle").unwrap();
+    assert!(button.left() >= cx.debug_bounds("sidebar-column").unwrap().right());
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    advance(cx, 0);
+    advance(cx, 100);
+    assert_eq!(width(cx), crate::theme::sidebar_full_width());
     crate::motion::force_for_test(false);
+}
+
+#[gpui::test]
+fn panel_and_hidden_shortcuts_work_from_the_sidebar(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:"));
+    cx.simulate_keystrokes("f6");
+    cx.run_until_parked();
+    let before = settings(cx);
+    for (hidden, preview) in [("ctrl-h", "ctrl-alt-b"), ("ctrl-Р", "ctrl-alt-И")] {
+        cx.simulate_keystrokes(hidden);
+        cx.simulate_keystrokes(preview);
+        cx.run_until_parked();
+        let toggled = hidden == "ctrl-h";
+        assert_eq!(settings(cx).show_hidden, before.show_hidden ^ toggled);
+        assert_eq!(settings(cx).preview_pane, before.preview_pane ^ toggled);
+    }
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test covers the layout, navigation and tab preferences together"
+)]
+fn this_pc_navigation_and_tab_preferences(cx: &mut TestAppContext) {
+    use crate::explorer::IconSize;
+    use crate::settings::{BrowseLayout, LastTabAction, NewTabAction, SidebarSection};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\work", 1);
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(crate::shell::Place {
+        drive_details: None,
+        label: "Work (P:)".into(),
+        path: p(r"P:\"),
+        kind: crate::shell::PlaceKind::Drive {
+            remote: false,
+            space: Some((300, 1000)),
+        },
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\work");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "folder", loaded(r"C:\work"));
+    let at = cx.debug_bounds("this-pc-header").unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |e, _| e.page()),
+        Some(arke_core::NavPage::ThisPc)
+    );
+    assert_eq!(settings(cx).computer_view, BrowseLayout::Tiles);
+    for (selector, mode) in [
+        ("vo-xl", BrowseLayout::Icons(IconSize::EXTRA_LARGE)),
+        ("vo-icons", BrowseLayout::Icons(IconSize::LARGE)),
+        ("vo-medium", BrowseLayout::Icons(IconSize::MEDIUM)),
+        ("vo-small", BrowseLayout::Icons(IconSize::SMALL)),
+        ("vo-list", BrowseLayout::List),
+        ("vo-details", BrowseLayout::Details),
+        ("vo-content", BrowseLayout::Content),
+        ("vo-tiles", BrowseLayout::Tiles),
+    ] {
+        let button = cx.debug_bounds("view-options").unwrap().center();
+        cx.simulate_click(button, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let button = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(button, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(settings(cx).computer_view, mode);
+        assert_eq!(
+            cx.debug_bounds("pc-content-usage").is_some(),
+            mode == BrowseLayout::Content
+        );
+        assert_eq!(
+            cx.debug_bounds("pc-table-header").is_some(),
+            mode == BrowseLayout::Details
+        );
+    }
+    change(cx, |s| {
+        s.computer_view = BrowseLayout::Content;
+        s.preview_pane = false;
+    });
+    let row = cx.debug_bounds("home-drive-0").unwrap();
+    let meter = cx.debug_bounds("pc-content-usage").unwrap();
+    assert!(row.right() - meter.right() <= crate::theme::s_8() + gpui::px(1.));
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-alt-b");
+    cx.run_until_parked();
+    assert!(settings(cx).preview_pane);
+    assert!(cx.debug_bounds("pc-preview-root").is_some());
+    let preview = cx.debug_bounds("pc-drive-preview").unwrap();
+    let meter = cx.debug_bounds("pc-content-usage").unwrap();
+    assert!(meter.right() <= preview.left());
+    let toggle = cx.debug_bounds("toggle-preview").unwrap().center();
+    cx.simulate_click(toggle, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!settings(cx).preview_pane);
+    change(cx, |s| s.computer_view = BrowseLayout::Tiles);
+    let folder_mode = view.update(cx, |v, _| v.view_mode);
+    let pc = cx.debug_bounds("pc-drive-surface").unwrap().center();
+    for (delta, expected) in [
+        (-1., BrowseLayout::Content),
+        (1., BrowseLayout::Tiles),
+        (1., BrowseLayout::Details),
+    ] {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: pc,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0., delta)),
+            modifiers: gpui::Modifiers::control(),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(settings(cx).computer_view, expected);
+        assert_eq!(view.update(cx, |v, _| v.view_mode), folder_mode);
+    }
+    cx.simulate_keystrokes("alt-left");
+    wait_until(cx, &view, "back to folder", |e| e.page().is_none());
+    change(cx, |s| {
+        s.new_tab = NewTabAction::ThisPc;
+        s.last_tab = LastTabAction::ThisPc;
+    });
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |ws, cx| ws.active_view().read(cx).page()
+        == Some(arke_core::NavPage::ThisPc)));
+    cx.simulate_keystrokes("ctrl-w");
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |ws, cx| ws.active_view().read(cx).page()
+        == Some(arke_core::NavPage::ThisPc)));
+    change(cx, |s| {
+        s.new_tab = NewTabAction::Home;
+        s.set_hidden(SidebarSection::Home, true);
+    });
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |ws, cx| ws.active_view().read(cx).page()
+        == Some(arke_core::NavPage::ThisPc)));
 }
 
 fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings) + 'static) {
@@ -2195,6 +2364,7 @@ fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\work", 1);
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(crate::shell::Place {
+        drive_details: None,
         label: "Local Disk (C:)".into(),
         path: p(r"C:\"),
         kind: crate::shell::PlaceKind::Drive {
@@ -2212,10 +2382,10 @@ fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
     });
     // debug_bounds takes static names.
     let wanted: Vec<&'static str> = [
-        "rail work".to_owned(),
-        format!("rail {}", t!("recycle.title")),
-        format!("rail {}", t!("shelf.title")),
-        "rail Local Disk (C:)".to_owned(),
+        "sidebar work".to_owned(),
+        "open-recycle".to_owned(),
+        "shelf-row".to_owned(),
+        "sidebar Local Disk (C:)".to_owned(),
     ]
     .into_iter()
     .map(|s| &*Box::leak(s.into_boxed_str()))
@@ -2228,7 +2398,7 @@ fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     }
     // The pinned folder opens here.
-    let at = cx.debug_bounds("rail work").unwrap().center();
+    let at = cx.debug_bounds("sidebar work").unwrap().center();
     cx.simulate_click(at, gpui::Modifiers::none());
     wait_until(cx, &view, "work", loaded(r"C:\work"));
 
@@ -2237,15 +2407,15 @@ fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
     let [_, bin, kept_shelf, letter] = wanted[..] else {
         unreachable!()
     };
-    let home: &'static str = Box::leak(format!("rail {}", t!("home.title")).into_boxed_str());
+    let home = "open-home";
     change(cx, |st| {
         st.favorites = Some(vec![p(r"C:\a")]);
         st.pinned = vec![p(r"C:\kept")];
     });
-    let pin = "rail kept";
+    let pin = "sidebar kept";
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
-    let tile = "rail a";
+    let tile = "tile a";
     assert!(cx.debug_bounds(home).is_some(), "home in the rail");
     assert!(cx.debug_bounds(tile).is_some(), "the tile in the rail");
     change(cx, |st| {
@@ -2314,9 +2484,16 @@ fn the_collapsed_sidebar_opens_while_the_pointer_rests_on_it(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(!peek(cx), "clicked, not rested");
 
-    // Resting, still, opens it over the content.
+    // The chosen delay replaces the default. Resting still opens it over the content.
+    change(cx, |st| st.sidebar_peek_delay_ms = 900);
     cx.simulate_mouse_move(rail + gpui::point(gpui::px(0.), gpui::px(8.)), None, none);
     cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    assert!(
+        !peek(cx),
+        "the default delay has passed but the chosen delay has not"
+    );
+    cx.executor().advance_clock(Duration::from_millis(350));
     cx.run_until_parked();
     assert!(peek(cx));
     assert!(cx.debug_bounds("sidebar-peek").is_some());
@@ -2351,7 +2528,7 @@ fn the_collapsed_sidebar_opens_while_the_pointer_rests_on_it(cx: &mut TestAppCon
     // Off: resting does nothing.
     change(cx, |st| st.sidebar_peek = false);
     cx.simulate_mouse_move(rail, None, none);
-    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.executor().advance_clock(Duration::from_millis(1000));
     cx.run_until_parked();
     assert!(!peek(cx));
 }
@@ -2453,6 +2630,7 @@ fn sidebar_with_tabs(
         .extra_places
         .lock()
         .extend((b'D'..=b'K').map(|letter| crate::shell::Place {
+            drive_details: None,
             label: format!("Disk ({}:)", letter as char),
             path: PathBuf::from(format!(r"{}:\", letter as char)),
             kind: crate::shell::PlaceKind::Drive {
@@ -4410,20 +4588,13 @@ fn middle_click_on_home_and_settings_opens_a_background_tab(cx: &mut TestAppCont
         cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::none());
         cx.run_until_parked();
     };
-    let home = t!("home.title").into_owned();
     let settings = t!("settings.title").into_owned();
-    for (collapsed, home_at, settings_at) in [
-        (false, "open-home".to_owned(), "open-settings".to_owned()),
-        (true, format!("rail {home}"), format!("rail {settings}")),
-    ] {
-        // The tabs are read where the open sidebar lists them.
+    let home = t!("home.title").into_owned();
+    for collapsed in [false, true] {
         let before = tab_names(cx).len();
         set_collapsed(cx, collapsed);
-        // The selectors are leaked: a test's few strings, and `debug_bounds` wants 'static.
-        let home_at: &'static str = Box::leak(home_at.into_boxed_str());
-        let settings_at: &'static str = Box::leak(settings_at.into_boxed_str());
-        middle_click(cx, home_at);
-        middle_click(cx, settings_at);
+        middle_click(cx, "open-home");
+        middle_click(cx, "open-settings");
         assert_eq!(active(&ws, cx), 0, "the tab shown stays shown");
         set_collapsed(cx, false);
         let titles = tab_names(cx);

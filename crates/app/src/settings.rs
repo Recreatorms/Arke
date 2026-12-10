@@ -31,6 +31,8 @@ pub(crate) const RESTORED_WINDOWS_MAX: usize = 20;
 pub(crate) const RECENT_MAX: usize = 50;
 /// Max favorite tiles; further pins go to the list below.
 pub(crate) const FAVORITES_MAX: usize = 12;
+pub(crate) const SIDEBAR_PEEK_DEFAULT_MS: u16 = 500;
+pub(crate) const SIDEBAR_PEEK_MAX_MS: u16 = 1500;
 
 /// Where a pin ended up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,10 +207,65 @@ pub(crate) enum TabStripPlace {
     TitleBar,
 }
 
+/// Where archives passed to Arke by another application open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ExternalArchiveOpen {
+    #[default]
+    Tab,
+    Window,
+}
+
+/// Layouts shared by folders and This PC. Old drive-view names keep their serialized form.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BrowseLayout {
+    Icons(IconSize),
+    Content,
+    Details,
+    List,
+    #[default]
+    Tiles,
+}
+
+impl BrowseLayout {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Icons(IconSize::EXTRA_LARGE),
+        Self::Icons(IconSize::LARGE),
+        Self::Icons(IconSize::MEDIUM),
+        Self::Icons(IconSize::SMALL),
+        Self::List,
+        Self::Details,
+        Self::Tiles,
+        Self::Content,
+    ];
+
+    pub(crate) const fn mode(self) -> ViewMode {
+        match self {
+            Self::Icons(_) => ViewMode::Icons,
+            Self::Details => ViewMode::Details,
+            Self::List => ViewMode::List,
+            Self::Tiles => ViewMode::Tiles,
+            Self::Content => ViewMode::Content,
+        }
+    }
+
+    pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Icons(size) => size.label(),
+            Self::Details => rust_i18n::t!("menu.view_details"),
+            Self::List => rust_i18n::t!("settings.list"),
+            Self::Tiles => rust_i18n::t!("computer.tiles"),
+            Self::Content => rust_i18n::t!("view.content"),
+        }
+    }
+}
+
 /// What Ctrl+T and the New tab buttons do (#90).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NewTabAction {
+    ThisPc,
     /// The "Go to folder" box.
     #[default]
     GoToFolder,
@@ -222,6 +279,7 @@ pub(crate) enum NewTabAction {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LastTabAction {
+    ThisPc,
     /// The window closes, as in File Explorer and browsers (#98).
     #[default]
     CloseWindow,
@@ -413,6 +471,8 @@ pub(crate) struct SessionTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SessionPage {
+    ThisPc,
+    Favorites,
     Settings,
     Recycle,
 }
@@ -861,6 +921,7 @@ pub(crate) struct Settings {
     pub(crate) one_tab_per_folder: bool,
     /// What Ctrl+T does (#90).
     pub(crate) new_tab: NewTabAction,
+    pub(crate) computer_view: BrowseLayout,
     /// What closing the last tab does (#253, #255).
     pub(crate) last_tab: LastTabAction,
     pub(crate) density: Density,
@@ -913,12 +974,16 @@ pub(crate) struct Settings {
     pub(crate) dark_shade: DarkShade,
     /// The sidebar is collapsed to a column of icons (Ctrl+B).
     pub(crate) sidebar_collapsed: bool,
+    /// Hide the header or toolbar button. Ctrl+B remains available.
+    pub(crate) hide_sidebar_toggle: bool,
     /// The collapsed sidebar opens over the content while the pointer rests on it (#122).
     pub(crate) sidebar_peek: bool,
+    pub(crate) sidebar_peek_delay_ms: u16,
     /// This PC's tree opens down to the current folder and scrolls to it (#241); off, the tree
     /// only opens where the user opens it (#299). Off for new installs, as in File Explorer
     /// (#416); a settings file that stores a value keeps it.
     pub(crate) sidebar_follow: bool,
+    pub(crate) hide_profile_in_this_pc: bool,
     /// Sidebar sections collapsed to their heading. Before 0.8 only This PC could collapse
     /// (`this_pc_collapsed`, see [`Settings::migrate_this_pc_collapsed`]).
     pub(crate) collapsed_sections: Vec<SidebarSection>,
@@ -961,6 +1026,12 @@ pub(crate) struct Settings {
     pub(crate) ui_scale: u32,
     /// Dragged sidebar width at 100% scale; 0 is the default width.
     pub(crate) sidebar_width: f32,
+    /// User width of the Settings category list at 100% scale, or automatic.
+    #[expect(
+        clippy::struct_field_names,
+        reason = "serialized key names the panel owning this width"
+    )]
+    pub(crate) settings_nav_width: Option<f32>,
     /// Height of the sidebar's places (favorites, This PC, Network) above the tabs, dragged on the
     /// line between them, at 100% scale; 0 shares the room by itself (the tabs give way first).
     pub(crate) sidebar_split: f32,
@@ -997,6 +1068,7 @@ pub(crate) struct Settings {
     /// in the window used last instead of a window of their own. "Open in new window" still opens
     /// one. Before 0.7 `open_external_in_tab` (see [`Settings::migrate_single_window`]).
     pub(crate) single_window: bool,
+    pub(crate) external_archive_open: ExternalArchiveOpen,
     /// What back and forward move through.
     pub(crate) nav_scope: NavScope,
     /// A two-finger swipe left or right on a precision touchpad goes back or forward (#70).
@@ -1196,6 +1268,7 @@ impl Default for Settings {
             tab_strip_place: TabStripPlace::default(),
             one_tab_per_folder: true,
             new_tab: NewTabAction::default(),
+            computer_view: BrowseLayout::default(),
             last_tab: LastTabAction::default(),
             density: Density::default(),
             preview_pane: false,
@@ -1222,8 +1295,11 @@ impl Default for Settings {
             material: Material::default(),
             dark_shade: DarkShade::default(),
             sidebar_collapsed: false,
+            hide_sidebar_toggle: false,
             sidebar_peek: false,
+            sidebar_peek_delay_ms: SIDEBAR_PEEK_DEFAULT_MS,
             sidebar_follow: false,
+            hide_profile_in_this_pc: false,
             collapsed_sections: Vec::new(),
             hidden_sections: Vec::new(),
             sidebar_order: Vec::new(),
@@ -1238,6 +1314,7 @@ impl Default for Settings {
             background_opacity: 20,
             ui_scale: 100,
             sidebar_width: 0.,
+            settings_nav_width: None,
             sidebar_split: 0.,
             show_hidden: false,
             start_location: StartLocation::default(),
@@ -1254,6 +1331,7 @@ impl Default for Settings {
             open_folders_in_arke: false,
             win_e_opens_arke: false,
             single_window: true,
+            external_archive_open: ExternalArchiveOpen::Tab,
             nav_scope: NavScope::AcrossTabs,
             swipe_nav: true,
             fast_recycle: true,
@@ -1629,6 +1707,36 @@ pub(crate) struct SettingsStore {
 pub(crate) struct GlobalSettings(pub(crate) Entity<SettingsStore>);
 
 impl Global for GlobalSettings {}
+
+/// An administrative window inherits the appearance without writing another session or loading external tools.
+pub(crate) fn load_admin_appearance(store: &Entity<SettingsStore>, cx: &mut App) {
+    let Some(path) = default_path() else { return };
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let saved = cx
+            .background_executor()
+            .spawn(async move { load(&path) })
+            .await;
+        if let Some(saved) = saved {
+            store.update(cx, |store, cx| {
+                store.update(
+                    |s| {
+                        s.theme = saved.theme;
+                        s.dark_shade = saved.dark_shade;
+                        s.accent = saved.accent;
+                        s.tint = saved.tint;
+                        s.material = saved.material;
+                        s.ui_scale = saved.ui_scale;
+                        s.density = saved.density;
+                        s.language = saved.language;
+                    },
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
+}
 
 impl SettingsStore {
     /// Creates the global settings and reads the file in the background. With `path` `None` it is memory only (tests).
@@ -2775,11 +2883,13 @@ mod tests {
         use crate::shell::{KnownFolder, Place, PlaceKind};
         let places = vec![
             Place {
+                drive_details: None,
                 label: "User".into(),
                 path: PathBuf::from(r"C:\home"),
                 kind: PlaceKind::Folder(KnownFolder::Profile),
             },
             Place {
+                drive_details: None,
                 label: "Desktop".into(),
                 path: PathBuf::from(r"C:\home\Desktop"),
                 kind: PlaceKind::Folder(KnownFolder::Desktop),

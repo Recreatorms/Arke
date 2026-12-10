@@ -1578,31 +1578,40 @@ impl Workspace {
             .as_ref()
             .filter(|p| self.shows(&p.owner))?;
         let top_bar = div()
+            .when(!Self::tabs_in_title(cx), |d| {
+                d.children(Self::header_sidebar_controls(
+                    false,
+                    cx.entity().downgrade(),
+                    cx,
+                ))
+            })
             .h(theme::h_bar())
             .flex_none()
             .flex()
             .items_center()
             .gap(theme::s_2())
             .pr(theme::s_8())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .px(theme::s_8())
-                    .child(
-                        svg()
-                            .path(Icon::Explorer.path())
-                            .size(theme::icon())
-                            .text_color(theme::text_muted()),
-                    )
-                    .child(
-                        div()
-                            .font_weight(theme::FW_STRONG)
-                            .child(t!("onboarding.welcome").into_owned()),
-                    ),
-            )
+            .when(!Self::horizontal_tabs(cx), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .px(theme::s_8())
+                        .child(
+                            svg()
+                                .path(Icon::Explorer.path())
+                                .size(theme::icon())
+                                .text_color(theme::text_muted()),
+                        )
+                        .child(
+                            div()
+                                .font_weight(theme::FW_STRONG)
+                                .child(t!("onboarding.welcome").into_owned()),
+                        ),
+                )
+            })
             .child(super::drag_area("welcome-drag", cx).flex_1().h_full())
             .child(crate::explorer::caption_buttons(window));
         Some(
@@ -1613,7 +1622,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(top_bar)
+                .when(!Self::tabs_in_title(cx), |d| d.child(top_bar))
                 .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
@@ -1626,7 +1635,7 @@ impl Workspace {
                         .mb(theme::paper_gap())
                         .rounded(theme::r_paper())
                         .bg(theme::paper())
-                        .shadow(theme::elev_2())
+                        .shadow(theme::workspace_paper_shadow())
                         .overflow_hidden()
                         .child(page.view.clone()),
                 )

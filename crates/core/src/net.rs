@@ -170,6 +170,8 @@ pub fn share_entries(shares: &[Share]) -> Vec<Entry> {
 pub enum FailKind {
     /// Any other error (not found, access denied...): no special action.
     Other,
+    /// Windows refused to list a local directory.
+    AccessDenied,
     /// Server unreachable: offer "Retry".
     Offline,
     /// Needs sign-in: offer "Sign in..." (Windows credential dialog).
@@ -388,6 +390,7 @@ pub fn describe(err: &io::Error, network: bool) -> (String, FailKind) {
             (t!("io.net_account").into_owned(), FailKind::NeedsLogin)
         }
         Some(ACCESS_DENIED) if network => (t!("io.net_denied").into_owned(), FailKind::NeedsLogin),
+        Some(ACCESS_DENIED) => (t!("io.denied").into_owned(), FailKind::AccessDenied),
         _ => (crate::service::describe_io_error(err), FailKind::Other),
     }
 }
@@ -549,11 +552,16 @@ mod tests {
             describe(&io::Error::from_raw_os_error(denied), false).0,
             t!("io.denied")
         );
+        assert_eq!(kind(denied, false), FailKind::AccessDenied);
         assert_eq!(kind(64, true), FailKind::Offline, "connection dropped");
         assert_eq!(kind(121, true), FailKind::Offline, "timeout");
         assert_eq!(kind(1326, true), FailKind::NeedsLogin, "bad credentials");
         assert_eq!(kind(5, true), FailKind::NeedsLogin, "remote access denied");
-        assert_eq!(kind(5, false), FailKind::Other, "local: no permission");
+        assert_eq!(
+            kind(5, false),
+            FailKind::AccessDenied,
+            "local: no permission"
+        );
         assert_eq!(kind(67, true), FailKind::Other, "no such share");
         assert_eq!(kind(1219, true), FailKind::Other, "other user connected");
         assert_eq!(kind(1722, true), FailKind::Offline, "share list: no RPC");

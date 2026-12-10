@@ -187,8 +187,14 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "toggle_sidebar",
         WORKSPACE,
-        ["ctrl-b"],
+        ["ctrl-b", "ctrl-И"],
         crate::workspace::ToggleSidebar
+    ),
+    command!(
+        "toggle_preview_pane",
+        WORKSPACE,
+        ["ctrl-alt-b", "ctrl-alt-И"],
+        crate::workspace::TogglePreviewPane
     ),
     command!(
         "focus_next_region",
@@ -295,8 +301,8 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         "toggle_hidden",
-        EXPLORER,
-        ["ctrl-h"],
+        WORKSPACE,
+        ["ctrl-h", "ctrl-Р"],
         crate::explorer::ToggleHidden
     ),
     // No key by default (#880): it is in the palette and can be given one in Settings.

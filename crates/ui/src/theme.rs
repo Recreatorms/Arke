@@ -257,7 +257,7 @@ pub fn sidebar_full_width() -> Pixels {
     })
 }
 // Width of the collapsed sidebar: a column of icons (#91).
-scaled!(rail_w, 52.);
+scaled!(rail_w, 56.);
 
 // --- Gaps around the paper (#429) ---
 
@@ -1329,6 +1329,19 @@ pub fn here_fill() -> Rgba {
     }
 }
 
+/// Selected folders, drives and favorites in the sidebar. Lift the dark fill just enough
+/// to separate it from the surrounding frame, preserving the paper opacity over Mica.
+pub fn sidebar_place_fill() -> Rgba {
+    let fill = here_fill();
+    if !is_dark() {
+        fill
+    } else if frame_is_paper() {
+        alpha(fill, (fill.a + 0.05).min(1.))
+    } else {
+        alpha(blend(fill, text(), 0.05), fill.a)
+    }
+}
+
 /// Paper (list, preview): a translucent layer over the material under Mica (like WinUI's Layer), solid surface otherwise.
 pub fn paper() -> Rgba {
     if !mica() {
@@ -1799,6 +1812,16 @@ pub fn elev_2() -> Vec<BoxShadow> {
         vec![hairline(line()), drop]
     }
 }
+
+/// The main workspace paper casts a broad, faint shadow over the sidebar and title area.
+pub fn workspace_paper_shadow() -> Vec<BoxShadow> {
+    if is_dark() {
+        vec![drop_shadow(alpha(p().veil, 0.12), 12., 72.)]
+    } else {
+        elev_2()
+    }
+}
+
 /// Tooltips: lighter than menus. No dark outline (on a small label it reads as a black ring), a
 /// faint edge and a short, soft shadow, so the tip floats without weighing on what it explains.
 /// The light theme's edge is the lightest of the floating ones (12%, sigma 1.5).

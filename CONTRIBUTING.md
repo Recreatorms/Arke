@@ -1,20 +1,7 @@
 # Contributing
 
-Bug reports, ideas and feedback are very welcome as
-[issues](https://github.com/Koimsurai/Arke/issues). The notes below are for building Arke yourself
-or working on a fork.
-
-## Pull requests
-
-I'm not accepting pull requests right now; they are closed automatically. Arke is a one-person
-project, and I want to be able to stand behind every line in it: understand it, test it on my own
-machine, and keep the same standard everywhere. Reviewing outside code properly takes me longer
-than writing it, and it's hard to tell whether a contributor understands the code they're sending.
-I plan to open them around 1.0.
-
-What helps most is an issue: a bug with the steps to reproduce it (Settings › About › Report a
-problem copies the version and the recent log for you), or an idea with what you are trying to do.
-If you have found the cause in the code, say where in the issue; that is often most of the fix.
+Open pull requests against `main` in this fork. Keep each change on its own branch and run
+the checks locally before merging.
 
 ## Development
 
@@ -25,11 +12,10 @@ cargo lint                     # clippy with -D warnings
 cargo fmt --all
 ```
 
-Tests run with [cargo-nextest](https://nexte.st) (`cargo install cargo-nextest --locked`).
-CI runs on pushes to `main` and on pull requests: fmt, [typos](https://github.com/crate-ci/typos)
-(spelling), [cargo-shear](https://github.com/Boshen/cargo-shear) (unused dependencies), clippy,
-tests and `cargo deny`. Run the same checks locally with `typos` and `cargo shear`
-(`cargo install typos-cli cargo-shear --locked`).
+Run the full suite on Windows with [cargo-nextest](https://nexte.st)
+(`cargo install cargo-nextest --locked`). Shell, file system and GUI tests use Windows APIs
+and Windows path rules. On Linux, `ARKE_UNPORTED=1 cargo check --locked -p arke-app` checks
+the portable build. Use `cargo fmt --all --check` to verify formatting on either platform.
 
 Lints are set once in the workspace `Cargo.toml` (`clippy::pedantic` on, with a short list of
 documented exceptions) and the rest of clippy's configuration in `clippy.toml` (std's locks are
@@ -94,12 +80,9 @@ Arke ships as a single executable. There are three channels:
 
 | Channel | Version | When |
 | --- | --- | --- |
-| Nightly | `0.2.0-nightly.20261110` | by hand (Actions › nightly › Run workflow) |
+| Nightly | `0.2.0-nightly.20261110` | local development build |
 | RC | `0.2.0-rc.1` | before a stable release |
 | Stable | `0.2.0` | after the RC |
-
-The nightly workflow's daily schedule is off for now, so the releases page isn't flooded with
-prereleases; it still has a dry-run option that builds both exes without publishing.
 
 Record user-visible changes as changesets:
 
@@ -119,13 +102,7 @@ Stable release:
 cargo xtask version            # consume changesets, bump Cargo.toml, update CHANGELOG.md
 cargo xtask licenses           # refresh THIRD_PARTY_LICENSES.md (git add it if it is new)
 git commit -am "chore(release): 0.2.0"
-git tag v0.2.0
-git push --follow-tags         # the release workflow tests, builds and publishes
 ```
-
-The release workflow fails if the tag isn't the version xtask would publish (the `Cargo.toml`
-version for stable, the next version plus `-rc.N` for an RC). Tests and the build run with a
-read-only token; only the final job, which uploads what was built, can write to the repo.
 
 `cargo xtask build <nightly|rc|stable>` packages locally into `dist/` (`arke-<version>.exe` for
 x64 and `arke-<version>-arm64.exe`, each with a `.sha256` used by the updater, release notes and

@@ -34,7 +34,19 @@ impl Workspace {
     pub(super) fn tab_page(&self, ix: usize) -> Option<crate::settings::SessionPage> {
         use crate::settings::SessionPage;
         let here = |owner: &super::pages::Owner| self.tab_of(owner) == Some(ix);
-        if self.pages.settings.as_ref().is_some_and(|p| here(&p.owner)) {
+        if let Some(page) = self
+            .pages
+            .homes
+            .iter()
+            .find(|p| here(&p.owner))
+            .and_then(|p| match p.location {
+                arke_core::NavPage::ThisPc => Some(SessionPage::ThisPc),
+                arke_core::NavPage::Favorites => Some(SessionPage::Favorites),
+                _ => None,
+            })
+        {
+            Some(page)
+        } else if self.pages.settings.as_ref().is_some_and(|p| here(&p.owner)) {
             Some(SessionPage::Settings)
         } else if self.pages.recycle.as_ref().is_some_and(|p| here(&p.owner)) {
             Some(SessionPage::Recycle)

@@ -23,7 +23,14 @@ pub(super) fn list(
     #[cfg(windows)]
     {
         if let Some(api) = super::libarchive::api() {
-            return super::libarchive::list(api, kind, path, max, decode_legacy);
+            return super::libarchive::list(
+                api,
+                kind,
+                path,
+                max,
+                decode_legacy,
+                &std::sync::atomic::AtomicBool::new(false),
+            );
         }
         if let Some(tar) = super::bsdtar::tar_exe() {
             return super::bsdtar::list(&tar, kind, path, max, decode_legacy);
@@ -48,7 +55,9 @@ pub(super) fn extract(
         if let Some(api) = super::libarchive::api() {
             return super::libarchive::extract(api, kind, archive, dest, opts);
         }
-        if let Some(tar) = super::bsdtar::tar_exe() {
+        if opts.selection.is_none()
+            && let Some(tar) = super::bsdtar::tar_exe()
+        {
             return super::bsdtar::extract(&tar, kind, archive, dest, opts);
         }
     }

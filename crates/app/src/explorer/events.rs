@@ -64,7 +64,7 @@ impl Explorer {
                 );
                 cx.notify();
             }
-            AppEvent::OpenFolder(path) => self.navigate(path, NavKind::New, cx),
+            AppEvent::OpenFolder(path) => self.open_requested_folder(path, cx),
             AppEvent::ShortcutTarget { target, token } => {
                 // Not when another folder was opened while a slow server answered.
                 if self.retry_token == token {
@@ -448,6 +448,21 @@ impl Explorer {
         kind: FailKind,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if kind == FailKind::AccessDenied
+            && self.pending.as_ref().is_some_and(|p| {
+                !p.tried_admin
+                    && (p.explicit_open
+                        || matches!(
+                            p.kind,
+                            NavKind::Back | NavKind::Forward | NavKind::Jump { .. }
+                        ))
+            })
+            && self.services.shell.can_elevate(std::slice::from_ref(&path))
+        {
+            self.launch_admin_folder(path, cx);
+            return;
+        }
         self.refresh_failed();
         let failed_nav = self.pending.take();
         let restore = failed_nav
@@ -477,7 +492,12 @@ impl Explorer {
         self.error_action = match kind {
             FailKind::Offline => Some(ErrorAction::Retry(path.clone())),
             FailKind::NeedsLogin => Some(ErrorAction::Login(path.clone())),
-            FailKind::Other => None,
+            FailKind::AccessDenied
+                if self.services.shell.can_elevate(std::slice::from_ref(&path)) =>
+            {
+                Some(ErrorAction::OpenAdmin(path.clone()))
+            }
+            FailKind::Other | FailKind::AccessDenied => None,
         };
         let offline = kind == FailKind::Offline;
         if offline && let Some(failed) = self.failed.as_mut() {
@@ -509,6 +529,10 @@ impl Explorer {
         }
         self.show_loading = false;
         self.loading_task = None;
+        if kind != NavKind::Refresh && crate::archive_browser::kind(&path).is_some() {
+            self.navigate(crate::archive_browser::root(&path), kind, cx);
+            return;
+        }
         // A refresh of a folder that has since become a file only shows the folder around it.
         let kind = if kind == NavKind::Refresh {
             NavKind::New

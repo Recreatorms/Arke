@@ -61,6 +61,7 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::DiskCleanup(_) | A::EmptyRecycleBin => Icon::Trash,
         A::DisconnectDrive(_) => Icon::Power,
         A::MapDrive => Icon::NetDrive,
+        A::ToggleSection(_) => Icon::ChevronRight,
         A::ToggleSearchNetwork(_) => Icon::Search,
         A::RequireSecure(_) => Icon::Globe,
         A::ForgetShare(_)
@@ -75,6 +76,7 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::OpenWorkspaces | A::SaveWorkspace => Icon::Workspaces,
         A::OpenCommandPalette => Icon::Bolt,
         A::TabsToSide => Icon::TabsSide,
+        A::TabsToTop => Icon::TabsTop,
         A::ReopenClosedTab | A::RestoreAllRecycled => Icon::Restore,
         A::Unsplit(_) => Icon::Split,
         A::ShelfToHere { is_move: false } => Icon::Copy,
@@ -144,6 +146,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::WindowClose => "win_close",
         A::OpenSettings => "settings",
         A::MapDrive
+        | A::ToggleSection(_)
         | A::RemoveRecent(_)
         | A::SetSidebarPeek(_)
         | A::ToggleFollow(_)
@@ -160,6 +163,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         | A::MoreWorkspaces
         | A::OpenCommandPalette
         | A::TabsToSide
+        | A::TabsToTop
         | A::Layout(_)
         | A::SetRecyclePinned(true) => return None,
     })
@@ -224,13 +228,13 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::ShelfToHere { .. } => 9,
         A::ShelfClear | A::ShelfRemove(_) => 10,
         A::HistoryJump { .. } | A::TimelineStep { .. } => 11,
-        A::SetSidebarPeek(_) => 12,
+        A::SetSidebarPeek(_) | A::ToggleSection(_) => 12,
         A::ToggleFollow(_) => 14,
         // The "All tabs" list: the tabs, then what the title row had no room for.
         A::SwitchToTab(_) => 16,
         A::NewTab | A::OpenWorkspaces => 17,
         // A tab's menu with the tabs in the title bar: what the strip's own row has buttons for.
-        A::OpenCommandPalette | A::TabsToSide => 18,
+        A::OpenCommandPalette | A::TabsToSide | A::TabsToTop => 18,
         // Saving the tabs as a workspace, and the saved ones to open.
         A::SaveWorkspace | A::OpenWorkspace { .. } | A::MoreWorkspaces => 19,
         A::Layout(action) => 20 + action.group(),
@@ -1174,10 +1178,37 @@ impl Workspace {
 
     // --- Tabs ---
 
+    pub(in crate::workspace) fn compact_tab_commands() -> [SidebarRow; 3] {
+        [
+            row(t!("sidebar.new_tab"), SidebarAction::NewTab),
+            row(t!("sidebar.tabs_to_top"), SidebarAction::TabsToTop),
+            row(t!("workspaces.title"), SidebarAction::OpenWorkspaces),
+        ]
+    }
+
+    fn compact_tab_context(&self, cx: &App) -> Vec<SidebarRow> {
+        if !Self::horizontal_tabs(cx) && self.sidebar.read(cx).compact() {
+            Self::compact_tab_commands().into()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn open_tabs_context(
+        &mut self,
+        event: &gpui::MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = self.tabs_heading_menu(cx);
+        self.open_sidebar_menu(event.position, items, cx);
+    }
+
     /// The Tabs heading's menu in the sidebar: saving the tabs as a workspace and the saved ones
     /// to open, then where the heading goes and the sidebar's own rows.
-    pub(super) fn tabs_heading_menu(cx: &App) -> Vec<SidebarRow> {
-        let mut items = Self::workspace_menu_rows(cx);
+    pub(super) fn tabs_heading_menu(&self, cx: &App) -> Vec<SidebarRow> {
+        let mut items = self.compact_tab_context(cx);
+        items.extend(Self::workspace_menu_rows(cx));
         items.extend(super::sections::item_menu(crate::layout::Item::Tabs, cx));
         items
     }
@@ -1238,7 +1269,8 @@ impl Workspace {
                     SidebarAction::TogglePin(path),
                 )
             });
-        let mut items = vec![(
+        let mut items = self.compact_tab_context(cx);
+        items.push((
             if pinned {
                 t!("sidebar.unpin_tab")
             } else {
@@ -1247,7 +1279,7 @@ impl Workspace {
             .to_string()
             .into(),
             SidebarAction::TogglePinTab(ix),
-        )];
+        ));
         // Only a pinned tab with one folder can be named; the name goes with the pin.
         let nameable = pinned
             && !split

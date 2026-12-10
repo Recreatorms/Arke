@@ -154,6 +154,7 @@ fn a_drive_plugged_in_shows_in_the_sidebar(cx: &mut TestAppContext) {
     assert!(!view.update(cx, |v, _| has_usb(v)));
 
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "USB Drive (E:)".into(),
         path: PathBuf::from(r"E:\"),
         kind: PlaceKind::Drive {

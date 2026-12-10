@@ -27,7 +27,7 @@ pub(crate) fn ghost_button(
     enabled: bool,
     tip: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     ghost_button_turned(id, icon, 0., enabled, tip, on_click)
 }
 
@@ -58,7 +58,7 @@ pub(crate) fn ghost_button_turned(
     enabled: bool,
     tip: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     ghost_button_inked(id, icon, turn, None, enabled, tip, on_click)
 }
 
@@ -87,7 +87,7 @@ fn ghost_button_inked(
     enabled: bool,
     tip: impl std::fmt::Display,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let tip = SharedString::from(tip.to_string());
     crate::components::IconButton::new(id, icon, tip.clone())
         .disabled(!enabled)
@@ -131,7 +131,6 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
                 WindowControlArea::Max => window.zoom_window(),
                 _ => window.remove_window(),
             })
-            .group(id)
             .size(theme::h_ctl())
             .flex()
             .flex_none()
@@ -140,19 +139,16 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
             .rounded(theme::r_8())
             .window_control_area(area)
             .when(!close, |d| d.hover(|s| s.bg(theme::wash_strong())))
-            .when(close, |d| d.hover(|s| s.bg(theme::danger())))
+            .when(close, |d| d.hover(|s| s.bg(theme::danger_wash(true))))
             .child(crate::caption::edge_hit(area, close, gap))
             .child(
                 svg()
                     .path(icon.path())
                     .size(theme::icon())
-                    .text_color(if close && crate::caption::close_edge_hovered() {
-                        theme::on_signal()
+                    .text_color(if close {
+                        theme::text()
                     } else {
                         theme::text_muted()
-                    })
-                    .when(close, |d| {
-                        d.group_hover(id, |s| s.text_color(theme::on_signal()))
                     }),
             )
     };

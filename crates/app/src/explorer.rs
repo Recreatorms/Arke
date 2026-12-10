@@ -93,7 +93,7 @@ pub(crate) use dnd::{
 #[cfg(test)]
 pub(crate) use dnd::{ListDragStart, decide_for_test, drop_for_test, drop_hover_for_test};
 pub(crate) use icons::IconSize;
-pub(crate) use layout::{SharedPreview, shared_preview};
+pub(crate) use layout::{SharedPreview, preview_width, shared_preview};
 pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
 // The keys of a menu, which the window's own menus (`workspace/sidebar/menu.rs`) answer too.
 pub(crate) use menu::{
@@ -107,10 +107,7 @@ pub(crate) use preview::VideoShown;
 pub(crate) use preview::{PreviewBody, PreviewData};
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
-pub(crate) use top_bar::{
-    AdminAlone, TitleLayout, page_search_row, tabs_in_title_bar, title_name_width,
-    title_search_place,
-};
+pub(crate) use top_bar::{AdminAlone, TitleLayout, page_search_row, tabs_in_title_bar};
 
 // The confirmation's keys, which the Recycle Bin's confirmation uses too (#844).
 pub(crate) use bar_layout::edit_layout_button;
@@ -307,7 +304,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-f", FocusSearch, root),
         KeyBinding::new("ctrl-k", FocusComputerSearch, root),
         KeyBinding::new("alt-s", ToggleSearchMode, root),
-        KeyBinding::new("ctrl-h", ToggleHidden, root),
         KeyBinding::new("ctrl-shift-c", CopyAsPath, root),
         KeyBinding::new("ctrl-shift-a", AddToShelf, root),
     ]);
@@ -354,6 +350,7 @@ pub(crate) enum ErrorAction {
     Retry(PathBuf),
     /// Log in to the share containing this location, then open it.
     Login(PathBuf),
+    OpenAdmin(PathBuf),
     /// Run this file operation again: the items of a failed one that are worth retrying (a
     /// program had them open, say).
     RetryOp(Box<crate::shell::FileOp>),
@@ -562,10 +559,22 @@ pub(crate) enum ViewMode {
     Details,
     /// Large icons: grid with thumbnails for images.
     Icons,
+    List,
+    Tiles,
+    Content,
     /// Columns: parent | current folder | preview.
     Columns,
     /// The photo wall (#289): pictures at their own shapes in a masonry, with a timeline.
     Photos,
+}
+
+impl ViewMode {
+    pub(crate) const fn horizontal_items(self) -> bool {
+        matches!(self, Self::List | Self::Tiles | Self::Content)
+    }
+    pub(crate) const fn grid(self) -> bool {
+        matches!(self, Self::Icons) || self.horizontal_items()
+    }
 }
 
 /// Events handled by the tab strip (`Workspace`).
@@ -641,6 +650,7 @@ pub(crate) enum ExplorerEvent {
     },
     /// Home picked from the path bar's drive menu: the workspace shows the Home page.
     OpenHome,
+    OpenThisPc,
     /// Up from a drive's root (#878): the workspace shows Home in this tab with the keyboard on
     /// this drive's card.
     UpToHome(PathBuf),
@@ -707,6 +717,7 @@ pub(crate) enum ExplorerEvent {
 )]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PaneInfo {
+    pub(crate) sidebar_width: Pixels,
     /// The tab is split into two panes.
     pub(crate) split: bool,
     /// This is the active side.
@@ -733,6 +744,7 @@ pub(crate) struct PaneInfo {
 impl Default for PaneInfo {
     fn default() -> Self {
         Self {
+            sidebar_width: crate::theme::sidebar_width(),
             split: false,
             active: true,
             peer: None,
@@ -768,6 +780,9 @@ pub(crate) enum PageClosed {
 }
 
 struct PendingNav {
+    explicit_open: bool,
+    #[cfg(windows)]
+    tried_admin: bool,
     generation: Gen,
     path: PathBuf,
     kind: NavKind,
@@ -992,6 +1007,9 @@ pub(crate) struct Explorer {
     /// out (`menu.rs` keeps it).
     pub(crate) context_menu: menu::Menus,
     /// This tab's archive jobs and its place in the archive queue (`menu/archive.rs` keeps them).
+    archive_cache: crate::archive_browser::Cache,
+    #[cfg(windows)]
+    admin_listings: crate::platform::admin_listing::Cache,
     pub(crate) archives: menu::Archives,
     /// What file operations wait to see in the listing (`ops.rs` keeps it).
     awaited: ops::Awaited,
@@ -1016,7 +1034,7 @@ pub(crate) struct Explorer {
     /// on release, a slow second click's rename, point to select's timer.
     press: Press,
     /// The preview pane was just turned on: it slides in (only then, not on every redraw).
-    pub(crate) preview_cue: crate::motion::Cue,
+    pub(crate) preview_motion: crate::motion::PanelMotion,
     /// The user just picked another layout: the list brightens in.
     pub(crate) view_cue: crate::motion::Cue,
     /// Space-bar Quick Look, open or fading out (`preview.rs` keeps it).
@@ -1360,6 +1378,9 @@ impl Explorer {
             renaming: None,
             rename_in_flight: None,
             context_menu: menu::Menus::default(),
+            archive_cache: crate::archive_browser::Cache::default(),
+            #[cfg(windows)]
+            admin_listings: crate::platform::admin_listing::Cache::default(),
             archives: menu::Archives::new(),
             awaited: ops::Awaited::new(),
             vanished_selection: None,
@@ -1370,7 +1391,7 @@ impl Explorer {
             pane: PaneInfo::default(),
             compare: None,
             press: Press::default(),
-            preview_cue: crate::motion::Cue::default(),
+            preview_motion: crate::motion::PanelMotion::default(),
             view_cue: crate::motion::Cue::default(),
             quick_look: preview::QuickLook::default(),
             external_look: preview::ExternalLook::default(),
@@ -1476,9 +1497,6 @@ impl Explorer {
             }
         }
         self.display.density = settings.density;
-        if settings.preview_pane && !self.display.preview_pane {
-            self.preview_cue.fire();
-        }
         self.display.preview_pane = settings.preview_pane;
         self.display.search_in_path = top_bar::tabs_in_title_bar_of(&settings);
         let bar = crate::layout::Bar::of(&settings);

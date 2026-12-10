@@ -204,6 +204,7 @@ impl Sidebar {
         // Tabs on top: the close button sits over the end of the tab and takes its room from the
         // title only where it shows (the active tab, the one under the pointer), so the other
         // titles keep it (#533). The title doesn't move, its end is cut sooner.
+        let compact = !horizontal && self.compact();
         let floating_close = horizontal && !tab.pinned;
         let close_shown = floating_close && strip_close;
         // Sidebar tabs follow the density like the other sidebar rows (#438); the top strip's
@@ -220,7 +221,7 @@ impl Sidebar {
             .id(gpui::ElementId::from(("tab", tab.id)))
             .debug_selector(|| format!("tab-{ix}"))
             .group(group.clone())
-            .h(if split {
+            .h(if compact {row_h} else if split {
                 row_h + theme::s_8()
             } else if tab.pinned {
                 // Pinned tabs are a tighter group at the top (compact rows are already as tight).
@@ -239,6 +240,7 @@ impl Sidebar {
             } else {
                 theme::s_6()
             })
+            .when(compact, |d| d.px(px(0.)).gap(px(0.)).justify_center())
             .rounded(theme::r_8())
             .cursor_pointer()
             // Slides from the old position after a reorder (the offset is relative).
@@ -266,8 +268,7 @@ impl Sidebar {
                 )
             })
             .when(!active, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                super::nav_hover(d.text_color(theme::text_muted()), group.clone())
             })
             // Dragging another tab over this one reorders live (workspace/tabdrag.rs); dropping on the right half
             // of the content area opens it side by side. Files dropped on a tab go into its current folder (#32).
@@ -291,6 +292,7 @@ impl Sidebar {
             .on_mouse_down(
                 MouseButton::Right,
                 self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
                     let items = this.tab_menu(ix, cx);
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
@@ -308,7 +310,7 @@ impl Sidebar {
                 tab.description(),
                 gpui::StatefulInteractiveElement::aria_description,
             )
-            .when_some(tab.hover_text(), |d, tip| {
+            .when_some(tab.hover_text().or_else(|| compact.then(|| tab.full_title().to_string())), |d, tip| {
                 d.tooltip(crate::workspace::tooltip(tip))
             });
         let row = row.on_drag(
@@ -328,7 +330,13 @@ impl Sidebar {
                 cx.new(|_| dragged.clone())
             },
         );
-        let row = if split {
+        let row = if compact {
+            let glyph = if split { Some(Icon::Split) } else { tab.page };
+            row.child(match glyph {
+                Some(icon) => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
+                None => kind_icon(FileKind::Folder, theme::icon()),
+            })
+        } else if split {
             row.children(self.tab_halves(ix, active.then_some(tab.active_pane), titles))
         } else {
             let title = titles.into_iter().next().unwrap_or_default();
@@ -350,12 +358,19 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .opacity(if horizontal {
+                        1.
+                    } else {
+                        self.label_opacity.get()
+                    })
                     .child(title)
                     .into_any_element(),
             };
             row.gap(theme::s_8()).child(icon).child(title)
         };
-        let row = if tab.pinned {
+        let row = if compact {
+            row
+        } else if tab.pinned {
             // Pinned: a pin instead of the close button, always shown; clicking it unpins.
             row.child(self.tab_pin_button(ix))
         } else if floating_close {

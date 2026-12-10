@@ -64,6 +64,8 @@ pub(super) enum PageKind {
     Settings,
     Recycle,
     Home,
+    ThisPc,
+    Favorites,
     WhatsNew,
     Welcome,
 }
@@ -73,7 +75,9 @@ impl PageKind {
         let title = match self {
             Self::Settings => rust_i18n::t!("settings.title"),
             Self::Recycle => rust_i18n::t!("recycle.title"),
+            Self::ThisPc => rust_i18n::t!("sidebar.this_pc"),
             Self::Home => rust_i18n::t!("home.title"),
+            Self::Favorites => rust_i18n::t!("sidebar.favorites"),
             Self::WhatsNew => rust_i18n::t!("whats_new.title"),
             Self::Welcome => rust_i18n::t!("onboarding.welcome"),
         };
@@ -85,6 +89,8 @@ impl PageKind {
             Self::Settings => Icon::Settings,
             Self::Recycle => Icon::Trash,
             Self::Home => Icon::KfHome,
+            Self::ThisPc => Icon::Drive,
+            Self::Favorites => Icon::Pin,
             Self::WhatsNew => Icon::Bolt,
             Self::Welcome => Icon::Explorer,
         }
@@ -101,8 +107,13 @@ impl Pages {
         if self.recycle.as_ref().is_some_and(|p| owns(&p.owner)) {
             return Some(PageKind::Recycle);
         }
-        if self.homes.iter().any(|p| owns(&p.owner)) {
-            return Some(PageKind::Home);
+        if let Some(p) = self.homes.iter().find(|p| owns(&p.owner)) {
+            return match p.location {
+                arke_core::NavPage::ThisPc => Some(PageKind::ThisPc),
+                arke_core::NavPage::Favorites => Some(PageKind::Favorites),
+                arke_core::NavPage::Home => Some(PageKind::Home),
+                arke_core::NavPage::RecycleBin => None,
+            };
         }
         if self.whats_new.as_ref().is_some_and(|p| owns(&p.owner)) {
             return Some(PageKind::WhatsNew);
@@ -253,8 +264,18 @@ impl Workspace {
         }
         self.clear_pages_here();
         match page {
-            arke_core::NavPage::Home => {
-                self.show_home(false, window, cx);
+            arke_core::NavPage::Home
+            | arke_core::NavPage::ThisPc
+            | arke_core::NavPage::Favorites => {
+                let location = if page == arke_core::NavPage::Home && Self::home_disabled(cx) {
+                    arke_core::NavPage::ThisPc
+                } else {
+                    page
+                };
+                if location != page {
+                    view.update(cx, |e, _| e.set_page(Some(location)));
+                }
+                self.show_browser_page(location, false, window, cx);
                 self.focus_active(window, cx);
             }
             arke_core::NavPage::RecycleBin => {
@@ -301,9 +322,11 @@ impl Workspace {
             let id = view.entity_id();
             let covered = match view.read(cx).page() {
                 None => continue,
-                Some(arke_core::NavPage::Home) => {
-                    self.pages.homes.iter().any(|p| p.owner.view == id)
-                }
+                Some(
+                    arke_core::NavPage::ThisPc
+                    | arke_core::NavPage::Home
+                    | arke_core::NavPage::Favorites,
+                ) => self.pages.homes.iter().any(|p| p.owner.view == id),
                 Some(arke_core::NavPage::RecycleBin) => recycle == Some(id),
             };
             if covered {
@@ -443,7 +466,9 @@ impl Workspace {
     ) {
         if activate {
             match kind {
+                PageKind::ThisPc => self.open_browser_page(true, true, true, window, cx),
                 PageKind::Home => self.open_home_fresh(true, true, window, cx),
+                PageKind::Favorites => self.open_favorites(true, window, cx),
                 PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
                 PageKind::Recycle => self.open_recycle(true, window, cx),
                 PageKind::WhatsNew | PageKind::Welcome => {}
@@ -453,7 +478,11 @@ impl Workspace {
         let existing = match kind {
             PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
-            PageKind::Home | PageKind::WhatsNew | PageKind::Welcome => None,
+            PageKind::ThisPc
+            | PageKind::Home
+            | PageKind::Favorites
+            | PageKind::WhatsNew
+            | PageKind::Welcome => None,
         };
         if let Some(ix) = existing.and_then(|owner| self.tab_of(owner)) {
             self.flash_tab(ix, cx);
@@ -463,7 +492,9 @@ impl Workspace {
             return;
         };
         match kind {
+            PageKind::ThisPc => self.open_browser_page(true, true, true, window, cx),
             PageKind::Home => self.open_home_fresh(true, true, window, cx),
+            PageKind::Favorites => self.open_favorites(true, window, cx),
             PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
             PageKind::Recycle => self.open_recycle(true, window, cx),
             PageKind::WhatsNew | PageKind::Welcome => return,

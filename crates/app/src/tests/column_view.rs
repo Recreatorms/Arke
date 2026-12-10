@@ -675,6 +675,7 @@ fn redraw(cx: &mut VisualTestContext) {
 
 fn drive(label: &str, root: &str, remote: bool) -> Place {
     Place {
+        drive_details: None,
         label: label.into(),
         path: PathBuf::from(root),
         kind: PlaceKind::Drive {

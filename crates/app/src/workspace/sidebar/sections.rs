@@ -22,6 +22,19 @@ use crate::workspace::arrange;
 use crate::workspace::sidebar_keys::NavRow;
 
 impl Sidebar {
+    pub(in crate::workspace) fn row_padding(&self) -> gpui::Pixels {
+        row_padding(self.label_opacity.get())
+    }
+
+    pub(in crate::workspace) fn rail_gutter(&self, expanded: gpui::Pixels) -> gpui::Pixels {
+        let compact = (theme::rail_w() - theme::h_row_side()) / 2.;
+        compact + (expanded - compact) * self.label_opacity.get()
+    }
+
+    pub(in crate::workspace) fn compact(&self) -> bool {
+        theme::sidebar_collapsed() && !self.peek.is_open()
+    }
+
     /// The rows of `section` from `start` on: just expanded by its heading, they drop in under it
     /// like a folder's in the tree.
     pub(in crate::workspace) fn drop_in(
@@ -41,10 +54,14 @@ impl Sidebar {
         items.extend(crate::motion::drop_in(rows, t));
     }
 
-    /// A section's heading. A click collapses the section to it or expands it again
-    /// (remembered), like File Explorer's groups. The chevron at its right shows on hover, and
+    /// A section's heading opens its page where there is one. The chevron folds the section.
+    /// It shows on hover, and
     /// always while collapsed so the section doesn't seem to be gone. `buttons` sit before the
     /// chevron and keep their clicks to themselves. Callers add the drops the heading takes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps the header layout, click targets and focus order together"
+    )]
     pub(super) fn section_header(
         &self,
         section: SidebarSection,
@@ -52,7 +69,20 @@ impl Sidebar {
         buttons: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        use super::super::pages::PageKind;
+
         let (id, title) = section_id(section);
+        let page = match section {
+            SidebarSection::Favorites => Some(PageKind::Favorites),
+            SidebarSection::ThisPc => Some(PageKind::ThisPc),
+            _ => None,
+        };
+        let selected = match section {
+            SidebarSection::Favorites => self.props.favorites_open,
+            SidebarSection::ThisPc => self.props.computer_open,
+            _ => false,
+        };
+        let compact = self.compact();
         let (cued, cue) = &self.section_cue;
         let turning = (*cued == Some(section) && cue.live_at(std::time::Instant::now()))
             .then(|| cue.serial());
@@ -81,6 +111,7 @@ impl Sidebar {
             .id(id)
             .debug_selector(move || id.to_owned())
             .a11y_button(title.clone())
+            .when(page.is_some(), |d| d.aria_selected(selected))
             .a11y_open_close(!collapsed, cx.entity().downgrade(), move |this, _, cx| {
                 this.toggle_section(section, cx);
             })
@@ -93,6 +124,10 @@ impl Sidebar {
             .items_center()
             .rounded(theme::r_8())
             .cursor_pointer()
+            .when(selected, |d| {
+                d.child(super::here_layer())
+            })
+            .when(!selected, |d| super::nav_hover(d, id))
             // The chevron follows the title, so the heading's buttons keep the right edge and
             // line up across sections whether or not the chevron shows.
             .child(
@@ -101,21 +136,22 @@ impl Sidebar {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .child(section_label(id, section_icon(section), title))
-                    .child(
-                        div()
+                    .child(section_label(id, section_icon(section), title, self.label_opacity.get()))
+                    .when(!compact, |d| d.child(
+                        div().id((id, 0usize)).debug_selector(move || format!("{id}-fold"))
+                            .when(page.is_some(), |d| d.on_click(cx.listener(move |s, _: &ClickEvent, _, cx| { cx.stop_propagation(); s.toggle_section(section, cx); })))
                             .h(theme::h_row_side())
                             .ml(-theme::s_4())
                             .flex()
                             .flex_none()
                             .items_center()
                             .when(!collapsed, |d| {
-                                d.invisible().group_hover(id, gpui::Styled::visible)
+                                d.opacity(0.).group_hover(id, |s| s.opacity(1.))
                             })
                             .child(glyph),
-                    ),
+                    )),
             )
-            .when(!buttons.is_empty(), |d| {
+            .when(!buttons.is_empty() && self.label_opacity.get() > 0.5, |d| {
                 d.child(
                     div()
                         .flex()
@@ -125,8 +161,18 @@ impl Sidebar {
                         .children(buttons),
                 )
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.toggle_section(section, cx);
+            .when_some(page, |d, page| d.on_mouse_down(MouseButton::Middle,
+                self.on_window(move |ws, e: &MouseDownEvent, window, cx| {
+                    ws.open_page_in_background(page, e.modifiers.control, window, cx);
+                })))
+            .on_click(self.on_window(move |ws, e: &ClickEvent, window, cx| {
+                if let Some(page) = page {
+                    if !ws.ctrl_clicked_page(page, e.modifiers(), window, cx) {
+                        ws.open_sidebar_section(section, window, cx);
+                    }
+                } else if !compact {
+                    ws.toggle_section(section, cx);
+                }
             }))
             // Hide it, move it among the sections, or bring back a hidden one (#323, #387,
             // #465), as a right click elsewhere on the sidebar does.
@@ -165,19 +211,26 @@ impl Sidebar {
 
 /// Section heading: its icon, then its title, a row as tall as the sidebar's rows in every
 /// density. `id` names the icon's debug selector (`{id}-icon`).
+fn row_padding(progress: f32) -> gpui::Pixels {
+    let compact = (theme::h_row_side() - theme::icon()) / 2.;
+    compact + (theme::s_8() - compact) * progress
+}
+
 pub(super) fn section_label(
     id: &'static str,
     icon: Icon,
     text: impl Into<SharedString>,
+    progress: f32,
 ) -> impl IntoElement {
     let text: SharedString = text.into();
     div()
-        .flex_none()
+        .min_w_0()
+        .overflow_hidden()
         .h(theme::h_row_side())
         .flex()
         .items_center()
         .gap(theme::s_8())
-        .px(theme::s_8())
+        .px(row_padding(progress))
         // Section heading (like Files): item size, semibold and full ink, so the groups read as
         // headings rather than captions; the weight alone sets them apart from the items. The
         // icon is plain and muted, so it marks the group without competing with the colored
@@ -193,7 +246,7 @@ pub(super) fn section_label(
                 .size(theme::icon())
                 .text_color(theme::text_muted()),
         )
-        .child(text)
+        .when(progress > 0., |d| d.child(div().min_w_0().truncate().opacity(progress).child(text)))
 }
 
 /// The hairline that sets a section apart from what is above it. Not part of the heading, so
@@ -237,13 +290,13 @@ const fn section_icon(section: SidebarSection) -> Icon {
     }
 }
 
-/// What a heading does for the keyboard and screen readers: Enter collapses or expands it,
+/// What a heading does for the keyboard: Enter opens its page or toggles the group,
 /// Shift+F10 opens its menu and Shift+Alt with Up or Down moves its section (R-2).
 fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
     NavRow {
         depth: 0,
         expanded: Some(!collapsed),
-        open: Rc::new(move |this, _, cx| this.toggle_section(section, cx)),
+        open: Rc::new(move |ws, window, cx| ws.open_sidebar_section(section, window, cx)),
         expand: Some(Rc::new(move |this, want, cx| {
             if want == collapsed {
                 this.toggle_section(section, cx);
@@ -259,7 +312,30 @@ fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
 /// where it can (R-2), then the menu of the sidebar's empty space, so a hidden section can be
 /// brought back from any heading (#465).
 pub(in crate::workspace) fn section_menu(section: SidebarSection, cx: &App) -> Vec<SidebarRow> {
-    item_menu(Item::of_section(section), cx)
+    let mut items = item_menu(Item::of_section(section), cx);
+    if theme::sidebar_collapsed()
+        && matches!(
+            section,
+            SidebarSection::Favorites | SidebarSection::Network | SidebarSection::ThisPc
+        )
+    {
+        let collapsed = SettingsStore::try_global(cx)
+            .is_some_and(|s| s.read(cx).settings.is_collapsed(section));
+        items.insert(0, fold_row(section, collapsed));
+    }
+    if section == SidebarSection::Network {
+        items.insert(0, row(t!("sidebar.add_location"), SidebarAction::MapDrive));
+    }
+    items
+}
+
+pub(in crate::workspace) fn fold_row(section: SidebarSection, collapsed: bool) -> SidebarRow {
+    let label = if collapsed {
+        t!("sidebar.expand_section")
+    } else {
+        t!("sidebar.collapse_section")
+    };
+    row(label, SidebarAction::ToggleSection(section))
 }
 
 /// [`section_menu`] for any of the sidebar's sections, the tabs too.
@@ -276,6 +352,19 @@ pub(in crate::workspace) fn section_hidden(section: SidebarSection, cx: &App) ->
 }
 
 impl Workspace {
+    fn open_sidebar_section(
+        &mut self,
+        section: SidebarSection,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        match section {
+            SidebarSection::Favorites => self.open_favorites(false, window, cx),
+            SidebarSection::ThisPc => self.open_browser_page(true, false, false, window, cx),
+            _ => self.toggle_section(section, cx),
+        }
+    }
+
     /// Hides a section of the sidebar or shows it again (#323). Its room goes to the tabs below.
     pub(super) fn show_section(section: SidebarSection, shown: bool, cx: &mut App) {
         SettingsStore::global(cx).update(cx, |s, cx| {
@@ -306,7 +395,11 @@ impl Workspace {
 
     /// Collapses a section or expands it again. This PC expanded again catches up with the
     /// current folder.
-    fn toggle_section(&mut self, section: SidebarSection, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn toggle_section(
+        &mut self,
+        section: SidebarSection,
+        cx: &mut Context<Self>,
+    ) {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.toggle_section(section, cx));
         cx.notify();

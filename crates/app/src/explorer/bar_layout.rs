@@ -23,7 +23,7 @@ use crate::theme;
 
 /// The pen that opens the layout editor ([`EditLayout`]), last in the navigation group wherever
 /// it is.
-pub(crate) fn edit_layout_button() -> impl IntoElement {
+pub(crate) fn edit_layout_button() -> gpui::Stateful<gpui::Div> {
     ghost_button(
         "edit-layout",
         Icon::Rename,
@@ -110,6 +110,10 @@ impl Explorer {
             return None;
         }
         let (can_back, can_forward, can_refresh) = self.nav_state();
+        let show_sidebar_toggle = !SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .hide_sidebar_toggle;
         let history = |back: bool| {
             cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -163,7 +167,18 @@ impl Explorer {
                         ),
                         cx,
                     ),
-                    _ => self.bar_item(Item::EditLayout, edit_layout_button(), cx),
+                    _ => div()
+                        .flex()
+                        .items_center()
+                        .when(
+                            !editing
+                                && !theme::sidebar_gone()
+                                && self.pane.active
+                                && show_sidebar_toggle,
+                            |d| d.child(crate::workspace::Workspace::sidebar_toggle()),
+                        )
+                        .child(self.bar_item(Item::EditLayout, edit_layout_button(), cx))
+                        .into_any_element(),
                 };
                 if self.display.bar.shows(item) {
                     el

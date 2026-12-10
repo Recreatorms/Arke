@@ -317,6 +317,31 @@ fn a_region_resets_at_once_with_undo(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "network-header"));
 }
 
+#[gpui::test]
+#[expect(
+    non_snake_case,
+    reason = "test name identifies the function or feature under test"
+)]
+fn TestHeaderSidebarControls(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open(cx);
+    for collapsed in [false, true] {
+        change(cx, move |settings| settings.sidebar_collapsed = collapsed);
+
+        let sidebar = bounds(cx, "sidebar-column");
+        let toggle = bounds(cx, "sidebar-toggle");
+        let edit = bounds(cx, "edit-layout");
+        assert!(toggle.left() >= sidebar.right());
+        assert_eq!(edit.left() - toggle.right(), crate::theme::s_4());
+        assert_eq!(edit.center().y, toggle.center().y);
+    }
+
+    change(cx, |settings| {
+        crate::layout::set_hidden(settings, Item::EditLayout, true);
+    });
+    assert!(drawn(cx, "sidebar-toggle"));
+    assert!(!drawn(cx, "edit-layout"));
+}
+
 /// #707, R-6: a button of the navigation group moves to the start of each pane's bar, before Up,
 /// from its own menu (Back's history), alone, and back from the same menu there. In the pane
 /// bar, Back goes back in its own pane and is the row's first stop for the keyboard.
@@ -328,7 +353,7 @@ fn the_navigation_group_goes_to_the_pane_bar_and_back(cx: &mut TestAppContext) {
     });
     wait_until(cx, &view, "sub", loaded(OTHER));
     settle(cx);
-    let sidebar_edge = bounds(cx, "sidebar-toggle").right();
+    let sidebar_edge = bounds(cx, "sidebar-column").right();
     assert!(!drawn(cx, "pane-nav"));
     assert!(bounds(cx, "back").right() <= sidebar_edge, "in the sidebar");
 

@@ -426,8 +426,14 @@ impl WindowsWindowInner {
             (MK_LBUTTON, MouseButton::Left),
             (MK_RBUTTON, MouseButton::Right),
             (MK_MBUTTON, MouseButton::Middle),
-            (MK_XBUTTON1, MouseButton::Navigate(NavigationDirection::Back)),
-            (MK_XBUTTON2, MouseButton::Navigate(NavigationDirection::Forward)),
+            (
+                MK_XBUTTON1,
+                MouseButton::Navigate(NavigationDirection::Back),
+            ),
+            (
+                MK_XBUTTON2,
+                MouseButton::Navigate(NavigationDirection::Forward),
+            ),
         ]
         .into_iter()
         .filter(|(flag, _)| down.contains(*flag))
@@ -839,8 +845,13 @@ impl WindowsWindowInner {
                 .get(),
         };
 
-        let wheel_distance =
-            (wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_amount as f32;
+        // A Ctrl+wheel gesture reports physical detents, independently of Windows' lines-per-notch preference.
+        let detents = wparam.signed_hiword() as f32 / WHEEL_DELTA as f32;
+        let wheel_distance = if modifiers.control && !modifiers.shift && !modifiers.alt {
+            detents
+        } else {
+            detents * wheel_scroll_amount as f32
+        };
         let mut cursor_point = POINT {
             x: lparam.signed_loword().into(),
             y: lparam.signed_hiword().into(),
@@ -1054,7 +1065,7 @@ impl WindowsWindowInner {
             (*params).rgrc[0].top = saved_top;
             if self.state.is_maximized() {
                 let dpi = GetDpiForWindow(handle);
-                (*params).rgrc[0].top += get_frame_thicknessx(dpi);
+                (*params).rgrc[0].top += get_frame_thicknessy(dpi);
             }
             Some(result.0 as isize)
         }
@@ -1163,16 +1174,11 @@ impl WindowsWindowInner {
 
         // Arke: noted as told only when it was; a borrowed adapter is told on the next tree
         // update instead (`a11y_tree_update`).
-        let events = self
-            .state
-            .a11y
-            .try_borrow_mut()
-            .ok()
-            .and_then(|mut a11y| {
-                let a11y = a11y.as_mut()?;
-                a11y.told_focused = activated;
-                a11y.adapter.update_window_focus_state(activated)
-            });
+        let events = self.state.a11y.try_borrow_mut().ok().and_then(|mut a11y| {
+            let a11y = a11y.as_mut()?;
+            a11y.told_focused = activated;
+            a11y.adapter.update_window_focus_state(activated)
+        });
         if let Some(events) = events {
             events.raise();
         }
@@ -1265,17 +1271,20 @@ impl WindowsWindowInner {
             monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
             if unsafe { GetMonitorInfoW(monitor, &mut monitor_info) }.as_bool() {
                 let work_area = monitor_info.rcWork;
-                let width = work_area.right - work_area.left;
-                let height = work_area.bottom - work_area.top;
+                let frame_x = get_frame_thicknessx(new_dpi as u32);
+                let frame_y = get_frame_thicknessy(new_dpi as u32);
+                let width = work_area.right - work_area.left + 2 * frame_x;
+                let height = work_area.bottom - work_area.top + 2 * frame_y;
 
-                // Update the window size to match the new monitor work area
-                // This will trigger WM_SIZE which will handle the size change
+                // The work area is the maximized client rectangle. The window rectangle also
+                // includes resize margins off the monitor; sizing it to the work area leaves
+                // those margins visible along the edges of the application.
                 unsafe {
                     SetWindowPos(
                         handle,
                         None,
-                        work_area.left,
-                        work_area.top,
+                        work_area.left - frame_x,
+                        work_area.top - frame_y,
                         width,
                         height,
                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
@@ -1284,10 +1293,16 @@ impl WindowsWindowInner {
                     .log_err();
                 }
 
-                // SetWindowPos may not send WM_SIZE for maximized windows in some cases,
-                // so we manually update the size to ensure proper rendering
-                let device_size = size(DevicePixels(width), DevicePixels(height));
-                self.handle_size_change(device_size, new_scale_factor, true);
+                // A position-only move can skip WM_SIZE. Use the actual client area so the swap
+                // chain and the hit targets agree, including with taskbar reservations.
+                let mut client = RECT::default();
+                if unsafe { GetClientRect(handle, &mut client) }.is_ok() {
+                    let device_size = size(
+                        DevicePixels(client.right - client.left),
+                        DevicePixels(client.bottom - client.top),
+                    );
+                    self.handle_size_change(device_size, new_scale_factor, true);
+                }
             }
         } else {
             // For non-maximized windows, use the suggested RECT from the system
@@ -2267,14 +2282,7 @@ fn get_frame_thicknessy(dpi: u32) -> i32 {
 pub(crate) const fn is_resize_border(hit: u32) -> bool {
     matches!(
         hit,
-        HTLEFT
-            | HTRIGHT
-            | HTTOP
-            | HTTOPLEFT
-            | HTTOPRIGHT
-            | HTBOTTOM
-            | HTBOTTOMLEFT
-            | HTBOTTOMRIGHT
+        HTLEFT | HTRIGHT | HTTOP | HTTOPLEFT | HTTOPRIGHT | HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT
     )
 }
 

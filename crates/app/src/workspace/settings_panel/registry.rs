@@ -673,6 +673,13 @@ pub(super) static ROWS: &[Row] = &[
         "arrange",
         "customize",
     ]),
+    Row::new(
+        (P::Appearance, G::Type, 45),
+        "show-edit-button",
+        "settings.show_edit_button",
+        appearance::edit_button,
+    )
+    .sub(),
     // Browsing.
     Row::new(
         (P::Browsing, G::Shown, 10),
@@ -986,12 +993,53 @@ pub(super) static ROWS: &[Row] = &[
     .holds(on_off!(single_window)),
     // Sidebar and Home.
     Row::new(
+        (P::SidebarHome, G::Sidebar, 1),
+        "sidebar-expanded",
+        "settings.sidebar_expanded",
+        tabs_sidebar::sidebar_expanded,
+    )
+    .words(&["ctrl+b"])
+    .holds(plain!(sidebar_collapsed, |s| on_off(!s.sidebar_collapsed))),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 2),
+        "show-sidebar-toggle",
+        "settings.show_sidebar_toggle",
+        tabs_sidebar::show_sidebar_toggle,
+    )
+    .holds(plain!(hide_sidebar_toggle, |s| on_off(
+        !s.hide_sidebar_toggle
+    ))),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 5),
+        "show-home-page",
+        "settings.show_home_page",
+        tabs_sidebar::show_home,
+    ),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 7),
+        "profile-in-this-pc",
+        "settings.profile_in_this_pc",
+        tabs_sidebar::profile_in_this_pc,
+    ),
+    Row::new(
         (P::SidebarHome, G::Sidebar, 10),
         "sidebar-peek",
         "settings.sidebar_peek",
         tabs_sidebar::sidebar_peek,
     )
     .holds(on_off!(sidebar_peek)),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 11),
+        "sidebar-peek-delay",
+        "settings.sidebar_peek_delay",
+        tabs_sidebar::sidebar_peek_delay,
+    )
+    .holds(plain!(sidebar_peek_delay_ms, |s| t!(
+        "settings.sidebar_peek_delay_value",
+        ms = s
+            .sidebar_peek_delay_ms
+            .min(crate::settings::SIDEBAR_PEEK_MAX_MS)
+    ))),
     Row::new(
         (P::SidebarHome, G::Sidebar, 20),
         "sidebar-follow",
@@ -1197,6 +1245,34 @@ pub(super) static ROWS: &[Row] = &[
     .when(|_| !crate::update::installed_by_setup())
     .windows()
     .holds(on_off!(start_menu)),
+    Row::new(
+        (P::Integration, G::WindowsShell, 35),
+        "archive-associations",
+        "settings.archive_associations",
+        startup::archive_associations,
+    )
+    .words(&["zip", "7z", "rar", "tar", "default"])
+    .windows(),
+    Row::new(
+        (P::Integration, G::WindowsShell, 36),
+        "archive-policy",
+        "settings.archive_policy",
+        startup::archive_policy,
+    )
+    .words(&["zip", "7z", "rar", "tar", "all users", "policy"])
+    .windows(),
+    Row::new(
+        (P::Integration, G::WindowsShell, 37),
+        "external-archive-open",
+        "settings.external_archive_open",
+        startup::external_archive_open,
+    )
+    .words(&["zip", "archive", "tab", "window"])
+    .windows()
+    .holds(plain!(external_archive_open, |s| label_of(
+        &startup::external_archive_options(),
+        &s.external_archive_open
+    ))),
     Row::new(
         (P::Integration, G::Programs, 10),
         "external-preview",

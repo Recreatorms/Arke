@@ -2,6 +2,10 @@
 //! and the Windows code that needs the app. The rest of the Windows code is arke-platform's
 //! `windows` module, re-exported here so the app names it as before.
 
+pub(crate) mod admin_listing;
+pub(crate) mod archive_associations;
+mod archive_drag;
+pub(crate) mod archive_policy;
 pub(crate) mod folder_com;
 pub(crate) mod folder_handler;
 pub(crate) mod machine_class;
@@ -109,7 +113,8 @@ fn known_folder(id: &GUID) -> Option<PathBuf> {
     path
 }
 
-fn volume_label(root: &[u16]) -> Option<String> {
+fn volume_names(root: &[u16]) -> (Option<String>, Option<String>) {
+    let mut system = [0u16; 261];
     let mut name = [0u16; 261];
     // SAFETY: root is a NUL-terminated "X:\" wide string; name is sized correctly.
     unsafe {
@@ -119,13 +124,17 @@ fn volume_label(root: &[u16]) -> Option<String> {
             None,
             None,
             None,
-            None,
+            Some(&mut system),
         )
-        .ok()?;
+        .ok()
     }
-    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-    let label = String::from_utf16_lossy(&name[..len]);
-    (!label.is_empty()).then_some(label)
+    .map_or((None, None), |()| {
+        let read = |s: &[u16]| {
+            let end = s.iter().position(|c| *c == 0).unwrap_or(s.len());
+            (end > 0).then(|| String::from_utf16_lossy(&s[..end]))
+        };
+        (read(&name), read(&system))
+    })
 }
 
 /// The user's Start menu programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`).
@@ -469,6 +478,9 @@ pub(crate) fn ask_for_clipboard_files() -> Option<virtual_drop::AskedFiles> {
 /// class for programs running as administrator (`machine_class.rs`). `None` for any other command
 /// line.
 pub(crate) fn run_helper(args: &[String]) -> Option<std::process::ExitCode> {
+    if let Some(code) = archive_policy::run_cli(args) {
+        return Some(code);
+    }
     if let Some(code) = machine_class::run_cli(args) {
         return Some(code);
     }
@@ -688,11 +700,113 @@ fn handler_string(path: &Path, what: windows::Win32::UI::Shell::ASSOCSTR) -> Opt
     (!text.is_empty()).then_some(text)
 }
 
+/// A permission check for an explicit document open. Open the handle without reading data or
+/// recalling cloud content. Only a genuine file access denial warrants asking for elevation.
+fn document_read_denied(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_NO_RECALL, FILE_READ_DATA};
+
+    path.is_absolute()
+        && !crate::shell::runs_itself(path)
+        && icons::is_local_disk(path)
+        && std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_DATA.0)
+            .custom_flags(FILE_FLAG_OPEN_NO_RECALL.0)
+            .open(path)
+            .is_err_and(|error| error.raw_os_error() == Some(5))
+}
+
+fn elevated_document_handler(path: &Path) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::FOLDERID_System;
+
+    let desktop = handler_exe(path).filter(|program| {
+        program.is_absolute()
+            && icons::is_local_disk(program)
+            && program
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            && program.file_name().is_some_and(|name| {
+                // These names describe general-purpose launchers, not document applications.
+                ![
+                    "rundll32.exe",
+                    "dllhost.exe",
+                    "explorer.exe",
+                    "OpenWith.exe",
+                    "cmd.exe",
+                    "powershell.exe",
+                    "pwsh.exe",
+                    "mshta.exe",
+                    "wscript.exe",
+                    "cscript.exe",
+                    "regedit.exe",
+                    "msiexec.exe",
+                ]
+                .iter()
+                .any(|host| name.eq_ignore_ascii_case(host))
+            })
+    });
+    desktop.or_else(|| {
+        // XML can be associated with an indirect Shell handler. A text editor can open the
+        // original in that case, without interpreting a registry command as an elevated action.
+        let text = path.extension().is_some_and(|ext| {
+            ["xml", "txt", "log", "ini", "cfg", "json", "csv"]
+                .iter()
+                .any(|name| ext.eq_ignore_ascii_case(name))
+        });
+        text.then(|| known_folder(&FOLDERID_System).map(|p| p.join("notepad.exe")))
+            .flatten()
+    })
+}
+
+fn open_document_as_admin(path: &Path) -> Result<(), ShellError> {
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
+
+    let access_denied = || ShellError::Io(std::io::ErrorKind::PermissionDenied.into());
+    let program = elevated_document_handler(path).ok_or_else(access_denied)?;
+    let argument = program_drop::arguments(&[long_path::shell_form(path).into_owned()]);
+    let argument = wide(argument);
+    let executable = wide(program.as_os_str());
+    let directory = program.parent().map(|dir| wide(dir.as_os_str()));
+    let verb = wide("runas");
+    // SAFETY: initializes STA on this worker before opening a document through the Shell.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(executable.as_ptr()),
+        lpParameters: PCWSTR(argument.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(PCWSTR::null(), |dir| PCWSTR(dir.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: all string pointers live through the synchronous call.
+    let result = unsafe { ShellExecuteExW(&raw mut info) };
+    if com.is_ok() {
+        // SAFETY: balances the successful call above on this thread.
+        unsafe { CoUninitialize() };
+    }
+    result.map_err(|error| {
+        if error.code() == ERROR_CANCELLED.to_hresult() {
+            access_denied()
+        } else {
+            ShellError::Os(error.into())
+        }
+    })
+}
+
 impl Shell for WinShell {
     fn quick_access_pinned(&self) -> Option<Vec<PathBuf>> {
         quick_access::read_pins()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "assembles the known folders, volumes and network places in display order"
+    )]
     fn load_places(&self) -> Vec<Place> {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),
@@ -724,6 +838,7 @@ impl Shell for WinShell {
                     t!(label).into_owned()
                 };
                 places.push(Place {
+                    drive_details: None,
                     label,
                     path,
                     kind: PlaceKind::Folder(known),
@@ -735,6 +850,7 @@ impl Shell for WinShell {
         let cloud = crate::cloud_places::pick(&roots, &pinned);
         log_cloud_folders(&roots, &pinned, &cloud);
         places.extend(cloud.into_iter().map(|(label, path)| Place {
+            drive_details: None,
             label,
             path,
             kind: PlaceKind::Cloud,
@@ -768,25 +884,27 @@ impl Shell for WinShell {
             // Labels for fixed drives, and for removable ones that just answered with their media
             // (an empty slot was left out above, so reading it asks for nothing, #315); network
             // or optical drives can block or ask for media.
-            let (label, remote) = match drive_type {
-                DRIVE_REMOVABLE if floppy => (t!("drive.floppy").into_owned(), false),
-                DRIVE_FIXED => (
-                    volume_label(&root_w).unwrap_or_else(|| t!("drive.local").into_owned()),
-                    false,
-                ),
-                DRIVE_REMOTE => (
-                    // Like File Explorer: custom label or "share (\\server)"; no network access
-                    crate::platform::windows::net::mapped_drive_label(letter)
-                        .unwrap_or_else(|| t!("drive.network").into_owned()),
-                    true,
-                ),
-                DRIVE_REMOVABLE => (
-                    volume_label(&root_w).unwrap_or_else(|| t!("drive.removable").into_owned()),
-                    false,
-                ),
-                DRIVE_CDROM => (t!("drive.cdrom").into_owned(), false),
-                _ => (t!("drive.other").into_owned(), false),
+            let kind = match drive_type {
+                DRIVE_REMOVABLE if floppy => t!("drive.floppy"),
+                DRIVE_FIXED => t!("drive.local"),
+                DRIVE_REMOTE => t!("drive.network"),
+                DRIVE_REMOVABLE => t!("drive.removable"),
+                DRIVE_CDROM => t!("drive.cdrom"),
+                _ => t!("drive.other"),
+            }
+            .into_owned();
+            let remote = drive_type == DRIVE_REMOTE;
+            let (name, file_system) = if drive_type == DRIVE_FIXED || removable_space.is_some() {
+                volume_names(&root_w)
+            } else if remote {
+                (
+                    crate::platform::windows::net::mapped_drive_label(letter),
+                    None,
+                )
+            } else {
+                (None, None)
             };
+            let label = name.as_deref().unwrap_or(&kind);
             let space = match space_read(drive_type) {
                 SpaceRead::Direct => disk_space(&root_w),
                 SpaceRead::Optical => optical_space(&root_w),
@@ -795,6 +913,7 @@ impl Shell for WinShell {
             .or(removable_space);
             places.push(Place {
                 label: format!("{label} ({letter}:)"),
+                drive_details: Some(crate::shell::DriveDetails { kind, file_system }),
                 path: PathBuf::from(root),
                 kind: PlaceKind::Drive { remote, space },
             });
@@ -814,6 +933,14 @@ impl Shell for WinShell {
             !arke_core::fs::is_ui_thread(),
             "open must not run on the UI thread"
         );
+        if document_read_denied(path) {
+            let result = if self.can_elevate(&[path.to_owned()]) {
+                open_document_as_admin(path)
+            } else {
+                Err(std::io::Error::from_raw_os_error(5).into())
+            };
+            return result;
+        }
         // Past `MAX_PATH` ShellExecuteEx cuts the path, and `…\abcdefg.zip` was opened as `…\ab`
         // (#645): it gets a form short enough that keeps the file's own name.
         let shown = long_path::shell_form(path);
@@ -960,7 +1087,10 @@ impl Shell for WinShell {
         // starts by itself (programs, scripts, shortcuts), and paths past `MAX_PATH` (which
         // `open` shortens), open one by one as before.
         let groups = crate::shell::open_groups(paths, |path| {
-            if crate::shell::runs_itself(path) || path.as_os_str().len() >= 240 {
+            if crate::shell::runs_itself(path)
+                || path.as_os_str().len() >= 240
+                || document_read_denied(path)
+            {
                 return None;
             }
             handler_progid(path).map(|progid| progid.to_lowercase())
@@ -1146,6 +1276,14 @@ impl Shell for WinShell {
             .map_err(ShellError::from)
     }
 
+    fn drag_out_archive(
+        &self,
+        archive: &Arc<crate::archive_browser::ArchiveDrag>,
+        image: Option<&crate::shell::DragImage>,
+        after_lost_press: bool,
+    ) -> Result<crate::shell::DragOutEnd, ShellError> {
+        archive_drag::drag(Arc::clone(archive), image, after_lost_press)
+    }
     fn recycle_drag_ids(
         &self,
         items: &[crate::shell::RecycledItem],
@@ -3173,6 +3311,7 @@ fn expand_env(text: &str) -> String {
 /// The place of the WSL distro `name`.
 fn wsl_place(name: String) -> Place {
     Place {
+        drive_details: None,
         path: PathBuf::from(format!(r"\\wsl.localhost\{name}")),
         label: name,
         kind: PlaceKind::Wsl,
@@ -3402,6 +3541,7 @@ fn read_network_shortcuts(
         };
         let label = entry.file_name().to_string_lossy().into_owned();
         found.push(Place {
+            drive_details: None,
             label,
             path: target,
             kind: PlaceKind::Drive {

@@ -86,6 +86,18 @@ pub(super) fn dark_style(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
     )
 }
 
+pub(super) fn edit_button(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    use crate::layout::{Item, is_hidden, set_hidden};
+    card(
+        Icon::Sidebar,
+        t!("settings.show_edit_button"),
+        None,
+        super::rows::switch("show-edit-button", !is_hidden(Item::EditLayout, p.s), |s| {
+            set_hidden(s, Item::EditLayout, !is_hidden(Item::EditLayout, s));
+        }),
+    )
+}
+
 /// The materials of the sidebar and the top bar (Windows 11 only).
 pub(super) fn material_options() -> [(Material, Cow<'static, str>); 4] {
     [

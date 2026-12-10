@@ -55,6 +55,43 @@ pub const FAST: Duration = Duration::from_millis(120);
 pub(crate) const MENU: Duration = Duration::from_millis(80);
 /// A surface entering or moving.
 pub(crate) const BASE: Duration = Duration::from_millis(180);
+/// A panel reveals its full-size contents by moving its edge. Sampling the current
+/// position before reversing keeps repeated toggles continuous.
+#[derive(Default)]
+pub struct PanelMotion {
+    transition: std::cell::Cell<Option<(bool, f32, Instant)>>,
+}
+
+impl PanelMotion {
+    const DURATION: Duration = Duration::from_millis(100);
+
+    /// Fraction of the panel visible on this frame. The first draw uses the saved state.
+    pub fn fraction(&self, open: bool, window: &Window, cx: &App) -> f32 {
+        let now = cx.background_executor().now();
+        let target = f32::from(u8::from(open));
+        let Some((previous, start, at)) = self.transition.get() else {
+            self.transition.set(Some((open, target, now)));
+            return target;
+        };
+        let end = f32::from(u8::from(previous));
+        let t = (now.saturating_duration_since(at).as_secs_f32() / Self::DURATION.as_secs_f32())
+            .min(1.);
+        let eased = t * t * (3. - 2. * t);
+        let value = start + (end - start) * eased;
+        if !enabled() {
+            self.transition.set(Some((open, target, now)));
+            return target;
+        }
+        if previous != open {
+            self.transition.set(Some((open, value, now)));
+        }
+        if (open && value < 1.) || (!open && value > 0.) {
+            window.request_animation_frame();
+        }
+        value
+    }
+}
+
 /// A dismissed surface leaving.
 pub const EXIT: Duration = Duration::from_millis(120);
 /// A one-off highlight fading out.

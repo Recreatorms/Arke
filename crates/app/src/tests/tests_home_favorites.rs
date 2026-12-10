@@ -27,8 +27,8 @@ fn listed(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(PathBuf, 
     let screen = screen::Screen::read(cx);
     assert!(
         screen
-            .with_role("Heading")
-            .any(|n| n.label() == t!("home.drives")),
+            .with_role("Group")
+            .any(|n| n.label() == t!("home.title")),
         "Home is open"
     );
     screen
@@ -398,17 +398,18 @@ fn the_collapsed_sidebar_shows_a_favorites_custom_icon(cx: &mut TestAppContext) 
     }
 }
 
-/// Ejecting a USB drive from its card on Home: when the drive is in use the notice says so on
-/// Home itself, which covers the folder's list where notices otherwise show. It offers Retry, by
+/// Ejecting a USB drive from its card on This PC: when the drive is in use the notice says so on
+/// This PC itself, which covers the folder's list where notices otherwise show. It offers Retry, by
 /// Arke again, and "Eject with Windows", by the shell's own eject, which asks Windows whether to
 /// force it: Arke never does.
 #[gpui::test]
-fn a_failed_eject_from_home_is_said_on_home(cx: &mut TestAppContext) {
+fn a_failed_eject_from_this_pc_is_said_on_this_pc(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\w", vec![dir("a")]);
     fs.insert_dir(r"E:\", Vec::new());
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "USB Drive (E:)".into(),
         path: PathBuf::from(r"E:\"),
         kind: PlaceKind::Drive {
@@ -422,7 +423,9 @@ fn a_failed_eject_from_home_is_said_on_home(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", |v| {
         loaded(r"C:\w")(v) && v.places.len() > 1
     });
-    open_home(cx, false);
+    let header = cx.debug_bounds("this-pc-header").expect("This PC").center();
+    cx.simulate_click(header, gpui::Modifiers::none());
+    cx.run_until_parked();
     refresh(cx);
     side_menus::right_click(cx, "home-card USB Drive (E:)");
     side_menus::pick(cx, &t!("sidebar.eject"));

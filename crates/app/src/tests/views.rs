@@ -75,31 +75,25 @@ fn icon_sizes_by_keys_and_ctrl_wheel(cx: &mut TestAppContext) {
     let large_cols = view.update(cx, |v, _| v.measured.grid_cols);
 
     // Wheel up: one stop larger, and the list doesn't scroll.
-    let step_up = IconSize::LADDER[IconSize::LADDER
-        .iter()
-        .position(|s| *s == IconSize::LARGE)
-        .unwrap()
-        + 1];
     ctrl_wheel(cx, &view, 1.);
-    assert_eq!(icons_of(&view, cx), (ViewMode::Icons, step_up));
-    assert!(view.update(cx, |v, _| v.measured.grid_cols) < large_cols);
-    assert_eq!(view.update(cx, |v, _| v.list_scroll_for_test().y), px(0.));
-    // A fast flick goes all the way, and no further.
-    ctrl_wheel(cx, &view, 20.);
     assert_eq!(
         icons_of(&view, cx),
-        (ViewMode::Icons, IconSize::LARGEST),
-        "the largest"
+        (ViewMode::Icons, IconSize::EXTRA_LARGE)
     );
-    ctrl_wheel(cx, &view, 1.);
-    assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::LARGEST));
-    // Wheel down past small icons lands in Details, and up again comes back to small icons.
-    cx.simulate_keystrokes("ctrl-shift-3");
-    ctrl_wheel(cx, &view, -2.);
-    assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::SMALL));
-    ctrl_wheel(cx, &view, -1.);
-    assert_eq!(view.update(cx, |v, _| v.view_mode), ViewMode::Details);
-    ctrl_wheel(cx, &view, 1.);
+    assert!(view.update(cx, |v, _| v.measured.grid_cols) < large_cols);
+    assert_eq!(view.update(cx, |v, _| v.list_scroll_for_test().y), px(0.));
+    cx.simulate_keystrokes("ctrl-shift-4");
+    for mode in [
+        ViewMode::List,
+        ViewMode::Details,
+        ViewMode::Tiles,
+        ViewMode::Content,
+        ViewMode::Columns,
+    ] {
+        ctrl_wheel(cx, &view, -1.);
+        assert_eq!(view.update(cx, |v, _| v.view_mode), mode);
+    }
+    ctrl_wheel(cx, &view, 5.);
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::SMALL));
     // Touchpads send small precise amounts; they add up to a step.
     let list = view.update(cx, |v, _| v.list_bounds_for_test());
@@ -112,7 +106,7 @@ fn icon_sizes_by_keys_and_ctrl_wheel(cx: &mut TestAppContext) {
         });
     }
     cx.run_until_parked();
-    let between = IconSize::LADDER[1];
+    let between = IconSize::MEDIUM;
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, between));
 
     // Remembered for this folder, sizes between Explorer's too: another folder opens with the
@@ -202,6 +196,23 @@ fn view_options_flyout(cx: &mut TestAppContext) {
     // The tree switch is there in Details, and it is the setting.
     click(cx, "vo-details-tree");
     assert!(cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.details_tree));
+    for (selector, mode) in [
+        ("vo-list", ViewMode::List),
+        ("vo-tiles", ViewMode::Tiles),
+        ("vo-content", ViewMode::Content),
+    ] {
+        click(cx, selector);
+        assert_eq!(view.update(cx, |v, _| v.view_mode), mode);
+        if mode == ViewMode::Content {
+            assert_eq!(view.update(cx, |v, _| v.measured.grid_cols), 1);
+        }
+        let stored = cx.update(|_, cx| {
+            FolderViewStore::global(cx)
+                .read(cx)
+                .peek(Path::new(r"C:\many"))
+        });
+        assert_eq!(stored.unwrap().view, mode);
+    }
     // Icons from the flyout, then a slider position between two of Explorer's sizes.
     click(cx, "vo-icons");
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::LARGE));

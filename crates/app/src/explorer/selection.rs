@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use arke_core::{Entry, NavKind, SearchHit, Selection};
-use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
+use arke_core::{Entry, SearchHit, Selection};
+use gpui::{Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
 use super::{
     AppEvent, CursorFirst, CursorLast, CursorLeft, CursorNext, CursorPrev, CursorRight, Escape,
@@ -130,7 +130,7 @@ impl Explorer {
     }
 
     pub(super) fn grid_active(&self) -> bool {
-        self.view_mode == ViewMode::Icons && !self.search.mode
+        self.view_mode.grid() && !self.search.mode
     }
 
     /// Scrolls to item `ix` (converted to a row in grid view).
@@ -170,7 +170,7 @@ impl Explorer {
         self.photos_view_changed(mode);
         // Grouped by a date, folders go into the date sections only outside column view.
         self.ensure_sorted(cx);
-        self.icons.recenter |= mode == ViewMode::Icons;
+        self.icons.recenter |= mode.grid();
         if mode != ViewMode::Details {
             self.tree_clear();
         }
@@ -602,7 +602,8 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if let Some(ix) = self.current_cursor()
-            && let Some((path, true)) = self.path_at(ix)
+            && let Some((path, is_dir)) = self.path_at(ix)
+            && let Some(path) = crate::archive_browser::folder_target(path, is_dir)
         {
             cx.emit(ExplorerEvent::OpenInNewTab {
                 path,
@@ -619,7 +620,8 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if let Some(ix) = self.current_cursor()
-            && let Some((path, true)) = self.path_at(ix)
+            && let Some((path, is_dir)) = self.path_at(ix)
+            && let Some(path) = crate::archive_browser::folder_target(path, is_dir)
         {
             cx.emit(ExplorerEvent::OpenInSplit { path });
         }
@@ -683,7 +685,7 @@ impl Explorer {
             return;
         }
         if is_dir {
-            self.navigate(path, NavKind::New, cx);
+            self.open_requested_folder(path, cx);
         } else {
             self.open_file(path, cx);
         }
@@ -694,9 +696,31 @@ impl Explorer {
     /// thread. Shortcuts (`.lnk`) to folders open in Arke instead of Explorer. A file whose type
     /// Windows opens with Arke itself isn't handed over: that would only start Arke with it again,
     /// over and over (#913); the tab says so instead.
-    pub(super) fn open_file(&self, path: PathBuf, cx: &mut App) {
+    pub(super) fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
+        if crate::archive_browser::Location::parse(&path).is_some() {
+            self.archive_members(
+                vec![(path, false)],
+                crate::archive_browser::Action::Open,
+                None,
+                cx,
+            );
+            return;
+        }
+        if crate::archive_browser::kind(&path).is_some() {
+            self.navigate(
+                crate::archive_browser::root(&path),
+                arke_core::NavKind::New,
+                cx,
+            );
+            return;
+        }
+        self.open_file_with_system(path);
+    }
+
+    /// Explicit shell opens bypass archive navigation but keep the association loop guard.
+    pub(super) fn open_file_with_system(&self, path: PathBuf) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         let shortcut = path
@@ -732,7 +756,17 @@ impl Explorer {
     /// call, as File Explorer hands them over, so three videos open as one playlist in one
     /// window. Shortcuts open one by one (one to a folder opens it in Arke). A single file
     /// takes [`Self::open_file`]'s way.
-    pub(in crate::explorer) fn open_files(&self, mut paths: Vec<PathBuf>, cx: &mut App) {
+    pub(in crate::explorer) fn open_files(
+        &mut self,
+        mut paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.in_archive() {
+            if let Some(path) = paths.into_iter().next() {
+                self.open_file(path, cx);
+            }
+            return;
+        }
         if paths.len() < 2 {
             if let Some(path) = paths.pop() {
                 self.open_file(path, cx);
@@ -741,9 +775,25 @@ impl Explorer {
         }
         let is_shortcut =
             |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-        let (shortcuts, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_shortcut);
-        for path in shortcuts {
-            self.open_file(path, cx);
+        let (individual, files): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|p| is_shortcut(p) || crate::archive_browser::kind(p).is_some());
+        let mut archive_opened = false;
+        for path in individual {
+            if crate::archive_browser::kind(&path).is_some() {
+                let root = crate::archive_browser::root(&path);
+                if archive_opened {
+                    cx.emit(ExplorerEvent::OpenInNewTab {
+                        path: root,
+                        activate: false,
+                    });
+                } else {
+                    self.open_file(path, cx);
+                    archive_opened = true;
+                }
+            } else {
+                self.open_file(path, cx);
+            }
         }
         if files.len() < 2 {
             for path in files {

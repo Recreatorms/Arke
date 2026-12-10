@@ -258,7 +258,7 @@ impl SidebarKeys {
     }
 
     /// Where the row with `key` was last drawn.
-    fn drawn_at(&self, key: &SharedString) -> Option<Bounds<Pixels>> {
+    pub(in crate::workspace) fn drawn_at(&self, key: &SharedString) -> Option<Bounds<Pixels>> {
         self.rows.borrow().get(key).and_then(|(_, at, _)| at.get())
     }
 }

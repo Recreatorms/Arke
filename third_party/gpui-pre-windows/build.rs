@@ -3,6 +3,17 @@
 fn main() {
     #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
     println!("cargo:rerun-if-changed=build.rs");
+    #[cfg(not(target_os = "windows"))]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-env-changed=ARKE_PRECOMPILED_SHADERS");
+        if let Some(source) = std::env::var_os("ARKE_PRECOMPILED_SHADERS") {
+            let source = std::path::PathBuf::from(source);
+            let out_dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+            println!("cargo:rerun-if-changed={}", source.display());
+            std::fs::copy(source, out_dir.join("shaders_bytes.rs"))
+                .expect("Failed to copy the compiled Windows shaders");
+        }
+    }
     #[cfg(target_os = "windows")]
     {
         // Compile HLSL shaders

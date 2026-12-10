@@ -7,13 +7,14 @@
 
 use std::borrow::Cow;
 
-use gpui::{AnyElement, Context};
+use gpui::{AnyElement, App, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, choice, switch};
+use super::rows::{card, choice, needs, set, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::settings::{LastTabAction, NewTabAction, TabLayout};
+use crate::settings::{LastTabAction, NewTabAction, SIDEBAR_PEEK_MAX_MS, TabLayout};
+use crate::theme;
 
 /// Side or top.
 pub(super) fn tab_layout_options() -> [(TabLayout, Cow<'static, str>); 2] {
@@ -50,46 +51,62 @@ pub(super) fn one_tab_per_folder(p: &Page<'_>, _: &mut Context<SettingsPanel>) -
 }
 
 /// What Ctrl+T does (#90).
-pub(super) fn new_tab_options() -> [(NewTabAction, Cow<'static, str>); 3] {
+pub(super) fn new_tab_options() -> [(NewTabAction, Cow<'static, str>); 4] {
     [
         (NewTabAction::GoToFolder, t!("settings.new_tab_box")),
+        (NewTabAction::ThisPc, t!("sidebar.this_pc")),
         (NewTabAction::Home, t!("settings.new_tab_home")),
         (NewTabAction::CurrentFolder, t!("settings.new_tab_here")),
     ]
 }
 
 pub(super) fn new_tab(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let home = !p.s.is_hidden(crate::settings::SidebarSection::Home);
+    let options: Vec<_> = new_tab_options()
+        .into_iter()
+        .filter(|(v, _)| home || *v != NewTabAction::Home)
+        .collect();
+    let selected = if !home && p.s.new_tab == NewTabAction::Home {
+        NewTabAction::ThisPc
+    } else {
+        p.s.new_tab
+    };
     card(
         Icon::TabNew,
         t!("settings.new_tab"),
         None,
-        choice(
-            "new-tab",
-            &new_tab_options(),
-            p.s.new_tab,
-            |st, v| st.new_tab = v,
-            p.ui,
-        ),
+        choice("new-tab", &options, selected, |st, v| st.new_tab = v, p.ui),
     )
 }
 
 /// What closing the last tab does (#253, #255).
-pub(super) fn last_tab_options() -> [(LastTabAction, Cow<'static, str>); 2] {
+pub(super) fn last_tab_options() -> [(LastTabAction, Cow<'static, str>); 3] {
     [
         (LastTabAction::CloseWindow, t!("settings.last_tab_close")),
+        (LastTabAction::ThisPc, t!("sidebar.this_pc")),
         (LastTabAction::Home, t!("settings.last_tab_home")),
     ]
 }
 
 pub(super) fn last_tab(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let home = !p.s.is_hidden(crate::settings::SidebarSection::Home);
+    let options: Vec<_> = last_tab_options()
+        .into_iter()
+        .filter(|(v, _)| home || *v != LastTabAction::Home)
+        .collect();
+    let selected = if !home && p.s.last_tab == LastTabAction::Home {
+        LastTabAction::ThisPc
+    } else {
+        p.s.last_tab
+    };
     card(
         Icon::Close,
         t!("settings.last_tab"),
         None,
         choice(
             "last-tab",
-            &last_tab_options(),
-            p.s.last_tab,
+            &options,
+            selected,
             |st, v| st.last_tab = v,
             p.ui,
         ),
@@ -97,6 +114,33 @@ pub(super) fn last_tab(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEleme
 }
 
 /// Also on the right-click menu of the collapsed sidebar; off by default.
+pub(super) fn profile_in_this_pc(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::KfUser,
+        t!("settings.profile_in_this_pc"),
+        None,
+        switch("profile-in-this-pc", !p.s.hide_profile_in_this_pc, |st| {
+            st.hide_profile_in_this_pc = !st.hide_profile_in_this_pc;
+        }),
+    )
+}
+
+pub(super) fn show_home(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    use crate::settings::SidebarSection;
+    card(
+        Icon::KfHome,
+        t!("settings.show_home_page"),
+        None,
+        switch(
+            "show-home-page",
+            !p.s.is_hidden(SidebarSection::Home),
+            |st| {
+                st.set_hidden(SidebarSection::Home, !st.is_hidden(SidebarSection::Home));
+            },
+        ),
+    )
+}
+
 pub(super) fn sidebar_peek(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
         Icon::Sidebar,
@@ -105,6 +149,93 @@ pub(super) fn sidebar_peek(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyE
         switch("sidebar-peek", p.s.sidebar_peek, |st| {
             st.sidebar_peek = !st.sidebar_peek;
         }),
+    )
+}
+
+pub(super) fn sidebar_expanded(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Sidebar,
+        t!("settings.sidebar_expanded"),
+        None,
+        switch("sidebar-expanded", !p.s.sidebar_collapsed, |st| {
+            st.sidebar_collapsed = !st.sidebar_collapsed;
+        }),
+    )
+}
+
+pub(super) fn show_sidebar_toggle(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Sidebar,
+        t!("settings.show_sidebar_toggle"),
+        None,
+        switch("show-sidebar-toggle", !p.s.hide_sidebar_toggle, |st| {
+            st.hide_sidebar_toggle = !st.hide_sidebar_toggle;
+        }),
+    )
+}
+
+pub(super) fn sidebar_peek_delay(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    use crate::a11y::A11yExt as _;
+
+    const STEP: u16 = 50;
+    let value = p.s.sidebar_peek_delay_ms.min(SIDEBAR_PEEK_MAX_MS);
+    let enabled = p.s.sidebar_peek;
+    let label = t!("settings.sidebar_peek_delay");
+    let save = |value, cx: &mut App| set(cx, |st| st.sidebar_peek_delay_ms = value);
+    let track = crate::slider::slider(
+        f32::from(value) / f32::from(SIDEBAR_PEEK_MAX_MS),
+        std::rc::Rc::clone(&p.panel.sidebar_delay_drag),
+        std::rc::Rc::new(move |fraction, _, cx| {
+            let steps = SIDEBAR_PEEK_MAX_MS / STEP;
+            save((fraction * f32::from(steps)).round() as u16 * STEP, cx);
+        }),
+    )
+    .w(theme::scaled_px(136.));
+    let control = div()
+        .id("sidebar-peek-delay")
+        .a11y(gpui::Role::Slider, label.clone().into_owned())
+        .a11y_node(move |node| {
+            if !enabled {
+                node.set_disabled();
+            }
+            node.set_numeric_value(f64::from(value));
+            node.set_min_numeric_value(0.);
+            node.set_max_numeric_value(f64::from(SIDEBAR_PEEK_MAX_MS));
+            node.set_numeric_value_step(f64::from(STEP));
+        })
+        .when(enabled, arke_ui::keynav::KeyStop::key_stop)
+        .rounded(theme::r_8())
+        .flex()
+        .items_center()
+        .gap(theme::s_8())
+        .on_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
+            if !enabled || event.keystroke.modifiers.modified() {
+                return;
+            }
+            let next = match event.keystroke.key.as_str() {
+                "left" | "down" => value.saturating_sub(STEP),
+                "right" | "up" => (value + STEP).min(SIDEBAR_PEEK_MAX_MS),
+                "pagedown" => value.saturating_sub(STEP * 5),
+                "pageup" => (value + STEP * 5).min(SIDEBAR_PEEK_MAX_MS),
+                "home" => 0,
+                "end" => SIDEBAR_PEEK_MAX_MS,
+                _ => return,
+            };
+            cx.stop_propagation();
+            save(next, cx);
+        })
+        .child(track)
+        .child(
+            div()
+                .w(theme::scaled_px(56.))
+                .text_right()
+                .child(t!("settings.sidebar_peek_delay_value", ms = value).into_owned()),
+        );
+    card(
+        Icon::Sidebar,
+        label,
+        None,
+        needs(enabled, control.into_any_element()),
     )
 }
 

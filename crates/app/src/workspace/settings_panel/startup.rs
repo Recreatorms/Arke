@@ -11,7 +11,181 @@ use rust_i18n::t;
 use super::rows::{card, choice, needs, sub_row, sub_row_with, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::settings::StartLocation;
+use crate::settings::{ExternalArchiveOpen, StartLocation};
+
+pub(super) fn external_archive_options() -> [(ExternalArchiveOpen, Cow<'static, str>); 2] {
+    [
+        (
+            ExternalArchiveOpen::Tab,
+            t!("settings.external_archive_tab"),
+        ),
+        (
+            ExternalArchiveOpen::Window,
+            t!("settings.external_archive_window"),
+        ),
+    ]
+}
+
+pub(super) fn external_archive_open(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Window,
+        t!("settings.external_archive_open"),
+        None,
+        choice(
+            "external-archive-open",
+            &external_archive_options(),
+            p.s.external_archive_open,
+            |st, value| st.external_archive_open = value,
+            p.ui,
+        ),
+    )
+}
+
+#[derive(Default)]
+pub(super) struct ArchiveAssociationStatus {
+    busy: bool,
+    error: Option<String>,
+}
+
+pub(super) fn archive_associations(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let status = &p.panel.archive_associations;
+    let description = status.error.as_ref().map_or_else(
+        || t!("settings.archive_associations_desc"),
+        |error| {
+            t!(
+                "settings.archive_associations_error",
+                error = error.as_str()
+            )
+        },
+    );
+    let button = crate::components::Button::new(
+        "archive-associations",
+        t!("settings.archive_associations_button").into_owned(),
+    )
+    .in_row()
+    .key_stop()
+    .disabled(status.busy || crate::paths::is_portable())
+    .on_click(cx.listener(|panel, _: &gpui::ClickEvent, _, cx| {
+        #[cfg(all(windows, not(test)))]
+        panel.configure_archive_associations(cx);
+        #[cfg(any(not(windows), test))]
+        let _ = (panel, cx);
+    }));
+    unless_portable(card(
+        Icon::Folder,
+        t!("settings.archive_associations"),
+        Some(description),
+        button.into_any_element(),
+    ))
+}
+
+#[cfg(all(windows, not(test)))]
+impl SettingsPanel {
+    fn configure_archive_associations(&mut self, cx: &mut Context<Self>) {
+        if self.archive_associations.busy || crate::paths::is_portable() {
+            return;
+        }
+        self.archive_associations.busy = true;
+        self.archive_associations.error = None;
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("archive-associations", move || {
+            let result = crate::platform::archive_associations::configure()
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+        cx.spawn(async move |panel, cx| {
+            let error = match rx.recv_async().await {
+                Ok(result) => result.err(),
+                Err(error) => Some(error.to_string()),
+            };
+            let _ = panel.update(cx, |panel, cx| {
+                panel.archive_associations.busy = false;
+                panel.archive_associations.error = error;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ArchivePolicyStatus {
+    busy: bool,
+    updated: Option<bool>,
+    error: Option<String>,
+}
+
+pub(super) fn archive_policy(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let status = &p.panel.archive_policy;
+    let enabled = status.updated.unwrap_or_else(|| {
+        #[cfg(windows)]
+        return crate::platform::archive_policy::enabled();
+        #[cfg(not(windows))]
+        false
+    });
+    let description = match status.error.as_ref() {
+        Some(error) => t!(
+            "settings.archive_associations_error",
+            error = error.as_str()
+        ),
+        None if status.updated == Some(false) => t!("settings.archive_policy_removed"),
+        None if enabled => t!("settings.archive_policy_enabled"),
+        None => t!("settings.archive_policy_desc"),
+    };
+    #[cfg(all(windows, not(test)))]
+    let owner = cx.weak_entity();
+    #[cfg(any(not(windows), test))]
+    let _ = cx;
+    let toggle = crate::components::Switch::new("archive-policy", enabled)
+        .label(t!("settings.archive_policy"))
+        .key_stop()
+        .disabled(status.busy || crate::paths::is_portable())
+        .on_toggle(move |next, _, cx| {
+            #[cfg(all(windows, not(test)))]
+            let _ = owner.update(cx, |panel, cx| panel.change_archive_policy(next, cx));
+            #[cfg(any(not(windows), test))]
+            let _ = (next, cx);
+        });
+    unless_portable(card(
+        Icon::Folder,
+        t!("settings.archive_policy"),
+        Some(description),
+        toggle.into_any_element(),
+    ))
+}
+
+#[cfg(all(windows, not(test)))]
+impl SettingsPanel {
+    fn change_archive_policy(&mut self, enable: bool, cx: &mut Context<Self>) {
+        if self.archive_policy.busy || crate::paths::is_portable() {
+            return;
+        }
+        self.archive_policy.busy = true;
+        self.archive_policy.error = None;
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("archive-policy", move || {
+            let _ = tx.send(crate::platform::archive_policy::change(enable));
+        });
+        cx.spawn(async move |panel, cx| {
+            let error = match rx.recv_async().await {
+                Ok(result) => result.err(),
+                Err(error) => Some(error.to_string()),
+            };
+            let _ = panel.update(cx, |panel, cx| {
+                let status = &mut panel.archive_policy;
+                status.busy = false;
+                if error.is_none() {
+                    status.updated = Some(enable);
+                }
+                status.error = error;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
 
 /// `row`, dimmed in a portable copy.
 fn unless_portable(row: AnyElement) -> AnyElement {

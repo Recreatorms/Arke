@@ -203,7 +203,9 @@ fn long_text_grows_the_search_box_but_never_over_the_buttons(cx: &mut TestAppCon
     let search = bounds(cx, "filter-box");
     let title = bounds(cx, "title-row");
     let caption = bounds(cx, "caption-lead");
-    assert!(search.size.width > rest.size.width + px(100.), "{search:?}");
+    let available = bounds(cx, "title-middle").size.width;
+    assert!(search.size.width > rest.size.width);
+    assert!(search.size.width + px(0.5) >= (rest.size.width + px(100.)).min(available));
     assert!(search.left() >= title.left());
     assert!(
         search.right() <= caption.left() + px(0.5),

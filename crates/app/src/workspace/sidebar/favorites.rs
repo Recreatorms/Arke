@@ -224,7 +224,7 @@ impl Sidebar {
         self.fav_here.set(at_favorite);
         // Slots count every favorite, tiles or rows: drops and the saved order use them.
         let tile_count = favorites.len();
-        let layout = self.tile_layout(tile_count);
+        let layout = Self::tile_layout();
         let mut tiles: Vec<AnyElement> = Vec::new();
         // Folded away, the tiles aren't drawn, nor their custom icons asked for.
         if !folded {
@@ -301,7 +301,7 @@ impl Sidebar {
                     .is_none_or(|m| m.area == PinArea::List && m.ix == end);
             pinned_rows.push(
                 div()
-                    .id("recycle-drop")
+                    .id("recycle-drop").w_full()
                     .debug_selector(|| "recycle-drop".to_owned())
                     .relative()
                     .child(self.render_recycle_row(cx))
@@ -475,7 +475,7 @@ impl Sidebar {
         ];
         let row_menu = menu.clone();
         let row = div()
-            .id("open-recycle")
+            .id("open-recycle").w_full()
             .debug_selector(|| "open-recycle".to_owned())
             .a11y(gpui::Role::TreeItem, t!("recycle.title"))
             .aria_selected(open)
@@ -483,32 +483,30 @@ impl Sidebar {
             .flex()
             .flex_none()
             .items_center()
-            .gap(theme::s_4())
-            .pl(theme::s_4())
+            .gap(theme::s_8())
+            .pl(self.row_padding())
             .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
             // Shown in the active tab: marked like the current folder in the tree above.
             .relative()
-            .when(open, |d| d.bg(theme::selection()))
-            .when(!open, |d| d.hover(|s| s.bg(theme::wash())))
-            // Same width as a tree chevron, so the icon lines up with the folders above.
-            .child(div().size(theme::s_20()).flex_none())
+            .when(open, |d| d.child(super::place_layer()))
+            .when(!open, |d| super::nav_hover(d, "open-recycle"))
             .child(
                 svg()
-                    .path(Icon::Trash.path())
+                    .path(Icon::Trash.path()).debug_selector(|| "sidebar-trash-icon".to_owned())
                     .size(theme::icon())
                     .flex_none()
                     .text_color(theme::text_muted()),
             )
-            .child(
+            .when(self.label_opacity.get() > 0., |d| d.child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .pl(theme::s_4())
+                    .opacity(self.label_opacity.get())
                     .child(t!("recycle.title").into_owned()),
-            )
+            ))
             .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
                 let kind = super::super::pages::PageKind::Recycle;
                 if !this.ctrl_clicked_page(kind, e.modifiers(), window, cx) {
@@ -591,8 +589,32 @@ fn tiles_of(
     settings: &crate::settings::Settings,
     places: &[Place],
 ) -> Vec<(PathBuf, String, Icon)> {
-    settings
-        .tiles(places)
+    named_favorites(settings, places, settings.tiles(places))
+}
+
+pub(in crate::workspace) fn all_favorite_folders(
+    places: &[Place],
+    cx: &mut App,
+) -> Vec<(PathBuf, String, Icon)> {
+    let settings = &SettingsStore::global(cx).read(cx).settings;
+    let mut paths = settings.tiles(places);
+    let mut seen: std::collections::HashSet<_> = paths.iter().cloned().collect();
+    paths.extend(
+        settings
+            .pinned
+            .iter()
+            .filter(|path| seen.insert((*path).clone()))
+            .cloned(),
+    );
+    named_favorites(settings, places, paths)
+}
+
+fn named_favorites(
+    settings: &crate::settings::Settings,
+    places: &[Place],
+    paths: Vec<PathBuf>,
+) -> Vec<(PathBuf, String, Icon)> {
+    paths
         .into_iter()
         .map(|path| {
             // A name the user gave the favorite (#259) comes first.

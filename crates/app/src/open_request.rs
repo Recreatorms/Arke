@@ -369,6 +369,23 @@ pub(crate) fn handle_open(
     } else if bench.is_some() || open.new_window {
         open_in_front(cx, services, open.path, bench, started_at, received)
     } else if let Some(path) = open.path {
+        if crate::archive_browser::Location::parse(&path).is_some() {
+            let target = Target::Folder(path.clone());
+            if !act_on(cx, &target) {
+                return true;
+            }
+            let mode = settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .external_archive_open;
+            if mode == settings::ExternalArchiveOpen::Tab
+                && let Some(host) = last_window(cx)
+                && show_in_tab(cx, host, target, Vec::new(), None)
+            {
+                return true;
+            }
+            return open_in_front(cx, services, Some(path), None, started_at, received);
+        }
         // A folder handed over by the shell or another program (#11), or a file it was asked to
         // open with Arke: that shows in its folder (`Explorer::arrived_at_file`).
         let target = Target::Folder(path);
@@ -430,7 +447,8 @@ pub(crate) fn search_computer(cx: &mut App, text: String) {
 pub(crate) fn shell_window(args: &Args) -> Option<platform::takeover::ShowInFolder> {
     let folder = args.path.as_ref().filter(|p| p.is_absolute())?;
     // `--new-window` is Arke's own "Open in new window": no caller selects anything.
-    if args.background
+    if crate::archive_browser::Location::parse(folder).is_some()
+        || args.background
         || args.quit
         || args.new_window
         || args.page.is_some()

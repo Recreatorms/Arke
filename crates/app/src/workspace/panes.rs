@@ -86,14 +86,20 @@ impl Workspace {
     }
 
     /// Before paint, gives each pane its layout info (split, active, the other side's folder).
-    pub(super) fn sync_panes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
         let tab = &self.tabs[self.active];
         let split = tab.is_split();
         // Split view shows one preview for the tab, at its right end, following the active side.
         // A side in the column view previews in its own last column instead, so none is drawn
         // then: it would only say so, in a panel taking room from the columns (#806).
         let active = tab.view().read(cx);
-        let shared = if split && active.display.preview_pane && !active.columns_active() {
+        let fraction = active
+            .preview_motion
+            .fraction(active.display.preview_pane, window, cx);
+        let shared = if split
+            && (active.display.preview_pane || fraction > 0.)
+            && !active.columns_active()
+        {
             let mins = [0, 1].map(|i| tab.panes[i].view.read(cx).bare_list_width());
             crate::explorer::shared_preview(
                 self.last_viewport_width,
@@ -105,6 +111,7 @@ impl Workspace {
         } else {
             None
         };
+        let shared = shared.map(|s| crate::explorer::SharedPreview { fraction, ..s });
         let reserve = shared.map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let paths: Vec<Option<PathBuf>> = tab
             .panes
@@ -114,6 +121,7 @@ impl Workspace {
         let last = tab.panes.len() - 1;
         for (i, pane) in tab.panes.iter().enumerate() {
             let info = PaneInfo {
+                sidebar_width: self.sidebar_drawn_width,
                 split,
                 active: i == tab.active_pane,
                 peer: if split {
@@ -144,8 +152,8 @@ impl Workspace {
         let reserve = self
             .shared_preview
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        let width = window.viewport_size().width - theme::sidebar_width() - reserve;
-        let ratio = (x - theme::sidebar_width()) / width;
+        let width = window.viewport_size().width - self.sidebar_drawn_width - reserve;
+        let ratio = (x - self.sidebar_drawn_width) / width;
         let min = (pane_min() / width).min(0.5);
         self.tabs[self.active].ratio = ratio.clamp(min, 1. - min);
         cx.notify();
@@ -159,20 +167,35 @@ impl Workspace {
         let title_row = (!Self::tabs_in_title(cx)).then(|| {
             let view = self.active_view().clone();
             let title = self.title_layout.clone();
-            let row = view.update(cx, |e, cx| e.render_title_row(&title, window, cx));
+            let room = window.viewport_size().width - self.sidebar_drawn_width;
             // Without the sidebar's column (`theme::sidebar_gone`), the row starts with what its
             // top row had: the mark and Settings.
-            if theme::sidebar_gone() {
+            let folder = (!Self::horizontal_tabs(cx)).then(|| {
+                let explorer = view.read(cx);
+                let path = explorer.display_path().map_or_else(
+                    || explorer.tab_title().to_string(),
+                    |p| p.display().to_string(),
+                );
                 div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .child(Self::window_lead(cx))
-                    .child(div().flex_1().min_w_0().child(row))
-                    .into_any_element()
-            } else {
-                row
-            }
+                    .id("active-folder-title")
+                    .debug_selector(|| "active-folder-title".to_owned())
+                    .min_w_0()
+                    .max_w(
+                        (room - theme::scaled_px(620.))
+                            .clamp(theme::h_ctl(), theme::scaled_px(180.)),
+                    )
+                    .px(theme::s_8())
+                    .truncate()
+                    .font_weight(theme::FW_STRONG)
+                    .child(path.clone())
+                    .tooltip(super::tooltip(path))
+            });
+            let lead = Self::page_lead(cx)
+                .or_else(|| Self::header_sidebar_controls(true, cx.entity().downgrade(), cx));
+            let leading = lead
+                .into_iter()
+                .chain(folder.map(IntoElement::into_any_element));
+            view.update(cx, |e, cx| e.render_title_row(&title, leading, window, cx))
         });
         div()
             .flex()
@@ -244,15 +267,17 @@ impl Workspace {
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let shared = self.shared_preview.and_then(|shared| {
             let host = tab.view().clone();
-            let preview = host.update(cx, |e, cx| e.render_shared_preview(window, cx))?;
+            let preview =
+                host.update(cx, super::super::explorer::Explorer::render_shared_preview)?;
             Some(
                 div()
                     .absolute()
                     .top_0()
                     .bottom(gap)
                     .right(gap)
-                    .w(shared.width)
-                    .child(preview),
+                    .w(shared.width * shared.fraction)
+                    .when(shared.fraction < 1., gpui::Styled::overflow_hidden)
+                    .child(div().w(shared.width).h_full().child(preview)),
             )
         });
         div()
@@ -330,6 +355,6 @@ impl Workspace {
 
     /// Content area width (right of the sidebar), from the last painted viewport width.
     fn panes_width_hint(&self) -> gpui::Pixels {
-        self.last_viewport_width - theme::sidebar_width()
+        self.last_viewport_width - self.sidebar_drawn_width
     }
 }

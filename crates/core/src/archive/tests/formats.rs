@@ -73,7 +73,7 @@ fn body() -> Vec<u8> {
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(r"src\archive\tests\fixtures")
+        .join("src/archive/tests/fixtures")
         .join(name)
 }
 
@@ -232,7 +232,7 @@ fn an_item_stops_at_the_size_the_archive_gives() {
     let options = opts(&cancel, &|_| {});
     let path = sb.0.join("a.bin");
     let err = write_new_file(&path, &[7u8; 100][..], Some(10), &mut |_| {}, &options);
-    assert!(matches!(err, Err(ArchiveError::Read { .. })));
+    assert!(matches!(err, Err(ArchiveError::ArchiveLimit)));
     assert!(!path.exists(), "nothing of it is left");
     let done = write_new_file(&path, &[7u8; 10][..], Some(10), &mut |_| {}, &options);
     assert!(matches!(done, Ok(Written::Done)));

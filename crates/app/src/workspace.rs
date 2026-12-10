@@ -119,6 +119,8 @@ actions!(
         OpenWorkspaces,
         /// Collapses the sidebar to a column of icons, or expands it (Ctrl+B, #91).
         ToggleSidebar,
+        /// Show or hide the file preview pane.
+        TogglePreviewPane,
         /// The welcome page (`workspace/welcome.rs`), again, in a tab of its own.
         OpenSetupGuide,
         /// Shows Home in this tab (#878; no key by default, as in File Explorer).
@@ -151,6 +153,12 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-s", ToggleSyncBrowsing, ctx),
         KeyBinding::new("ctrl-shift-d", CompareFolders, ctx),
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
+        KeyBinding::new("ctrl-alt-b", TogglePreviewPane, ctx),
+        KeyBinding::new("ctrl-h", crate::explorer::ToggleHidden, ctx),
+        // Windows reports these shortcut keys as uppercase Cyrillic on a Russian layout.
+        KeyBinding::new("ctrl-И", ToggleSidebar, ctx),
+        KeyBinding::new("ctrl-alt-И", TogglePreviewPane, ctx),
+        KeyBinding::new("ctrl-Р", crate::explorer::ToggleHidden, ctx),
         KeyBinding::new("f6", sidebar_keys::FocusNextRegion, ctx),
         KeyBinding::new("shift-f6", sidebar_keys::FocusPrevRegion, ctx),
     ]);
@@ -441,6 +449,8 @@ pub(crate) struct Workspace {
     /// the shelf, the saved workspaces (the sidebar and Ctrl+T), the preview's width, the update
     /// notice.
     _redraw: Vec<Subscription>,
+    sidebar_motion: crate::motion::PanelMotion,
+    sidebar_drawn_width: gpui::Pixels,
     last_viewport_width: gpui::Pixels,
     /// What the window's title was last set to: it follows the active tab, so it's kept per
     /// window, not per pane.
@@ -665,6 +675,8 @@ impl Workspace {
             strip: tabstrip::Strip::default(),
             edit: None,
             _redraw: redraw,
+            sidebar_motion: crate::motion::PanelMotion::default(),
+            sidebar_drawn_width: theme::sidebar_width(),
             last_viewport_width: crate::theme::scaled_px(1200.),
             window_title: String::new(),
             shared_preview: None,

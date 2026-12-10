@@ -28,8 +28,10 @@ use crate::theme::{self, UiFont as _};
 
 pub(super) mod buttons;
 pub(super) mod cells;
+pub(super) use context_bar::preview_button;
 mod context_bar;
 pub(super) mod list;
+pub(in crate::explorer) use list::scrollbar_gutter as grid_side;
 mod photo_scrubber;
 mod photos;
 pub(super) mod toasts;
@@ -224,17 +226,22 @@ impl Explorer {
         let window_w = window.viewport_size().width;
         // A split tab's shared preview takes its room first; the panes share the rest.
         self.measured.paper_width =
-            (window_w - theme::sidebar_width() - self.pane.reserve) * self.pane.share;
+            (window_w - self.pane.sidebar_width - self.pane.reserve) * self.pane.share;
         self.measured.bar_width = self.measured.paper_width
             + if self.pane.trailing {
                 self.pane.reserve
             } else {
                 px(0.)
             };
-        self.measured.fit = self.compute_fit(self.measured.paper_width, window_w);
+        let fraction = self
+            .preview_motion
+            .fraction(self.display.preview_pane, window, cx);
+        let mut input = self.fit_input(self.measured.paper_width, window_w);
+        input.wants_preview |= fraction > 0. && (!self.pane.split || self.columns_active());
+        self.measured.fit = layout::fit(&input);
         self.measured.pane_width = self.measured.paper_width
-            - if self.display.preview_pane && self.measured.fit.preview {
-                self.measured.fit.preview_w
+            - if self.measured.fit.preview {
+                self.measured.fit.preview_w * fraction
             } else {
                 px(0.)
             };
@@ -315,7 +322,7 @@ impl Render for Explorer {
                     .mb(theme::paper_gap())
                     .rounded(theme::r_paper())
                     .bg(theme::paper())
-                    .shadow(theme::elev_2())
+                    .shadow(theme::workspace_paper_shadow())
                     .children(backdrop_layer())
                     // Split view: the active side's paper is faintly tinted too, under its rows,
                     // beside its accent edge (D779).
@@ -348,7 +355,7 @@ impl Render for Explorer {
                                     // its divider and details with it.
                                     .children(self.render_status_row(cx)),
                             )
-                            .children(self.render_preview_appearing(window, cx)),
+                            .children(self.render_preview_appearing(cx)),
                     )
                     .children((self.pane.split && self.pane.active).then(active_outline))
                     .children(searching.then(search_outline))
@@ -377,7 +384,6 @@ impl Explorer {
             .on_action(cx.listener(Self::toggle_search_mode))
             .on_action(cx.listener(Self::copy_as_path))
             .on_action(cx.listener(Self::add_to_shelf))
-            .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::toggle_extensions))
             .on_action(cx.listener(Self::toggle_preview_details))
             .on_action(cx.listener(Self::copy_files))
@@ -437,12 +443,6 @@ impl Explorer {
         )))
     }
 
-    /// Decides whether the preview pane fits in `bar` (the pane's full width) in a window `window`
-    /// wide. See [`layout::fit`].
-    fn compute_fit(&self, bar: Pixels, window: Pixels) -> layout::Fit {
-        layout::fit(&self.fit_input(bar, window))
-    }
-
     /// This pane's narrowest list: a split tab's shared preview narrows before a side gets
     /// narrower than this.
     pub(crate) fn bare_list_width(&self) -> Pixels {
@@ -481,22 +481,15 @@ impl Explorer {
         input
     }
 
-    /// Preview pane slides in from the right when it is turned on (not when a tab showing it is
-    /// drawn again). Turning it off is instant: the list takes the room back at once, and animating
-    /// the width would relayout every row on every frame.
-    fn render_preview_appearing(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// Reveal the full-width preview through its moving left edge.
+    fn render_preview_appearing(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pane = self.render_preview_pane()?;
         let description = crate::a11y::active()
             .then(|| self.preview_a11y_description(cx))
             .flatten();
-        Some(
-            self.preview_cue
-                .slide(
-                    div()
+        let full_width = self.measured.fit.preview_w;
+        let width = self.measured.paper_width - self.measured.pane_width;
+        let panel = div().w(full_width)
                 .id("preview-pane")
                 .debug_selector(|| "preview-pane".to_owned())
                 // A click here leaves the search box (and the path being edited), as one on the
@@ -522,23 +515,21 @@ impl Explorer {
                 // to the other side of a split shouldn't depend on missing its preview pane.
                 .when_some(self.current_path().map(Path::to_path_buf), |d, here| {
                     accept_drops_into(d, here, cx)
-                }),
-                    window,
-                    crate::motion::ease_out,
-                    crate::motion::SLIDE_LG,
-                    0.,
-                )
+                });
+        Some(
+            div()
+                .flex_none()
+                .h_full()
+                .w(width)
+                .when(width < full_width, gpui::Styled::overflow_hidden)
+                .child(panel)
                 .into_any_element(),
         )
     }
 
     /// Split tab: the tab's one preview, drawn by the workspace at the tab's right end, showing
     /// this pane's item (the active side). `None` when this pane isn't the one it follows.
-    pub(crate) fn render_shared_preview(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(crate) fn render_shared_preview(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shared = self.pane.preview_host?;
         // The workspace draws this before the pane renders: catch up with the cursor now, so
         // switching sides never shows the other side's item for a frame.
@@ -567,9 +558,7 @@ impl Explorer {
             .then(|| self.preview_a11y_description(cx))
             .flatten();
         Some(
-            self.preview_cue
-                .slide(
-                    div()
+            div()
                 .id("shared-preview")
                 .debug_selector(|| "shared-preview".to_owned())
                 // A click here leaves the search box, as one in the single-pane preview does.
@@ -597,12 +586,7 @@ impl Explorer {
                 // Drops land in the folder of the side it shows.
                 .when_some(self.current_path().map(Path::to_path_buf), |d, here| {
                     accept_drops_into(d, here, cx)
-                }),
-                    window,
-                    crate::motion::ease_out,
-                    crate::motion::SLIDE_LG,
-                    0.,
-                )
+                })
                 .into_any_element(),
         )
     }

@@ -122,6 +122,10 @@ impl Workspace {
             SidebarAction::OpenFile(path) => {
                 crate::search_history::SearchHistory::record(&path, false, cx);
                 let shell = Arc::clone(&self.services.shell);
+                if crate::archive_browser::kind(&path).is_some() {
+                    self.run_home_event(&crate::home::HomeEvent::OpenFolder(path), window, cx);
+                    return;
+                }
                 crate::explorer::spawn_thread("home-open", move || {
                     if let Err(err) = shell.open(&path, None) {
                         log::info!("cannot open {}: {err}", path.display());
@@ -250,14 +254,18 @@ impl Workspace {
             SidebarAction::OpenCommandPalette => {
                 self.open_command_palette(&super::super::OpenCommandPalette, window, cx);
             }
-            SidebarAction::TabsToSide => {
+            act @ (SidebarAction::TabsToSide | SidebarAction::TabsToTop) => {
+                let layout = if matches!(act, SidebarAction::TabsToTop) {
+                    crate::settings::TabLayout::Horizontal
+                } else {
+                    crate::settings::TabLayout::Vertical
+                };
                 SettingsStore::global(cx).update(cx, |s, cx| {
-                    s.update(
-                        |st| st.tab_layout = crate::settings::TabLayout::Vertical,
-                        cx,
-                    );
+                    s.update(|st| st.tab_layout = layout, cx);
                 });
             }
+            SidebarAction::ToggleSection(SidebarSection::Shelf) => self.toggle_shelf(cx),
+            SidebarAction::ToggleSection(section) => self.toggle_section(section, cx),
             SidebarAction::MapDrive => {
                 // Free drive letters (D to Z), derived from the drives already listed instead of asking the system.
                 let used: Vec<char> = self

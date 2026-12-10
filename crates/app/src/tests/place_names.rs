@@ -49,6 +49,7 @@ fn window_with(
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().extend([
         Place {
+            drive_details: None,
             label: "Local Disk (C:)".into(),
             path: PathBuf::from(r"C:\"),
             kind: PlaceKind::Drive {
@@ -57,6 +58,7 @@ fn window_with(
             },
         },
         Place {
+            drive_details: None,
             label: r"docs (\\nas) (Z:)".into(),
             path: PathBuf::from(DRIVE),
             kind: PlaceKind::Drive {
@@ -265,6 +267,7 @@ fn a_network_place_is_renamed_and_forgotten_with_its_name(cx: &mut TestAppContex
 #[gpui::test]
 fn a_share_with_a_network_shortcut_is_listed_once(cx: &mut TestAppContext) {
     let shortcut = Place {
+        drive_details: None,
         label: "Team files".into(),
         path: PathBuf::from(r"\\NAS\Docs"),
         kind: PlaceKind::Drive {
@@ -436,7 +439,7 @@ fn the_collapsed_sidebar_uses_the_name(cx: &mut TestAppContext) {
     rename(&ws, cx, DRIVE, DRIVE_ROW, "Backup");
     change(cx, |st| st.sidebar_collapsed = true);
     refresh(cx);
-    assert!(cx.debug_bounds("rail Backup (Z:)").is_some());
+    assert!(cx.debug_bounds("sidebar Backup (Z:)").is_some());
 }
 
 /// A local drive's menu has the drive things (copy path, Terminal, File Explorer, Format, Disk
@@ -485,6 +488,7 @@ fn a_disc_menu_has_no_format_or_disk_cleanup(cx: &mut TestAppContext) {
     fs.insert_dir(r"E:\", Vec::new());
     let shell = Arc::new(FakeShell::default());
     shell.extra_places.lock().push(Place {
+        drive_details: None,
         label: "DVD Drive (E:)".into(),
         path: PathBuf::from(r"E:\"),
         kind: PlaceKind::Drive {
@@ -632,15 +636,18 @@ fn home_follows_hidden_network(cx: &mut TestAppContext) {
         |cx: &mut VisualTestContext| cx.debug_bounds(r"home-card \\nas\docs").is_some();
     let drive = r"home-card docs (\\nas) (Z:)";
     assert!(share_drawn(cx), "the recent share is listed");
-    let under_network = cx.debug_bounds(drive).expect("the mapped drive is listed");
+    assert!(
+        cx.debug_bounds(drive).is_some(),
+        "the mapped drive is listed"
+    );
 
     change(cx, |st| st.set_hidden(SidebarSection::Network, true));
     refresh(cx);
     assert!(!share_drawn(cx), "hidden in the sidebar: no share on Home");
-    let among_drives = cx.debug_bounds(drive).expect("the mapped drive stays");
+    assert!(cx.debug_bounds(drive).is_none(), "no network cards on Home");
     assert!(
-        among_drives.top() < under_network.top(),
-        "now among the drives, above where the network block was"
+        sidebar_shows(cx, r"docs (\\nas) (Z:)"),
+        "This PC keeps the drive accessible"
     );
 
     change(cx, |st| st.set_hidden(SidebarSection::Network, false));

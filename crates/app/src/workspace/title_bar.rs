@@ -64,51 +64,52 @@ impl Workspace {
 
     /// The middle of a page's own title row (the tabs not in the title bar): the page's `name`
     /// with its `icon`, then its `search` box where a folder tab's search box is (as far into the
-    /// row and as wide, `explorer::title_search_place`), the room around them the window's drag
+    /// row and as wide), the room around them the window's drag
     /// area (`drag`: the ids of the two parts). Switching between a folder tab and the page
     /// leaves the box in place. Before a folder's title row was drawn, the box takes its share of
     /// the row in the middle of what is left.
     pub(super) fn page_title_middle(
-        name: String,
-        icon: Icon,
+        (name, icon): (String, Icon),
         search: Option<AnyElement>,
         drag: [&'static str; 2],
         ws: &gpui::WeakEntity<Self>,
+        layout: &crate::explorer::TitleLayout,
         window: &Window,
         cx: &App,
     ) -> Vec<AnyElement> {
-        let place = crate::explorer::title_search_place(window, cx);
+        let place = layout.page_search(window);
         // The name's room: its padding, the icon, the gap and the text.
-        let name_w =
-            theme::s_8() * 3. + theme::icon() + crate::explorer::title_name_width(&name, window);
-        let label = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(theme::s_8())
-            .px(theme::s_8())
-            .child(
-                gpui::svg()
-                    .path(icon.path())
-                    .size(theme::icon())
-                    .text_color(theme::text_muted()),
-            )
-            .child(div().font_weight(theme::FW_STRONG).child(name))
-            .into_any_element();
-        let lead = super::drag_area_of(drag[0], ws.clone()).h_full();
+        let vertical = !Self::horizontal_tabs(cx);
+        let label = vertical.then(|| {
+            div()
+                .debug_selector(|| "page-title-name".to_owned())
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(theme::s_8())
+                .px(theme::s_8())
+                .child(
+                    gpui::svg()
+                        .path(icon.path())
+                        .size(theme::icon())
+                        .text_color(theme::text_muted()),
+                )
+                .child(div().font_weight(theme::FW_STRONG).child(name))
+                .into_any_element()
+        });
+        let mut result: Vec<_> = label.into_iter().collect();
+        let lead = super::drag_area_of(drag[0], ws.clone())
+            .h_full()
+            .relative()
+            .child(layout.measure_page_lead());
         let trail = super::drag_area_of(drag[1], ws.clone()).flex_1().h_full();
         let Some(search) = search else {
-            return vec![label, lead.flex_1().into_any_element()];
+            result.push(lead.flex_1().into_any_element());
+            return result;
         };
-        let gaps = if theme::sidebar_gone() { 3. } else { 2. };
-        match place {
+        result.extend(match place {
             Some((inset, width)) => vec![
-                label,
-                // Less the row's gaps before and after it, and after the mark and Settings
-                // ([`Self::page_lead`]), which a folder's title row has outside its own.
-                lead.flex_none()
-                    .w((inset - name_w - theme::s_2() * gaps).max(theme::s_2()))
-                    .into_any_element(),
+                lead.flex_none().w(inset).into_any_element(),
                 div()
                     .flex_shrink(1.)
                     .w(width)
@@ -118,12 +119,12 @@ impl Workspace {
                 trail.into_any_element(),
             ],
             None => vec![
-                label,
                 lead.flex_1().into_any_element(),
                 crate::page_filter::title_slot(search),
                 trail.into_any_element(),
             ],
-        }
+        });
+        result
     }
 
     /// Which of the title row's buttons stay on it, from where the row was laid out last.
@@ -205,7 +206,6 @@ impl Workspace {
             .on_drop(cx.listener(Self::drop_tab_at_end))
             // Without the sidebar's column, what its top row had first: the mark and Settings.
             .when(theme::sidebar_gone(), |d| d.child(Self::window_lead(cx)))
-            .child(drag_area("title-start", cx).flex_none().w(theme::s_8()).h_full())
             .when(fold.workspaces, |d| {
                 d.child(Self::workspaces_button(cx.entity().downgrade()))
                     .child(drag_area("title-ws-end", cx).flex_none().w(theme::s_4()).h_full())
@@ -283,7 +283,7 @@ impl Workspace {
             .gap(theme::s_4())
             // After the window's gap before the paper (`theme::sidebar_width`).
             .pl(theme::s_8())
-            .child(crate::brand::sidebar_mark())
+            .child(div().ml(theme::s_4()).mr(theme::s_8()).child(crate::brand::sidebar_mark()))
             .child(
                 crate::components::IconButton::new(
                     "title-settings",
@@ -329,6 +329,21 @@ impl Workspace {
 
     /// The rows of the "All tabs" list: each tab by its title, then a new tab and the workspaces
     /// when the row had no room for their buttons.
+    pub(in crate::workspace) fn compact_tabs_menu(
+        &self,
+        cx: &App,
+    ) -> Vec<(gpui::SharedString, SidebarAction)> {
+        let mut items = self.all_tabs_menu(
+            tabstrip::TitleFold {
+                new_tab: true,
+                workspaces: true,
+            },
+            cx,
+        );
+        items.extend(Self::compact_tab_commands());
+        items
+    }
+
     fn all_tabs_menu(
         &self,
         fold: tabstrip::TitleFold,

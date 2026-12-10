@@ -499,9 +499,10 @@ fn folders_and_tabs_dragged_onto_the_favorites_are_added_where_the_mark_shows(
         "files are not added"
     );
     assert!(cx.debug_bounds("tile-add-favorite").is_none());
-    let grid = cx.debug_bounds("pin-tiles").unwrap();
-    let last = cx.debug_bounds("tile-slot-3").unwrap();
-    let beside = point(grid.right() - px(4.), last.center().y);
+    let upper = cx.debug_bounds("tile-slot-2").unwrap();
+    let lower = cx.debug_bounds("tile-slot-3").unwrap();
+    assert!(upper.bottom() < lower.top(), "a gap between favorite rows");
+    let beside = point(lower.center().x, (upper.bottom() + lower.top()) / 2.);
     release_at(cx, beside, Modifiers::none());
     assert_eq!(shell.ops().len(), 1, "the file stayed");
     assert_eq!(favorites(cx).map(|f| f.len()), Some(4));

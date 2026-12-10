@@ -433,6 +433,9 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   of the style and rectangle. Upstream only put the rectangle back, so a maximized window came
   back maximized in size but with its restored bounds as the maximized ones. Quick Look's video
   fullscreen (#37).
+- `src/events.rs` `handle_dpi_changed_msg`: a maximized window sizes its client area to the
+  monitor's work area and leaves its resize frame offscreen. The swap chain follows the measured
+  client bounds when Windows doesn't send another size event.
 - `src/window.rs` `set_background_appearance`: `WindowBackgroundAppearance::AcrylicBackdrop` (see
   gpui-pre below) sets `DWMWA_SYSTEMBACKDROP_TYPE` to `DWMSBT_TRANSIENTWINDOW` (3), through the
   same `dwm_set_window_composition_attribute` as Mica and Mica Alt, so it needs the same Windows 11

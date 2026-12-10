@@ -285,6 +285,9 @@ impl Item {
                     t!("settings.ascending")
                 }
             )),
+            Self::View(ViewMode::List) => t!("settings.list"),
+            Self::View(ViewMode::Tiles) => t!("computer.tiles"),
+            Self::View(ViewMode::Content) => t!("view.content"),
             Self::View(ViewMode::Details) => t!("settings.view_details"),
             Self::View(ViewMode::Icons) => t!("settings.view_icons"),
             Self::View(ViewMode::Columns) => t!("settings.view_columns"),
@@ -295,6 +298,7 @@ impl Item {
             Self::Tabs(TabLayout::Horizontal) => t!("settings.tabs_top"),
             Self::Tabs(TabLayout::Vertical) => t!("settings.tabs_side"),
             Self::NewTab(NewTabAction::GoToFolder) => t!("settings.new_tab_box"),
+            Self::NewTab(NewTabAction::ThisPc) => t!("sidebar.this_pc"),
             Self::NewTab(NewTabAction::Home) => t!("settings.new_tab_home"),
             Self::NewTab(NewTabAction::CurrentFolder) => t!("settings.new_tab_here"),
             Self::Start(StartLocation::HomePage) => t!("home.title"),

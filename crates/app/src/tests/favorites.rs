@@ -792,13 +792,17 @@ fn list_rows_slide_to_make_room(cx: &mut TestAppContext) {
     assert_eq!(from(&ws, cx, None), None, "the Recycle Bin stays put");
 
     // Up onto the tiles: the rows under its gap close up, sliding.
+    let tiles_before = bounds(cx, "pin-tiles").size.height;
     let tile = bounds(cx, "tile-slot-0");
     cx.simulate_mouse_move(tile.center(), Some(MouseButton::Left), Modifiers::none());
     refresh(cx);
     assert_eq!(current(cx).pinned, vec![p("c"), p("d")]);
+    // A favorite occupies a whole row. Its new tile can fill the space the list row left.
+    let grid_growth = f32::from(bounds(cx, "pin-tiles").size.height - tiles_before);
+    let slide = from(&ws, cx, None).unwrap_or_default();
     assert!(
-        close(from(&ws, cx, None), pitch),
-        "the Recycle Bin closes up"
+        (slide - (pitch - grid_growth)).abs() < 1.,
+        "slide {slide}, grid growth {grid_growth}, row {pitch}"
     );
     cx.simulate_mouse_up(tile.center(), MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
@@ -1030,10 +1034,7 @@ fn a_pin_drag_let_go_elsewhere_in_the_sidebar_leaves_nothing_behind(cx: &mut Tes
     cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     refresh(cx);
-    assert!(
-        !drawn(cx, "tile-add-favorite"),
-        "the invitation went with the drag"
-    );
+    assert!(!invited(cx), "the invitation went with the drag");
     assert_eq!(current(cx).pinned, vec![p("c")]);
     // A new drag starts clean and is invited again.
     let row = bounds(cx, "pin-row-0");
@@ -1044,7 +1045,7 @@ fn a_pin_drag_let_go_elsewhere_in_the_sidebar_leaves_nothing_behind(cx: &mut Tes
         Modifiers::none(),
     );
     refresh(cx);
-    assert!(drawn(cx, "tile-add-favorite"));
+    assert!(invited(cx));
     cx.simulate_mouse_up(row.center(), MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
 }

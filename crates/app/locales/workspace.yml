@@ -591,6 +591,17 @@ home.loading:
   ru: "Загрузка…"
   fr: "Chargement…"
   ko: "로드하는 중…"
+home.no_favorites:
+  zh-TW: "尚無我的最愛資料夾"
+  zh-CN: "暂无收藏的文件夹"
+  de: "Noch keine favorisierten Ordner"
+  es: "Todavía no hay carpetas favoritas"
+  pt-BR: "Nenhuma pasta favorita ainda"
+  ja: "お気に入りのフォルダーはまだありません"
+  fr: "Aucun dossier favori pour le moment"
+  ko: "아직 즐겨찾는 폴더가 없습니다"
+  en: No favorite folders yet
+  ru: "В избранном пока нет папок"
 home.no_recent:
   en: No recent files yet
   zh-TW: 還沒有最近使用的檔案
@@ -1421,6 +1432,50 @@ cmd.toggle_sidebar:
   ru: "Свернуть или развернуть боковую панель"
   fr: "Réduire ou développer la barre latérale"
   ko: "사이드바 접기 또는 펼치기"
+computer.free:
+  en: Free space
+  ru: Свободно
+  zh-TW: 可用空間
+  zh-CN: 可用空间
+  de: Freier Speicher
+  es: Espacio libre
+  pt-BR: Espaço livre
+  ja: 空き領域
+  fr: Espace libre
+  ko: 사용 가능한 공간
+settings.profile_in_this_pc:
+  en: Show the user folder under This PC
+  ru: Показывать папку пользователя в разделе «Этот компьютер»
+  de: Benutzerordner unter „Dieser PC“ anzeigen
+  zh-TW: 在本機中顯示使用者資料夾
+  zh-CN: 在此电脑中显示用户文件夹
+  es: Mostrar la carpeta de usuario en Este equipo
+  pt-BR: Mostrar a pasta do usuário em Este Computador
+  ja: PC にユーザーフォルダーを表示
+  fr: Afficher le dossier utilisateur dans Ce PC
+  ko: 내 PC에 사용자 폴더 표시
+settings.show_home_page:
+  en: Show Home page
+  ru: Показывать страницу «Главная»
+  de: Startseite anzeigen
+  zh-TW: 顯示首頁
+  zh-CN: 显示主页
+  es: Mostrar la página de inicio
+  pt-BR: Mostrar a página inicial
+  ja: ホームページを表示
+  fr: Afficher la page d’accueil
+  ko: 홈 페이지 표시
+cmd.toggle_preview_pane:
+  en: Show or hide the preview pane
+  zh-TW: 顯示或隱藏預覽窗格
+  zh-CN: 显示或隐藏预览窗格
+  de: Vorschaufenster ein- oder ausblenden
+  es: Mostrar u ocultar el panel de vista previa
+  pt-BR: Mostrar ou ocultar o painel de visualização
+  ja: プレビューペインの表示を切り替える
+  ru: "Показать или скрыть панель предпросмотра"
+  fr: Afficher ou masquer le volet de prévisualisation
+  ko: 미리 보기 창 표시 또는 숨기기
 cmd.focus_next_region:
   en: Move to the next part of the window
   zh-TW: 移到視窗的下一個區域
@@ -2577,3 +2632,70 @@ layout.shown_done:
   ru: "«%{name}» показано"
   fr: "%{name} affiché"
   ko: "%{name}을(를) 표시했습니다"
+settings.show_edit_button:
+  en: "Show the Edit layout button"
+  zh-TW: "顯示編輯配置按鈕"
+  zh-CN: "显示编辑布局按钮"
+  de: "Schaltfläche „Layout bearbeiten“ anzeigen"
+  es: "Mostrar el botón Editar diseño"
+  pt-BR: "Mostrar o botão Editar layout"
+  ja: "レイアウト編集ボタンを表示"
+  ru: "Показывать кнопку «Редактировать макет»"
+  fr: "Afficher le bouton Modifier la disposition"
+  ko: "레이아웃 편집 버튼 표시"
+computer.tiles:
+  en: "Tiles"
+  zh-TW: "磚塊"
+  zh-CN: "平铺"
+  de: "Kacheln"
+  es: "Mosaicos"
+  pt-BR: "Blocos"
+  ja: "タイル"
+  ru: "Плитки"
+  fr: "Mosaïques"
+  ko: "타일"
+computer.open_admin:
+  en: "Open as administrator"
+  zh-TW: "以系統管理員身分開啟"
+  zh-CN: "以管理员身份打开"
+  de: "Als Administrator öffnen"
+  es: "Abrir como administrador"
+  pt-BR: "Abrir como administrador"
+  ja: "管理者として開く"
+  ru: "Открыть от имени администратора"
+  fr: "Ouvrir en tant qu’administrateur"
+  ko: "관리자 권한으로 열기"
+view.content:
+  en: "Content"
+  zh-TW: "內容"
+  zh-CN: "内容"
+  de: "Inhalt"
+  es: "Contenido"
+  pt-BR: "Conteúdo"
+  ja: "コンテンツ"
+  ru: "Содержимое"
+  fr: "Contenu"
+  ko: "내용"
+
+sidebar.expand_section:
+  en: Expand section
+  ru: Развернуть раздел
+  de: Abschnitt erweitern
+  es: Expandir sección
+  fr: Développer la section
+  pt-BR: Expandir seção
+  ja: セクションを展開
+  ko: 섹션 펼치기
+  zh-CN: 展开分区
+  zh-TW: 展開區段
+sidebar.collapse_section:
+  en: Collapse section
+  ru: Свернуть раздел
+  de: Abschnitt einklappen
+  es: Contraer sección
+  fr: Réduire la section
+  pt-BR: Recolher seção
+  ja: セクションを折りたたむ
+  ko: 섹션 접기
+  zh-CN: 折叠分区
+  zh-TW: 收合區段

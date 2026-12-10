@@ -57,6 +57,7 @@ use arke_ui::{
 mod api;
 mod api_host;
 mod app_windows;
+mod archive_browser;
 mod archive_password;
 mod assets;
 mod bench;
@@ -186,6 +187,21 @@ pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
     let args = text_args();
     #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some(platform::admin_listing::ARG) {
+        let path = std::env::args_os().nth(4).map(std::path::PathBuf::from);
+        let owner = args.get(2).and_then(|v| v.parse().ok());
+        let request = args.get(3).and_then(|v| v.parse().ok());
+        return match (owner, request, path) {
+            (Some(owner), Some(request), Some(path))
+                if platform::admin_listing::serve(owner, request, &path).is_ok() =>
+            {
+                std::process::ExitCode::SUCCESS
+            }
+            _ => std::process::ExitCode::FAILURE,
+        };
+    }
+
+    #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(INDEXD_ARG) {
         return arke_indexd::cli::run(args[2..].to_vec(), Some(INDEXD_ARG));
     }
@@ -261,6 +277,12 @@ pub fn run() -> std::process::ExitCode {
     }
     if args.bench == Some(BenchArg::List) {
         return bench_list::run(args.path.as_deref(), args.bench_out.as_deref());
+    }
+    if !args.admin_folder
+        && args.bench.is_none()
+        && let Some(location) = args.path.as_deref().and_then(archive_browser::shell_target)
+    {
+        args.path = Some(location);
     }
     app_main(args);
     std::process::ExitCode::SUCCESS
@@ -343,7 +365,10 @@ fn app_main(mut args: Args) {
     // opens a window or takes over residency, which the new copy does instead. Not when COM started
     // this copy (`-Embedding`): COM waits for this process to register its class, so a copy
     // started elsewhere would leave the caller waiting.
-    if !args.embedding && platform::sys::restart_unguarded(settings::redirection_guard_by_policy) {
+    if !args.admin_folder
+        && !args.embedding
+        && platform::sys::restart_unguarded(settings::redirection_guard_by_policy)
+    {
         crashlog::flush(Duration::from_millis(200));
         return;
     }
@@ -363,13 +388,16 @@ fn app_main(mut args: Args) {
         platform::sys::elevation_plan()
     };
     let elevated = admin != platform::sys::ElevationPlan::Normal;
-    let relaunch_tried = elevated && !instance::resident_exists();
+    let admin_folder = args.admin_folder;
+    let relaunch_tried = elevated && !admin_folder && !instance::resident_exists();
     if relaunch_tried && platform::sys::start_unelevated(admin) {
         crashlog::flush(Duration::from_millis(200));
         return;
     }
-    let linger = shell_window(&args);
-    let listener = if args.background || args.embedding {
+    let linger = (!admin_folder).then(|| shell_window(&args)).flatten();
+    let listener = if admin_folder {
+        None
+    } else if args.background || args.embedding {
         // Background launch: if a resident process exists we're not needed; otherwise become
         // resident without a window. Started by COM, the folders come through the class.
         // Elevated, there is nothing to do (see above).
@@ -464,18 +492,21 @@ fn app_main(mut args: Args) {
         // Settings load in the background; benchmarks neither read nor write, so test folders don't
         // land in Recent.
         let store = settings::SettingsStore::init(
-            if bench.is_some() {
+            if bench.is_some() || admin_folder {
                 None
             } else {
                 settings::default_path()
             },
             cx,
         );
+        if admin_folder {
+            settings::load_admin_appearance(&store, cx);
+        }
         // Keys, with the shortcuts changed in Settings
         commands::init(&store, cx);
         // Per-folder views, next to the settings file; benchmarks keep them in memory only
         folder_views::FolderViewStore::init(
-            if bench.is_some() {
+            if bench.is_some() || admin_folder {
                 None
             } else {
                 folder_views::default_path()
@@ -484,7 +515,7 @@ fn app_main(mut args: Args) {
         );
         // What the user opens, for ranking "This PC" results; benchmarks keep it in memory only
         search_history::SearchHistory::init(
-            if bench.is_some() {
+            if bench.is_some() || admin_folder {
                 None
             } else {
                 search_history::default_path()
@@ -493,7 +524,7 @@ fn app_main(mut args: Args) {
         );
         // Saved workspaces, next to the settings file too
         saved_workspaces::WorkspaceStore::init(
-            if bench.is_some() {
+            if bench.is_some() || admin_folder {
                 None
             } else {
                 saved_workspaces::default_path()
@@ -502,7 +533,7 @@ fn app_main(mut args: Args) {
         );
         // The shelf, next to the settings file; benchmarks keep it in memory only
         shelf::ShelfStore::init(
-            if bench.is_some() {
+            if bench.is_some() || admin_folder {
                 None
             } else {
                 shelf::default_path()
@@ -524,8 +555,8 @@ fn app_main(mut args: Args) {
             remotes,
         };
         // The integration API (`api.rs`): `WM_COPYDATA` to any window, and the resident pipe.
-        let api_queue = start_api(cx, &services);
-        if bench.is_none() {
+        let api_queue = (!admin_folder).then(|| start_api(cx, &services));
+        if bench.is_none() && !admin_folder {
             follow_drive_removals(cx, Arc::clone(&services.remotes));
         }
         if resident && bench.is_none() {
@@ -535,7 +566,7 @@ fn app_main(mut args: Args) {
             follow_win_e_hook(&store, &services, cx);
         }
         // The key that brings Arke forward from any program (#293); none is set by default.
-        if bench.is_none() {
+        if bench.is_none() && !admin_folder {
             let services = services.clone();
             global_hotkey::follow(
                 &store,
@@ -546,16 +577,16 @@ fn app_main(mut args: Args) {
         }
         // The shell registration follows the setting in every process that is running, resident
         // or not; only the resident Arke decides whether the folder verbs call it.
-        if bench.is_none() {
+        if bench.is_none() && !admin_folder {
             platform::takeover::follow_registration(&store, resident, cx);
         }
-        if bench.is_none() {
+        if bench.is_none() && !admin_folder {
             follow_jump_list(&store, cx);
             follow_start_menu_setting(&store, &services, cx);
             follow_pin_identity(&store, &services, cx);
         }
         // Global search: index only when enabled; not during benchmarks.
-        if bench.is_none() {
+        if bench.is_none() && !admin_folder {
             global_search::GlobalSearch::init(
                 Arc::clone(&services.fs),
                 Arc::clone(&services.shell),
@@ -569,7 +600,7 @@ fn app_main(mut args: Args) {
         // notification area for days). `auto_check` skips a tick that comes too soon after a check.
         // A download that is waiting (from before Windows restarted) waits again; with
         // automatic updates on it goes in when Arke quits (`update_quiet.rs`).
-        if bench.is_none() {
+        if bench.is_none() && !admin_folder {
             let (pending_tx, pending_rx) = flume::bounded(1);
             explorer::spawn_thread("update-cleanup", move || {
                 let _ = pending_tx.send(update::clean_up_old());
@@ -616,7 +647,7 @@ fn app_main(mut args: Args) {
         if let Some(text) = start_search.filter(|_| first_window_opened) {
             search_computer(cx, text);
         }
-        if let Some(listener) = listener {
+        if let (Some(listener), Some(api_queue)) = (listener, api_queue) {
             start_resident_service(cx, listener, services, api_queue);
             resident::watch(cx);
             if background {

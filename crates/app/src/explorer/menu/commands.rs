@@ -89,7 +89,11 @@ impl Explorer {
             }
             C::Open => self.open_targets(&targets, cx),
             C::OpenInNewTab => {
-                if let Some((path, true)) = targets.first().cloned() {
+                if let Some(path) = targets
+                    .first()
+                    .cloned()
+                    .and_then(|(path, dir)| crate::archive_browser::folder_target(path, dir))
+                {
                     cx.emit(ExplorerEvent::OpenInNewTab {
                         path,
                         activate: true,
@@ -97,7 +101,11 @@ impl Explorer {
                 }
             }
             C::OpenInSplit => {
-                if let Some((path, true)) = targets.first().cloned() {
+                if let Some(path) = targets
+                    .first()
+                    .cloned()
+                    .and_then(|(path, dir)| crate::archive_browser::folder_target(path, dir))
+                {
                     cx.emit(ExplorerEvent::OpenInSplit { path });
                 }
             }
@@ -142,8 +150,8 @@ impl Explorer {
             C::Undo => self.undo_file_op(&crate::explorer::UndoFileOp, window, cx),
             C::Redo => self.redo_file_op(&crate::explorer::RedoFileOp, window, cx),
             C::Refresh => self.refresh(&Refresh, window, cx),
+            C::ViewPreset(layout) => self.pick_layout(layout, window, cx),
             C::ViewDetails => self.view_details(&ViewDetails, window, cx),
-            C::ViewIcons => self.show_icons(cx),
             C::ViewColumns => self.view_columns(&crate::explorer::ViewColumns, window, cx),
             C::ViewPhotos => self.view_photos(&crate::explorer::ViewPhotos, window, cx),
             C::SortBy(column) => self.pick_sort_column(column, cx),
@@ -181,7 +189,11 @@ impl Explorer {
             C::MoveToNewFolder => self.move_into_new_folder(cx),
             C::CopyToPeer | C::MoveToPeer => self.transfer_to_peer(command == C::MoveToPeer, cx),
             C::OpenInNewWindow => {
-                if let Some((path, true)) = targets.first().cloned() {
+                if let Some(path) = targets
+                    .first()
+                    .cloned()
+                    .and_then(|(path, dir)| crate::archive_browser::folder_target(path, dir))
+                {
                     crate::instance::open_new_window(Some(path));
                 }
             }
@@ -336,7 +348,7 @@ impl Explorer {
 
     fn open_targets(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
         if let [(path, true)] = targets {
-            self.navigate(path.clone(), arke_core::NavKind::New, cx);
+            self.open_requested_folder(path.clone(), cx);
             return;
         }
         // Multiple selection: open all files at once (#747). Only one folder could be entered,

@@ -35,6 +35,7 @@ use crate::text_input::TextInput;
 use crate::theme;
 
 use favorites::FavoriteRename;
+use std::cell::Cell;
 use tree::Tree;
 
 #[cfg(test)]
@@ -52,10 +53,10 @@ mod tabs;
 mod tiles;
 mod tree;
 
-pub(super) use favorites::favorite_tiles;
-pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
+pub(super) use favorites::{all_favorite_folders, favorite_tiles};
+pub(super) use layout::SectionRuns;
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
-pub(super) use sections::{section_hidden, section_menu};
+pub(super) use sections::{fold_row, section_hidden, section_menu};
 pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
 pub(super) use tree::place_default_name;
@@ -122,8 +123,10 @@ pub(super) enum SidebarAction {
     /// The tabs go to the sidebar, from a tab's menu with the tabs in the title bar (the strip's
     /// own row has a button for it).
     TabsToSide,
+    TabsToTop,
     /// Windows "Map network drive" dialog.
     MapDrive,
+    ToggleSection(crate::settings::SidebarSection),
     /// Windows "Disconnect network drive" dialog.
     DisconnectDrive(PathBuf),
     /// Eject a removable drive.
@@ -222,8 +225,12 @@ pub(crate) struct DraggedPin {
     reason = "each page flag mirrors one page the window can show; the sidebar compares them, not a state machine"
 )]
 pub(super) struct SidebarProps {
+    /// Space the workspace currently reserves to the left of the file list.
+    reserved_width: Pixels,
     /// Home is showing: a place being renamed is renamed there, not in the sidebar.
     pub(super) home_open: bool,
+    pub(super) computer_open: bool,
+    pub(super) favorites_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
     pub(super) recycle_open: bool,
     /// Settings is showing in the active tab: its button is marked, and clicking it closes it.
@@ -248,6 +255,8 @@ impl SidebarProps {
     pub(super) const fn page_shown(&self) -> bool {
         self.home_open
             || self.settings_open
+            || self.computer_open
+            || self.favorites_open
             || self.recycle_open
             || self.whats_new_open
             || self.welcome_open
@@ -379,9 +388,9 @@ pub(crate) struct Sidebar {
     pub(super) favorite_drag: super::tabdrag::FavoriteDrag,
     /// The shelf's items are shown in the sidebar.
     pub(super) shelf_open: bool,
-    /// Ctrl+B or the button just expanded the sidebar: it slides out from the column of icons
-    /// (see `Sidebar::render_full_sidebar`).
-    pub(super) expand_cue: crate::motion::Cue,
+    panel_motion: crate::motion::PanelMotion,
+    hover_overlay: bool,
+    pub(super) label_opacity: Cell<f32>,
     /// The lists that scroll on their own: places (pins, This PC, Network) and tabs, in the full
     /// sidebar and in the column of icons.
     pub(super) places_scroll: gpui::ScrollHandle,
@@ -398,10 +407,7 @@ pub(crate) struct Sidebar {
     /// active one, once each time it changes or the list changes height).
     pub(super) tabs_bar: crate::scrollbar::ScrollbarDrag,
     pub(super) tabs_revealed: std::cell::Cell<Option<(usize, gpui::Pixels)>>,
-    pub(super) rail_places_scroll: gpui::ScrollHandle,
-    pub(super) rail_tabs_scroll: gpui::ScrollHandle,
     /// The column of icons' buttons for the sections arranged below the tabs.
-    pub(super) rail_below_scroll: gpui::ScrollHandle,
     /// The mapped drive or network place being renamed in place.
     pub(super) place_rename: Option<super::place_rename::PlaceRename>,
     /// The favorite being renamed in place (#259).
@@ -483,7 +489,9 @@ impl Sidebar {
             places_divider: None,
             favorite_drag: super::tabdrag::FavoriteDrag::default(),
             shelf_open: false,
-            expand_cue: crate::motion::Cue::default(),
+            panel_motion: crate::motion::PanelMotion::default(),
+            hover_overlay: false,
+            label_opacity: Cell::new(1.),
             places_scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             places_bar: crate::scrollbar::ScrollbarDrag::default(),
@@ -492,9 +500,6 @@ impl Sidebar {
             placed_below: std::cell::Cell::new((false, false)),
             tabs_bar: crate::scrollbar::ScrollbarDrag::default(),
             tabs_revealed: std::cell::Cell::new(None),
-            rail_places_scroll: ScrollHandle::new(),
-            rail_tabs_scroll: ScrollHandle::new(),
-            rail_below_scroll: ScrollHandle::new(),
             place_rename: None,
             favorite_rename: None,
             tab_rename: None,
@@ -702,11 +707,6 @@ impl Sidebar {
         self.section_cue.1.set_playing_for_test(playing);
     }
 
-    /// Changes each time expanding the sidebar plays its slide.
-    pub(crate) const fn expand_serial(&self) -> u64 {
-        self.expand_cue.serial()
-    }
-
     /// Where the active tab's highlight is travelling from, while it travels (#605).
     pub(crate) fn tab_glide(&self) -> Option<Bounds<Pixels>> {
         self.tabs_glide.moving_from()
@@ -767,6 +767,12 @@ pub(super) fn display_name(path: &Path) -> String {
 pub(super) fn location_name(loc: &arke_core::Location) -> String {
     match loc {
         arke_core::Location::Folder(path) => display_name(path),
+        arke_core::Location::Page(arke_core::NavPage::ThisPc) => {
+            rust_i18n::t!("sidebar.this_pc").into_owned()
+        }
+        arke_core::Location::Page(arke_core::NavPage::Favorites) => {
+            rust_i18n::t!("sidebar.favorites").into_owned()
+        }
         arke_core::Location::Page(arke_core::NavPage::Home) => {
             rust_i18n::t!("home.title").into_owned()
         }
@@ -938,7 +944,10 @@ impl Workspace {
             layout: Rc::clone(&self.tab_layout),
         };
         SidebarProps {
-            home_open: self.home_open(),
+            reserved_width: self.sidebar_drawn_width,
+            home_open: self.home_open() && !self.computer_open() && !self.favorites_open(),
+            computer_open: self.computer_open(),
+            favorites_open: self.favorites_open(),
             recycle_open: self.recycle_open(),
             settings_open: self.settings_open(),
             whats_new_open: self.whats_new_open(),
@@ -968,43 +977,30 @@ impl Sidebar {
             .map(Path::to_path_buf)
     }
 
-    /// The sidebar's bottom row, Settings.
-    pub(super) fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .relative()
-            .flex_none()
+    /// Only the changing rows fade. The mark and Settings keep their own layout and opacity.
+    fn panel_contents(&self, width: Pixels, progress: f32, cx: &mut Context<Self>) -> Div {
+        self.label_opacity.set(progress);
+        let rows = div()
+            .w(width)
+            .min_w_0()
+            .h_full()
             .flex()
             .flex_col()
-            .child(self.render_settings_button(cx))
-            .into_any_element()
-    }
-
-    /// The full sidebar in its column. Just expanded, it slides out from behind where the column of
-    /// icons was (its right edge starting at the column's) while it fades in; it is in place and
-    /// takes clicks from the first frame.
-    fn render_full_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .children(self.render_brand_row(cx))
-            // Above the places while it is the first section (R-10); among them otherwise.
             .children(
                 Self::home_sticky(cx)
                     .then(|| self.render_home_button(false, cx))
                     .flatten(),
             )
-            .child(self.render_places_and_tabs(cx))
-            .child(self.render_sidebar_footer(cx));
-        self.expand_cue.slide(
-            body,
-            window,
-            crate::motion::ease_out_soft,
-            -Workspace::drawer_travel(),
-            0.,
-        )
+            .child(self.render_places_and_tabs(cx));
+        div()
+            .w(width)
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .children(self.render_brand_row(progress, cx))
+            .child(div().flex_1().min_h_0().overflow_hidden().child(rows))
+            .child(self.render_settings_button(progress, cx))
     }
 }
 
@@ -1025,18 +1021,73 @@ impl Render for Sidebar {
         }
         self.sections_flip.frame();
         let collapsed = theme::sidebar_collapsed();
-        // The column takes its new width at once (see `Workspace::slide_sidebar`): only the full
-        // sidebar slides, so the panes are laid out once, at their new size.
-        let column = div()
-            .size_full()
+        if !collapsed {
+            self.peek.reset();
+        }
+        let open = self.peek.is_open();
+        let visual = self.panel_motion.fraction(!collapsed || open, window, cx);
+        let rail = theme::rail_w();
+        let full = theme::sidebar_full_width();
+        let reserved = self.props.reserved_width.clamp(rail, full);
+        self.hover_overlay |= open;
+        let width = if self.hover_overlay {
+            reserved.max(rail + (full - rail) * visual)
+        } else {
+            reserved
+        };
+        if !open && width <= reserved {
+            self.hover_overlay = false;
+        }
+        let progress = (width - rail) / (full - rail);
+        let overlay = width > reserved;
+        let mut surface = div()
+            .id("sidebar-surface")
             .relative()
-            .flex()
-            .flex_col()
-            .when(collapsed, |d| d.child(self.render_rail(cx)))
-            .children(self.render_peek(cx))
-            .when(!collapsed, |d| {
-                d.child(self.render_full_sidebar(window, cx))
+            .w(width)
+            .h_full()
+            .debug_selector(move || {
+                if open {
+                    "sidebar-peek".into()
+                } else if collapsed {
+                    "sidebar-rail".into()
+                } else {
+                    "sidebar-surface".into()
+                }
             });
+        if collapsed && !open {
+            surface = self.compact_sidebar_events(surface, cx);
+        }
+        // The entire floating panel shares a single themed surface. Filling only the part
+        // covering the content would leave a seam where it meets the Mica of the reserved column.
+        let surface = surface
+            .when(overlay, |d| {
+                d.bg(theme::frame_solid())
+                    .occlude()
+                    .on_mouse_move(self.on_window(|ws, e: &gpui::MouseMoveEvent, _, cx| {
+                        ws.peek_pointer_moved(e, cx);
+                    }))
+            })
+            .child(self.panel_contents(width, progress, cx));
+        let column = if overlay {
+            use crate::theme::UiFont as _;
+            div().size_full().relative().child(
+                gpui::deferred(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(width)
+                        .ui_font()
+                        .text_size(theme::fs_14())
+                        .text_color(theme::text())
+                        .child(surface),
+                )
+                .with_priority(1),
+            )
+        } else {
+            div().size_full().child(surface)
+        };
         // A transition drawn in the sidebar (rows dropping in, a tab just opened to scroll to) is
         // still playing.
         if self.frame_wanted.take() {
@@ -1058,19 +1109,44 @@ impl Workspace {
 /// wash when the frame is the paper already, #576). Background and border are drawn on this
 /// layer, text above it. The tab or folder changes at once; the highlight travels to it
 /// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
-fn here_layer() -> AnyElement {
+pub(super) fn here_layer() -> AnyElement {
+    highlight_layer(here_look())
+}
+
+fn place_layer() -> AnyElement {
+    highlight_layer(place_look())
+}
+
+fn highlight_layer(look: crate::motion::Look) -> AnyElement {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .rounded(theme::r_8())
-        .bg(theme::here_fill())
-        // The outline goes inside: a shadow outside is cut off where a tile or a row touches the
-        // edge of the scrolling sidebar (#220).
+        .rounded(look.radius)
+        .bg(look.fill)
+        // The outline goes inside so it stays visible at the edge of a scrollport.
         .border_1()
-        .border_color(theme::line())
+        .border_color(look.line.unwrap_or_else(theme::clear))
         .into_any_element()
+}
+
+/// A shared hover treatment for navigable rows. The outline doesn't affect their dimensions.
+pub(super) fn nav_hover(
+    row: gpui::Stateful<Div>,
+    group: impl Into<SharedString>,
+) -> gpui::Stateful<Div> {
+    let group = group.into();
+    let outline = div()
+        .absolute()
+        .inset_0()
+        .rounded(theme::r_8())
+        .border_1()
+        .border_color(theme::clear())
+        .group_hover(group.clone(), |s| s.border_color(theme::line()));
+    row.group(group)
+        .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+        .child(outline)
 }
 
 /// How [`here_layer`] looks, for its highlight travelling between tiles and tabs.
@@ -1079,6 +1155,14 @@ fn here_look() -> crate::motion::Look {
         fill: theme::here_fill(),
         line: Some(theme::line()),
         radius: theme::r_8(),
+    }
+}
+
+/// Favorites and tree locations share a slightly brighter background in the dark theme.
+fn place_look() -> crate::motion::Look {
+    crate::motion::Look {
+        fill: theme::sidebar_place_fill(),
+        ..here_look()
     }
 }
 
