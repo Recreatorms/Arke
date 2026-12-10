@@ -165,6 +165,11 @@ impl Explorer {
                     .update(cx, |s, cx| s.update(|st| st.recent.clear(), cx));
             }
             C::RevealInExplorer => self.reveal_in_explorer(&targets),
+            C::RevealInFolder => {
+                if let Some((path, _)) = targets.first() {
+                    self.handle_event(AppEvent::RevealPath(path.clone()), cx);
+                }
+            }
             C::KeepOnDevice | C::FreeUpSpace => {
                 let pin = match (command, self.cloud_state(&targets)) {
                     (C::FreeUpSpace, _) => crate::shell::CloudPin::Free,

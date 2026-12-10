@@ -454,6 +454,33 @@ fn right_click(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
     cx.run_until_parked();
 }
 
+#[gpui::test]
+fn a_drive_folds_and_unfolds_from_its_compact_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = window_following(cx, fs(), r"C:\work", false);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.sidebar_collapsed = true, cx));
+    });
+    refresh(cx);
+
+    for (command, open) in [
+        (t!("sidebar.expand_section"), true),
+        (t!("sidebar.collapse_section"), false),
+    ] {
+        let at = row(cx, "Local Disk (C:)");
+        right_click(cx, at);
+        let labels = ws
+            .update(cx, |ws, _| ws.menu_labels())
+            .expect("the drive menu is open");
+        let index = labels
+            .iter()
+            .position(|label| label == command.as_ref())
+            .unwrap();
+        side_menus::pick_row(cx, index);
+        assert_eq!(expanded(&ws, cx, r"C:\"), open);
+    }
+}
+
 /// Opens the menu of the sidebar's empty space, as a right click below the tabs does.
 fn open_space_menu(cx: &mut VisualTestContext) {
     refresh(cx);
@@ -674,8 +701,8 @@ fn a_drives_usage_bar_stays_inside_its_row(cx: &mut TestAppContext) {
             .debug_bounds("drive usage bar")
             .expect("the drive's usage bar is drawn");
         assert!(
-            bar.top() > row.top() && bar.bottom() <= row.bottom(),
-            "{density:?}: the bar {bar:?} is inside its row {row:?}"
+            bar.top() > row.top() && bar.bottom() <= row.bottom() - crate::theme::s_2(),
+            "{density:?}: the bar {bar:?} has bottom padding inside its row {row:?}"
         );
     }
 }

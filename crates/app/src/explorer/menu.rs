@@ -190,6 +190,7 @@ pub(crate) enum MenuCommand {
     /// Background menu "Sort by": ascending (`true`) or descending.
     SortDirection(bool),
     RevealInExplorer,
+    RevealInFolder,
     MoreOptions,
     /// Pin or unpin (the current folder if nothing is selected). Goes to the tiles if one is free,
     /// else the list below.
@@ -301,6 +302,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ViewColumns => Icon::ViewColumns,
         C::ViewPhotos => Icon::ViewPhotos,
         C::RevealInExplorer => Icon::Explorer,
+        C::RevealInFolder => Icon::Folder,
         C::TogglePin => Icon::Pin,
         C::NewTextFile | C::NewFileIn => Icon::Plus,
         C::Properties => Icon::Info,

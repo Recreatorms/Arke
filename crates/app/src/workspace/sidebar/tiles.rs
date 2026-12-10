@@ -12,7 +12,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::pin_drag::start_pin_drag;
-use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook, place_layer, place_look};
+use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{DraggedFiles, TakesDrops as _};
@@ -260,11 +260,7 @@ impl Sidebar {
             .rounded(theme::r_8())
             .cursor_pointer()
             .when(here, |d| {
-                // Drawn by the tile once its highlight has travelled here (#605).
-                let glide = &self.places_glide;
-                d.when(!glide.moving(), |d| d.child(place_layer()))
-                    .child(glide.mark(place_look()))
-                    .text_color(theme::text())
+                self.place_highlight(d).text_color(theme::text())
             })
             // No background by default (six gray tiles look heavy), only on hover. The current location gets the paper surface.
             .when(!here, |d| {

@@ -490,7 +490,7 @@ impl Sidebar {
             .cursor_pointer()
             // Shown in the active tab: marked like the current folder in the tree above.
             .relative()
-            .when(open, |d| d.child(super::place_layer()))
+            .when(open, |d| self.place_highlight(d))
             .when(!open, |d| super::nav_hover(d, "open-recycle"))
             .child(
                 svg()

@@ -1010,6 +1010,13 @@ pub(super) static ROWS: &[Row] = &[
         !s.hide_sidebar_toggle
     ))),
     Row::new(
+        (P::SidebarHome, G::Sidebar, 3),
+        "sidebar-width-locked",
+        "settings.sidebar_width_locked",
+        tabs_sidebar::sidebar_width_locked,
+    )
+    .holds(on_off!(sidebar_width_locked)),
+    Row::new(
         (P::SidebarHome, G::Sidebar, 5),
         "show-home-page",
         "settings.show_home_page",

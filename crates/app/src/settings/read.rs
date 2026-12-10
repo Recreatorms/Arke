@@ -101,7 +101,8 @@ settings! {
         search_skipped_drives search_excluded net_places net_places_removed remote_places
         insecure_http place_names favorite_names sidebar_collapsed hide_sidebar_toggle sidebar_peek
         sidebar_peek_delay_ms sidebar_follow hide_profile_in_this_pc computer_view
-        layout_tip_seen font background_image background_opacity ui_scale sidebar_width settings_nav_width
+        layout_tip_seen font background_image background_opacity ui_scale sidebar_width
+        sidebar_width_locked settings_nav_width
         sidebar_split show_hidden show_extensions show_thumbnails network_thumbnails
         sort_descending default_icon_size remember_folder_views keep_running open_folders_in_arke
         win_e_opens_arke single_window swipe_nav fast_recycle fast_copy confirm_recycle

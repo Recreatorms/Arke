@@ -1026,6 +1026,8 @@ pub(crate) struct Settings {
     pub(crate) ui_scale: u32,
     /// Dragged sidebar width at 100% scale; 0 is the default width.
     pub(crate) sidebar_width: f32,
+    /// Locks the divider and disables opening the collapsed sidebar on hover.
+    pub(crate) sidebar_width_locked: bool,
     /// User width of the Settings category list at 100% scale, or automatic.
     #[expect(
         clippy::struct_field_names,
@@ -1314,6 +1316,7 @@ impl Default for Settings {
             background_opacity: 20,
             ui_scale: 100,
             sidebar_width: 0.,
+            sidebar_width_locked: false,
             settings_nav_width: None,
             sidebar_split: 0.,
             show_hidden: false,

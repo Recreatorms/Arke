@@ -124,32 +124,13 @@ impl Sidebar {
             .items_center()
             .rounded(theme::r_8())
             .cursor_pointer()
-            .when(selected, |d| {
-                d.child(super::here_layer())
-            })
+            .when(selected, |d| self.place_highlight(d))
             .when(!selected, |d| super::nav_hover(d, id))
-            // The chevron follows the title, so the heading's buttons keep the right edge and
-            // line up across sections whether or not the chevron shows.
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .items_center()
-                    .child(section_label(id, section_icon(section), title, self.label_opacity.get()))
-                    .when(!compact, |d| d.child(
-                        div().id((id, 0usize)).debug_selector(move || format!("{id}-fold"))
-                            .when(page.is_some(), |d| d.on_click(cx.listener(move |s, _: &ClickEvent, _, cx| { cx.stop_propagation(); s.toggle_section(section, cx); })))
-                            .h(theme::h_row_side())
-                            .ml(-theme::s_4())
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .when(!collapsed, |d| {
-                                d.opacity(0.).group_hover(id, |s| s.opacity(1.))
-                            })
-                            .child(glyph),
-                    )),
+                    .child(section_label(id, section_icon(section), title, self.label_opacity.get())),
             )
             .when(!buttons.is_empty() && self.label_opacity.get() > 0.5, |d| {
                 d.child(
@@ -161,6 +142,25 @@ impl Sidebar {
                         .children(buttons),
                 )
             })
+            .when(!compact, |d| d.child(
+                div()
+                    .id((id, 0usize))
+                    .debug_selector(move || format!("{id}-fold"))
+                    .mr(self.row_padding())
+                    .size(theme::s_20())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::r_4())
+                    .when(!collapsed, |d| d.opacity(0.).group_hover(id, |s| s.opacity(1.)))
+                    .hover(|s| s.bg(theme::wash_strong()))
+                    .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        s.toggle_section(section, cx);
+                    }))
+                    .child(glyph),
+            ))
             .when_some(page, |d, page| d.on_mouse_down(MouseButton::Middle,
                 self.on_window(move |ws, e: &MouseDownEvent, window, cx| {
                     ws.open_page_in_background(page, e.modifiers.control, window, cx);

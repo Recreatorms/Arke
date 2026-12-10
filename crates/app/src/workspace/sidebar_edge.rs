@@ -48,7 +48,12 @@ impl Workspace {
     /// Drag handle on the full sidebar's right edge (not drawn for the collapsed rail or while it
     /// peeks).
     pub(super) fn render_sidebar_edge(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if theme::sidebar_collapsed() {
+        if theme::sidebar_collapsed()
+            || SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .sidebar_width_locked
+        {
             return None;
         }
         let hit = div()

@@ -2525,6 +2525,15 @@ fn the_collapsed_sidebar_opens_while_the_pointer_rests_on_it(cx: &mut TestAppCon
     assert!(!peek(cx));
     assert!(cx.debug_bounds("sidebar-peek").is_none());
 
+    // Locking the width also blocks hover expansion without clearing the hover preference.
+    change(cx, |st| st.sidebar_width_locked = true);
+    cx.simulate_mouse_move(rail, None, none);
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    cx.run_until_parked();
+    assert!(!peek(cx));
+    assert!(settings(cx).sidebar_peek);
+    change(cx, |st| st.sidebar_width_locked = false);
+
     // Off: resting does nothing.
     change(cx, |st| st.sidebar_peek = false);
     cx.simulate_mouse_move(rail, None, none);

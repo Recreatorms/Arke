@@ -48,6 +48,12 @@ impl Peek {
         self.held = false;
     }
 
+    pub(super) fn reset_unless_held(&mut self) {
+        if !self.held {
+            self.reset();
+        }
+    }
+
     /// A hover change: a pending open or close from before it drops. Returns the change's
     /// ticket, which a pending open or close checks with [`Self::is_current`].
     const fn bump(&mut self) -> u64 {
@@ -238,7 +244,11 @@ impl Workspace {
     fn rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         let ticket = self.sidebar.update(cx, |s, _| s.peek.bump());
         let settings = &SettingsStore::global(cx).read(cx).settings;
-        if !hovered || self.sidebar.read(cx).peek.open || !settings.sidebar_peek {
+        if !hovered
+            || self.sidebar.read(cx).peek.open
+            || !settings.sidebar_peek
+            || settings.sidebar_width_locked
+        {
             return;
         }
         let delay = settings.sidebar_peek_delay_ms.min(SIDEBAR_PEEK_MAX_MS);
@@ -251,6 +261,7 @@ impl Workspace {
                 if this.sidebar.read(cx).peek.is_current(ticket)
                     && settings.sidebar_collapsed
                     && settings.sidebar_peek
+                    && !settings.sidebar_width_locked
                 {
                     this.sidebar.update(cx, |s, cx| {
                         s.peek.open = true;

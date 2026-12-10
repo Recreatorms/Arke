@@ -891,12 +891,14 @@ impl Explorer {
                 true,
             )
         });
-        entries.extend([
-            item(
-                lab("reveal", t!("menu.reveal_in_explorer")),
+        if !self.search.mode || !single {
+            entries.push(item(
+                lab("reveal", t!("menu.reveal_in_folder")),
                 None,
-                C::RevealInExplorer,
-            ),
+                C::RevealInFolder,
+            ));
+        }
+        entries.extend([
             item(
                 lab("props", t!("menu.properties")),
                 Some("Alt+Enter"),
@@ -1143,7 +1145,7 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             C::CopyPath => Some("copy_path"),
             C::CopyRelativePath => Some("relative_path"),
             C::SearchInFolder => Some("search_folder"),
-            C::RevealInExplorer => Some("reveal"),
+            C::RevealInExplorer | C::RevealInFolder => Some("reveal"),
             C::Properties => Some("properties"),
             C::SetBackground => Some("set_background"),
             C::ImportSettings => Some("import_settings"),

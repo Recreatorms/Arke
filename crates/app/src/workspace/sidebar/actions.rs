@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::{Context, Entity, Window};
 use rust_i18n::t;
 
-use super::{Sidebar, SidebarAction, SidebarEvent};
+use super::{Sidebar, SidebarAction, SidebarEvent, SidebarRow};
 use crate::explorer::Explorer;
 use crate::settings::{SettingsStore, SidebarSection};
 use crate::shell::PlaceKind;
@@ -42,16 +42,46 @@ impl Workspace {
                 path,
                 depth,
                 favorite,
+                fold,
                 position,
             } => {
-                let menu = if *favorite && *depth == 0 {
-                    self.favorite_menu(path, cx)
-                } else {
-                    self.tree_menu(path, *depth, cx)
-                };
+                let menu = self.sidebar_tree_menu(path, *depth, *favorite, *fold, cx);
                 self.open_sidebar_menu(*position, menu, cx);
             }
         }
+    }
+
+    pub(super) fn sidebar_tree_menu(
+        &self,
+        path: &Path,
+        depth: usize,
+        favorite: bool,
+        fold: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> Vec<SidebarRow> {
+        let mut menu = if favorite && depth == 0 {
+            self.favorite_menu(path, cx)
+        } else {
+            self.tree_menu(path, depth, cx)
+        };
+        if let Some(expanded) = fold {
+            let label = if expanded {
+                t!("sidebar.collapse_section")
+            } else {
+                t!("sidebar.expand_section")
+            };
+            menu.insert(
+                0,
+                (
+                    label.into_owned().into(),
+                    SidebarAction::ToggleTreeFolder {
+                        path: path.to_path_buf(),
+                        favorite,
+                    },
+                ),
+            );
+        }
+        menu
     }
 
     /// Removes a saved remote location, and its saved password unless another saved location
@@ -117,6 +147,9 @@ impl Workspace {
                 }
             }
             SidebarAction::SetSidebarPeek(on) => Self::set_sidebar_peek(on, cx),
+            SidebarAction::ToggleTreeFolder { path, favorite } => {
+                self.toggle_expand(path, favorite, cx);
+            }
             SidebarAction::Layout(layout) => self.run_layout_action(layout, window, cx),
             SidebarAction::ToggleFollow(on) => self.set_follow(!on, cx),
             SidebarAction::OpenFile(path) => {
