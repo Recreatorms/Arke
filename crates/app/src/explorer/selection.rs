@@ -716,6 +716,11 @@ impl Explorer {
             );
             return;
         }
+        self.open_file_with_system(path);
+    }
+
+    /// Explicit shell opens bypass archive navigation but keep the association loop guard.
+    pub(super) fn open_file_with_system(&self, path: PathBuf) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         let shortcut = path

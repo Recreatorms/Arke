@@ -372,12 +372,17 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
         "{labels:?}"
     );
     assert!(
-        !labels.contains(&t!("menu.open_new_window").into_owned()),
-        "files should not offer \"Open in new window\""
+        labels.contains(&t!("menu.open_new_window").into_owned()),
+        "archives can open in another Arke window"
     );
     // The menu has focus: Esc closes it.
     cx.simulate_keystrokes("escape");
     assert!(menu_labels(&view, cx).is_none());
+
+    right_click(&view, cx, Some(1));
+    let file_menu = menu_labels(&view, cx).expect("regular file menu");
+    assert!(!file_menu.contains(&t!("menu.open_new_window").into_owned()));
+    cx.simulate_keystrokes("escape");
 
     // Right-click inside a multi-selection keeps it.
     cx.simulate_keystrokes("home down shift-down");
