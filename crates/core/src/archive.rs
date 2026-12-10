@@ -19,6 +19,7 @@
 //! ANSI code page on Windows), so names in old non-UTF-8 zips stay readable.
 
 use rust_i18n::t;
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -508,8 +509,8 @@ pub struct ExtractSummary {
 /// Windows filename sanitization, and includes the descendants of selected folders.
 pub struct ArchiveSelection {
     directory: String,
-    files: std::collections::HashSet<String>,
-    folders: std::collections::HashSet<String>,
+    files: HashSet<String>,
+    folders: HashSet<String>,
 }
 
 impl ArchiveSelection {
@@ -517,8 +518,8 @@ impl ArchiveSelection {
     pub fn new(directory: String, members: impl IntoIterator<Item = (String, bool)>) -> Self {
         let mut selection = Self {
             directory,
-            files: Default::default(),
-            folders: Default::default(),
+            files: HashSet::new(),
+            folders: HashSet::new(),
         };
         for (name, is_directory) in members {
             if is_directory {
@@ -1413,6 +1414,9 @@ struct Places<'a> {
     plain: std::cell::RefCell<Option<PathBuf>>,
 }
 
+/// Destination of a selected archive member. An unsafe name has no destination.
+struct SelectedPath(Option<PathBuf>);
+
 impl<'a> Places<'a> {
     fn new(dest: &'a Path) -> Self {
         let there = fs::read_dir(dest).map_or_default(|items| {
@@ -1433,19 +1437,16 @@ impl<'a> Places<'a> {
         safe_relative_path(raw, decode_legacy).filter(|rel| self.clear(rel))
     }
 
-    // Outer None is an unrelated member. Inner None is a selected but unsafe path.
-    fn member(
-        &self,
-        raw: &[u8],
-        is_dir: bool,
-        opts: &ExtractOptions<'_>,
-    ) -> Option<Option<PathBuf>> {
+    // Count unsafe names only when the member is part of the selection.
+    fn member(&self, raw: &[u8], is_dir: bool, opts: &ExtractOptions<'_>) -> Option<SelectedPath> {
         match opts.selection {
-            None => Some(self.relative(raw, opts.decode_legacy)),
+            None => Some(SelectedPath(self.relative(raw, opts.decode_legacy))),
             Some(selection) => {
                 let name = display_name(raw, opts.decode_legacy);
                 let name = selection.relative_name(&name, is_dir)?;
-                Some(self.relative(name.as_bytes(), opts.decode_legacy))
+                Some(SelectedPath(
+                    self.relative(name.as_bytes(), opts.decode_legacy),
+                ))
             }
         }
     }
@@ -1662,6 +1663,49 @@ impl ZipOutcome {
     }
 }
 
+/// Checks that selected members occupy distinct spans before expanding any of them.
+/// Returns false if the user cancelled the scan.
+fn check_zip_spans<R: Read + io::Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    entries: &[ZipEntryInfo],
+    source_index: impl Fn(usize) -> usize,
+    opts: &ExtractOptions<'_>,
+) -> Result<bool, ArchiveError> {
+    if entries.len() < 2 {
+        return Ok(true);
+    }
+    let mut spans = Vec::with_capacity(entries.len());
+    for (i, info) in entries.iter().enumerate() {
+        if cancelled(opts) {
+            return Ok(false);
+        }
+        if info.dir || info.rel.is_none() {
+            continue;
+        }
+        let raw = zip
+            .by_index_raw(source_index(i))
+            .map_err(|source| ArchiveError::CorruptZip { source })?;
+        if raw.compressed_size() == 0 {
+            continue;
+        }
+        let end = raw
+            .data_start()
+            .and_then(|start| start.checked_add(raw.compressed_size()))
+            .ok_or(ArchiveError::ArchiveLimit)?;
+        spans.push((raw.header_start(), end));
+    }
+    // A shared compressed payload would otherwise be expanded once per alias.
+    spans.sort_unstable();
+    if spans.windows(2).any(|p| p[0].1 > p[1].0)
+        || spans
+            .last()
+            .is_some_and(|p| p.1 > zip.central_directory_start())
+    {
+        return Err(ArchiveError::ArchiveLimit);
+    }
+    Ok(true)
+}
+
 fn extract_zip(
     source: impl Read + io::Seek,
     reopen: Option<&split::Reopen<'_>>,
@@ -1689,7 +1733,7 @@ fn extract_zip(
         let entry = zip
             .by_index_data(i)
             .map_err(|source| ArchiveError::CorruptZip { source })?;
-        let Some(rel) = places.member(entry.name_raw(), entry.is_dir(), opts) else {
+        let Some(SelectedPath(rel)) = places.member(entry.name_raw(), entry.is_dir(), opts) else {
             continue;
         };
         if let Some(path) = &rel {
@@ -1723,39 +1767,11 @@ fn extract_zip(
         }
     }
     let source_index = |i: usize| selected_indices.get(i).copied().unwrap_or(i);
-    if entries.len() > 1 {
-        let mut spans = Vec::with_capacity(entries.len());
-        for (i, info) in entries.iter().enumerate() {
-            if cancelled(opts) {
-                return Ok(ExtractSummary {
-                    cancelled: true,
-                    ..Default::default()
-                });
-            }
-            if info.dir || info.rel.is_none() {
-                continue;
-            }
-            let raw = zip
-                .by_index_raw(source_index(i))
-                .map_err(|source| ArchiveError::CorruptZip { source })?;
-            if raw.compressed_size() == 0 {
-                continue;
-            }
-            let end = raw
-                .data_start()
-                .and_then(|start| start.checked_add(raw.compressed_size()))
-                .ok_or(ArchiveError::ArchiveLimit)?;
-            spans.push((raw.header_start(), end));
-        }
-        // A shared compressed payload would otherwise be expanded once per alias.
-        spans.sort_unstable();
-        if spans.windows(2).any(|p| p[0].1 > p[1].0)
-            || spans
-                .last()
-                .is_some_and(|p| p.1 > zip.central_directory_start())
-        {
-            return Err(ArchiveError::ArchiveLimit);
-        }
+    if !check_zip_spans(&mut zip, &entries, source_index, opts)? {
+        return Ok(ExtractSummary {
+            cancelled: true,
+            ..Default::default()
+        });
     }
     // A password-protected entry: ask for the password instead of calling the archive damaged
     // (#282), and check it against every such entry (each has its own check value, read without
@@ -1914,7 +1930,7 @@ fn extract_tar_with_counter(
             return Ok(summary);
         }
         let mut entry = entry.map_err(|source| ArchiveError::CorruptTar { source })?;
-        let Some(rel) = places.member(
+        let Some(SelectedPath(rel)) = places.member(
             &entry.path_bytes(),
             entry.header().entry_type().is_dir(),
             opts,

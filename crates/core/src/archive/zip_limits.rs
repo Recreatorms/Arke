@@ -14,44 +14,52 @@ pub(super) fn check_directory(count: u64, bytes: u64) -> Result<(), ArchiveError
     Ok(())
 }
 
+fn field<const N: usize>(record: &[u8], offset: usize) -> Result<[u8; N], ArchiveError> {
+    record
+        .get(offset..)
+        .and_then(|bytes| bytes.first_chunk())
+        .copied()
+        .ok_or(ArchiveError::ArchiveLimit)
+}
+
 fn check_end(reader: &mut (impl Read + Seek)) -> Result<u64, ArchiveError> {
     let bad = |error: std::io::Error| ArchiveError::NotZip {
         source: zip::result::ZipError::Io(error),
     };
     let size = reader.seek(SeekFrom::End(0)).map_err(bad)?;
-    let len = size.min(65535 + 22 + 20) as usize;
-    reader.seek(SeekFrom::End(-(len as i64))).map_err(bad)?;
-    let mut tail = vec![0; len];
+    let len = size.min(65535 + 22 + 20);
+    let tail_start = size - len;
+    reader.seek(SeekFrom::Start(tail_start)).map_err(bad)?;
+    let mut tail = vec![0; len as usize];
     reader.read_exact(&mut tail).map_err(bad)?;
     for (i, end) in tail.windows(22).enumerate() {
         if &end[..4] != b"PK\x05\x06" {
             continue;
         }
-        let count = u16::from_le_bytes(end[10..12].try_into().unwrap());
-        let bytes = u32::from_le_bytes(end[12..16].try_into().unwrap());
+        let count = u16::from_le_bytes(field(end, 10)?);
+        let bytes = u32::from_le_bytes(field(end, 12)?);
         let locator = i
             .checked_sub(20)
             .map(|pos| &tail[pos..i])
             .filter(|l| &l[..4] == b"PK\x06\x07");
         if let Some(locator) = locator {
-            let at = u64::from_le_bytes(locator[8..16].try_into().unwrap());
+            let at = u64::from_le_bytes(field(locator, 8)?);
             reader.seek(SeekFrom::Start(at)).map_err(bad)?;
             let mut end64 = [0; 56];
             reader.read_exact(&mut end64).map_err(bad)?;
             if &end64[..4] != b"PK\x06\x06" {
                 return Err(ArchiveError::ArchiveLimit);
             }
-            let record_size = u64::from_le_bytes(end64[4..12].try_into().unwrap());
-            if record_size < 44
-                || record_size > MAX_DIRECTORY
+            let record_size = u64::from_le_bytes(field(&end64, 4)?);
+            if !(44..=MAX_DIRECTORY).contains(&record_size)
                 || at.checked_add(12).and_then(|n| n.checked_add(record_size))
-                    != Some(size - len as u64 + i as u64 - 20)
+                    != Some(tail_start + i as u64 - 20)
             {
                 return Err(ArchiveError::ArchiveLimit);
             }
             check_directory(
-                u64::from_le_bytes(end64[32..40].try_into().unwrap()),
-                u64::from_le_bytes(end64[40..48].try_into().unwrap()),
+                u64::from_le_bytes(field(&end64, 32)?),
+                u64::from_le_bytes(field(&end64, 40)?),
             )?;
         }
         // Classic fields may still be read when a ZIP64 candidate is invalid.

@@ -457,7 +457,9 @@ pub(super) fn extract(
             summary.cancelled = true;
             return Ok(summary);
         }
-        let Some(rel) = places.member(&header.name, header.kind == EntryType::Dir, opts) else {
+        let Some(super::SelectedPath(rel)) =
+            places.member(&header.name, header.kind == EntryType::Dir, opts)
+        else {
             continue;
         };
         let Some(rel) = rel else {
