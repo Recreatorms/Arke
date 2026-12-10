@@ -592,6 +592,14 @@ home.loading:
   fr: "Chargement…"
   ko: "로드하는 중…"
 home.no_favorites:
+  zh-TW: "尚無我的最愛資料夾"
+  zh-CN: "暂无收藏的文件夹"
+  de: "Noch keine favorisierten Ordner"
+  es: "Todavía no hay carpetas favoritas"
+  pt-BR: "Nenhuma pasta favorita ainda"
+  ja: "お気に入りのフォルダーはまだありません"
+  fr: "Aucun dossier favori pour le moment"
+  ko: "아직 즐겨찾는 폴더가 없습니다"
   en: No favorite folders yet
   ru: "В избранном пока нет папок"
 home.no_recent:
