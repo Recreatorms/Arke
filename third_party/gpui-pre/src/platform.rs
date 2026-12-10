@@ -1496,6 +1496,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn window_controls(&self) -> WindowControls {
         WindowControls::default()
     }
+    fn has_native_caption(&self) -> bool {
+        false
+    }
+    fn native_caption_width(&self) -> Pixels {
+        Pixels::ZERO
+    }
+    fn set_native_caption(&self, _native: bool) {}
     fn set_client_inset(&self, _inset: Pixels) {}
     fn set_client_corner_radii(&self, _radii: Corners<Pixels>) {}
     fn gpu_specs(&self) -> Option<GpuSpecs>;
@@ -2920,6 +2927,7 @@ impl Default for WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Default::default(),
                 appears_transparent: Default::default(),
+                native_caption_buttons: false,
                 traffic_light_position: Default::default(),
             }),
             focus: true,
@@ -2953,6 +2961,9 @@ pub struct TitlebarOptions {
     /// Should the default system titlebar be hidden to allow for a custom-drawn titlebar? (macOS and Windows only)
     /// Refer to [`WindowOptions::window_decorations`] on Linux
     pub appears_transparent: bool,
+
+    /// Keep the native Windows buttons in an app-drawn title bar.
+    pub native_caption_buttons: bool,
 
     /// The position of the macOS traffic light buttons
     pub traffic_light_position: Option<Point<Pixels>>,

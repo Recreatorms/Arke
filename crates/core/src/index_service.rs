@@ -300,6 +300,7 @@ pub struct IndexService {
 struct Shared {
     fs: Arc<dyn Fs>,
     opts: IndexOptions,
+    shared_cache: bool,
     /// Build rules: from `opts`, then as [`IndexService::set_excluded`] changed them.
     rules: RwLock<Arc<BuildRules>>,
     /// Rules the next rebuild starts with: until then changes are recorded by the rules the
@@ -450,14 +451,34 @@ impl SkippedChanges {
 impl IndexService {
     /// Starts the service (cache loading, watching and rebuilding all happen in the background).
     /// Calls `on_change` on a background thread when status changes.
-    #[expect(clippy::too_many_lines, reason = "the startup steps, in order")]
     pub fn start(
         fs: Arc<dyn Fs>,
         opts: IndexOptions,
         on_change: impl Fn() + Send + Sync + 'static,
     ) -> Self {
+        Self::start_inner(fs, opts, false, on_change)
+    }
+
+    /// Seeds a live index from another instance's cache. Changes stay in memory so the other
+    /// process can continue to replace and checkpoint its own index files.
+    pub fn start_with_shared_cache(
+        fs: Arc<dyn Fs>,
+        opts: IndexOptions,
+        on_change: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self::start_inner(fs, opts, true, on_change)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "the startup steps, in order")]
+    fn start_inner(
+        fs: Arc<dyn Fs>,
+        opts: IndexOptions,
+        shared_cache: bool,
+        on_change: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let shared = Arc::new(Shared {
             fs,
+            shared_cache,
             rules: RwLock::new(Arc::new(opts.rules())),
             next_rules: Mutex::new(None),
             opts,
@@ -527,11 +548,15 @@ impl IndexService {
                 match resume {
                     // Journal available and the saved position still connects: replay changes from
                     // while we were closed, no rewalk.
-                    Start::Resume(cursors) if !(shared.has_unjournaled() && shared.is_stale()) => {
+                    Start::Resume(cursors)
+                        if !(shared.has_unjournaled()
+                            && (shared.shared_cache || shared.is_stale())) =>
+                    {
                         shared.follow_all(&cursors);
                         shared.building.store(false, Ordering::Release);
                         (shared.on_change)();
                     }
+                    Start::Resume(_) if shared.shared_cache => shared.build(Rebuild::Resumed),
                     Start::Resume(_) => shared.build(Rebuild::Stale),
                     Start::Build(reason) => shared.build(reason),
                     Start::NoJournal if shared.is_stale() => shared.build(shared.stale_reason()),
@@ -598,6 +623,11 @@ impl IndexService {
             live,
             waiting: self.shared.deferred.load(Ordering::Relaxed),
         }
+    }
+
+    /// Changes recorded since this index was built, for refreshing an already open query.
+    pub fn changes_revision(&self) -> u64 {
+        self.shared.overlay.lock().seq()
     }
 
     /// Rewalks (no-op if a build is already running).

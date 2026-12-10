@@ -22,6 +22,8 @@
 //!   arke --thumb-host           (internal) hidden video thumbnail process, see `thumb_host.rs`
 //!   arke --video-host           (internal) hidden process playing Quick Look's videos, see `video_host.rs`
 //!   arke --pick-file            (internal) one file dialog for Settings, see `platform/src/windows/picker.rs`
+//!   arke --file-dialogs         watch standard Windows Open dialogs as a background process
+//!   arke --stop-file-dialogs    stop the watcher and restore its current Windows dialog
 //!   arke -Embedding             (internal) COM starts Arke for the folder verbs, see
 //!                               `platform/windows/folder_com.rs`
 //!   arke --com-check            (internal) whether COM reaches that class
@@ -73,6 +75,7 @@ mod commands;
 mod crashlog;
 mod explorer;
 mod external;
+mod file_dialogs;
 mod finish_first;
 mod folder_views;
 mod follow_settings;
@@ -184,6 +187,10 @@ const INDEXD_ARG: &str = "--indexd";
 pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
     let args = text_args();
+    #[cfg(windows)]
+    if let Some(result) = file_dialogs::run_cli(args.get(1).map(String::as_str)) {
+        return result;
+    }
     #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(platform::admin_listing::ARG) {
         let path = std::env::args_os().nth(4).map(std::path::PathBuf::from);
@@ -510,6 +517,7 @@ fn app_main(mut args: Args) {
             cx,
         );
         follow_language_setting(&store, cx);
+        follow_settings::follow_native_caption(&store, cx);
         follow_update_route(&store, cx);
         let remotes = remote_shell::start(&store, cx);
         let services = Services {

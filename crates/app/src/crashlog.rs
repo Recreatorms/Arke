@@ -243,6 +243,10 @@ pub(crate) fn flush(wait: Duration) -> bool {
 }
 
 pub(crate) fn init() {
+    init_at(crate::paths::log_file());
+}
+
+pub(crate) fn init_at(path: Option<PathBuf>) {
     let mut builder =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     builder.format(|buf, record| {
@@ -263,7 +267,6 @@ pub(crate) fn init() {
     // Tests check the file path in a child process of their own.
     let release = !cfg!(debug_assertions) || (cfg!(test) && std::env::var_os(TEST_CHILD).is_some());
     let to_file = release && std::env::var_os("ARKE_LOG_STDERR").is_none();
-    let path = crate::paths::log_file();
     if to_file && let Some(path) = path {
         let dir = path
             .parent()

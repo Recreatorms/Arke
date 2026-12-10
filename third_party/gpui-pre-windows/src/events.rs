@@ -6,7 +6,10 @@ use windows::{
     Win32::{
         Foundation::*,
         // zed#63821: `DwmExtendFrameIntoClientArea` for the Windows 10 top border.
-        Graphics::{Dwm::DwmExtendFrameIntoClientArea, Gdi::*},
+        Graphics::{
+            Dwm::{DwmDefWindowProc, DwmExtendFrameIntoClientArea},
+            Gdi::*,
+        },
         System::SystemServices::*,
         UI::{
             Controls::*,
@@ -102,6 +105,40 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if (!self.hide_title_bar && !self.popup || self.embedded_caption())
+            && matches!(
+                msg,
+                WM_NCHITTEST
+                    | WM_NCMOUSEMOVE
+                    | WM_NCMOUSELEAVE
+                    | WM_NCLBUTTONDOWN
+                    | WM_NCLBUTTONUP
+                    | WM_NCLBUTTONDBLCLK
+                    | WM_NCRBUTTONDOWN
+                    | WM_NCRBUTTONUP
+                    | WM_NCMBUTTONDOWN
+                    | WM_NCMBUTTONUP
+            )
+        {
+            let mut result = LRESULT(0);
+            // SAFETY: this is the current Win32 message and DWM writes to a local result.
+            if unsafe { DwmDefWindowProc(handle, msg, wparam, lparam, &mut result) }.as_bool()
+                && (!self.hide_title_bar || msg != WM_NCHITTEST || caption_button_hit(result.0))
+            {
+                return result;
+            }
+            if !self.hide_title_bar
+                || (msg != WM_NCHITTEST && caption_button_hit(wparam.0 as isize))
+            {
+                return unsafe { DefWindowProcW(handle, msg, wparam, lparam) };
+            }
+            if msg == WM_NCHITTEST {
+                let result = unsafe { DefWindowProcW(handle, msg, wparam, lparam) };
+                if caption_button_hit(result.0) {
+                    return result;
+                }
+            }
+        }
         let handled = match msg {
             // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
             // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
@@ -113,7 +150,7 @@ impl WindowsWindowInner {
             WM_MOUSEACTIVATE => Some(self.handle_mouse_activate_msg(lparam)),
             WM_ACTIVATE => {
                 self.state.activate_on_release.set(false);
-                self.handle_activate_msg(wparam)
+                self.handle_activate_msg(handle, wparam)
             }
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),
@@ -1140,36 +1177,64 @@ impl WindowsWindowInner {
         }
     }
 
-    /// Extend the DWM frame exactly [`TOP_BORDER_HEIGHT`] pixels into the client
-    /// area, so that DWM draws its own border there and the renderer can leave
-    /// that row transparent for it to show through.
-    ///
-    /// The margin has to be exactly the border height. Extending by the whole
-    /// top frame instead (as an app that keeps `WS_CAPTION` would) makes DWM
-    /// fill it with caption rather than border. Extending at all also makes DWM
-    /// render the border of a light-themed window pure white, which is why
-    /// these windows ask for a dark frame regardless of theme; see
-    /// [`configure_dwm_dark_mode`].
+    pub(crate) fn embedded_caption(&self) -> bool {
+        self.native_caption.get() && !self.state.is_fullscreen()
+    }
+
+    pub(crate) fn set_caption_theme(&self, handle: HWND) {
+        let mask = WTNCA_NODRAWICON | WTNCA_NODRAWCAPTION;
+        let options = WTA_OPTIONS {
+            dwFlags: if self.native_caption.get() { mask } else { 0 },
+            dwMask: mask,
+        };
+        // SAFETY: UxTheme reads the options during the call on our own window.
+        unsafe {
+            SetWindowThemeAttribute(
+                handle,
+                WTA_NONCLIENT,
+                (&raw const options).cast(),
+                size_of::<WTA_OPTIONS>() as u32,
+            )
+            .log_err();
+        }
+    }
+
+    /// Extend the DWM caption into the existing client title row. With custom buttons,
+    /// Windows 10 only needs the thin top border extended.
     pub(crate) fn update_frame_margins(&self, handle: HWND) {
-        if !self.needs_win10_top_border() {
+        let top = if self.embedded_caption() {
+            // SAFETY: these are DPI and caption metrics for this window.
+            let dpi = unsafe { GetDpiForWindow(handle) };
+            (unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) }) + get_frame_thicknessy(dpi)
+        } else {
+            self.top_border_height() as i32
+        };
+        let previous = self.frame_margin.replace(top);
+        if previous == top {
             return;
         }
-        // Retracts to nothing while maximized or fullscreen, where
-        // `top_border_height` is zero because there is no visible border.
         let margins = MARGINS {
             cxLeftWidth: 0,
             cxRightWidth: 0,
-            cyTopHeight: self.top_border_height() as i32,
+            cyTopHeight: top,
             cyBottomHeight: 0,
         };
-        unsafe { DwmExtendFrameIntoClientArea(handle, &margins).log_err() };
+        if unsafe { DwmExtendFrameIntoClientArea(handle, &margins) }
+            .log_err()
+            .is_none()
+        {
+            self.frame_margin.set(previous);
+        }
     }
 
-    fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
+    fn handle_activate_msg(self: &Rc<Self>, handle: HWND, wparam: WPARAM) -> Option<isize> {
         let activated = wparam.loword() > 0;
 
         // zed#63821: the inactive top border follows activation.
         self.state.active.set(activated);
+        if self.embedded_caption() {
+            self.update_frame_margins(handle);
+        }
         self.update_top_border();
 
         // Arke: noted as told only when it was; a borrowed adapter is told on the next tree
@@ -1238,6 +1303,9 @@ impl WindowsWindowInner {
 
     fn handle_create_msg(&self, handle: HWND) -> Option<isize> {
         if self.hide_title_bar {
+            if self.native_caption.get() {
+                self.set_caption_theme(handle);
+            }
             // zed#63821
             self.update_frame_margins(handle);
             notify_frame_changed(handle);
@@ -2373,7 +2441,11 @@ const fn button_bit(button: MouseButton) -> u8 {
     }
 }
 
-fn notify_frame_changed(handle: HWND) {
+fn caption_button_hit(hit: isize) -> bool {
+    matches!(hit as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE)
+}
+
+pub(crate) fn notify_frame_changed(handle: HWND) {
     unsafe {
         SetWindowPos(
             handle,

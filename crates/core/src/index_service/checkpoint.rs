@@ -25,7 +25,7 @@ impl Shared {
     /// pending or a rebuild runs. `now`: whenever anything changed since the last one, not when
     /// [`CHECKPOINTS`] says (quitting).
     pub(super) fn save_checkpoint(&self, now: bool) {
-        let Some(cache) = &self.opts.cache else {
+        let Some(cache) = self.writable_cache() else {
             return;
         };
         // One at a time: the periodic one and the one at quit write the same files.

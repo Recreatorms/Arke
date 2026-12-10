@@ -879,6 +879,9 @@ impl HomePage {
     }
 
     fn open_file(&self, path: PathBuf, cx: &mut Context<Self>) {
+        if crate::file_dialogs::submit(cx, std::slice::from_ref(&path)) {
+            return;
+        }
         crate::search_history::SearchHistory::record(&path, false, cx);
         if crate::archive_browser::kind(&path).is_some() {
             cx.emit(HomeEvent::OpenFolder(path));

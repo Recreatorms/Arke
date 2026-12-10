@@ -1,0 +1,57 @@
+Arke: initialize the DirectX swap chain from the client area before the first frame.
+
+diff --git a/src/window.rs b/src/window.rs
+index 56d52aaf..e38d3f6e 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -697,7 +697,27 @@ impl WindowsWindow {
+         // so check the inner result first.
+         let this = context.inner.take().transpose()?;
+         let hwnd = creation_result?;
+-        let this = this.unwrap();
++        let window = Self(this.unwrap());
++        let this = &window.0;
++
++        // A window can draw before its first WM_SIZE, especially when opened without
++        // activation or left hidden for offscreen rendering. Its initial swap chain
++        // is 1×1, so initialize it from the real client rectangle now.
++        let mut client = RECT::default();
++        // SAFETY: CreateWindowExW succeeded and the rectangle is a writable local.
++        unsafe { GetClientRect(hwnd, &raw mut client) }.context("Getting initial client area")?;
++        let client_size = size(
++            DevicePixels((client.right - client.left).max(1)),
++            DevicePixels((client.bottom - client.top).max(1)),
++        );
++        this.state
++            .renderer
++            .borrow_mut()
++            .resize(client_size)
++            .context("Sizing the initial DirectX swap chain")?;
++        this.state
++            .logical_size
++            .set(client_size.to_pixels(this.state.scale_factor.get()));
+ 
+         if popup.is_some() {
+             set_non_rude_hwnd(hwnd, true);
+@@ -708,10 +728,10 @@ impl WindowsWindow {
+                 // Returns whether it was visible before, not an error.
+                 let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+             }
+-            return Ok(Self(this));
++            return Ok(window);
+         }
+ 
+-        register_drag_drop(&this)?;
++        register_drag_drop(this)?;
+         set_non_rude_hwnd(hwnd, true);
+         // zed#63821: a dark DWM frame for the Windows 10 top border.
+         configure_dwm_dark_mode(hwnd, appearance, this.needs_win10_top_border());
+@@ -740,7 +760,7 @@ impl WindowsWindow {
+             }));
+         }
+ 
+-        Ok(Self(this))
++        Ok(window)
+     }
+ }
+ 

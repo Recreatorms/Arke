@@ -5,6 +5,18 @@ _version: 2
 # file (e.g. ja: ...) and map it in win::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
+file_dialog.all_files:
+  en: "All files (*.*)"
+  zh-TW: "所有檔案 (*.*)"
+  zh-CN: "所有文件 (*.*)"
+  de: "Alle Dateien (*.*)"
+  es: "Todos los archivos (*.*)"
+  pt-BR: "Todos os arquivos (*.*)"
+  ja: "すべてのファイル (*.*)"
+  ru: "Все файлы (*.*)"
+  fr: "Tous les fichiers (*.*)"
+  ko: "모든 파일 (*.*)"
+
 # ─── Known folders and drives (win::load_places)
 place.profile:
   en: "User folder"

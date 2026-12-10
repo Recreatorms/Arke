@@ -153,6 +153,9 @@ impl Workspace {
             SidebarAction::Layout(layout) => self.run_layout_action(layout, window, cx),
             SidebarAction::ToggleFollow(on) => self.set_follow(!on, cx),
             SidebarAction::OpenFile(path) => {
+                if crate::file_dialogs::submit(cx, std::slice::from_ref(&path)) {
+                    return;
+                }
                 crate::search_history::SearchHistory::record(&path, false, cx);
                 let shell = Arc::clone(&self.services.shell);
                 if crate::archive_browser::kind(&path).is_some() {

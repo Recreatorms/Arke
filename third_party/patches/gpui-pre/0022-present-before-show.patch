@@ -1,0 +1,17 @@
+Arke: allow submitting the already drawn frame before showing a hidden window.
+
+diff --git a/src/window.rs b/src/window.rs
+index c536a207..472443e1 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -4055,8 +4055,9 @@ impl Window {
+         self.invalidator.replace_views(views);
+     }
+ 
++    /// Submits the most recently drawn frame, including before a hidden window is shown.
+     #[profiling::function]
+-    fn present(&mut self) {
++    pub fn present(&mut self) {
+         #[cfg(feature = "profiler")]
+         let _foreground_turn = profiler::journal::foreground_turn();
+         #[cfg(feature = "profiler")]

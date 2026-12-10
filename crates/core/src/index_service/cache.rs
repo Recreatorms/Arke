@@ -10,34 +10,55 @@ use super::{Rebuild, Shared, spawn};
 use crate::index::{Index, IndexHeader};
 
 impl Shared {
+    pub(super) fn writable_cache(&self) -> Option<&Path> {
+        self.opts.cache.as_deref().filter(|_| !self.shared_cache)
+    }
+
     /// Loads the saved index: picks the newer of `cache` and its alternate (see [`alt_path`]),
-    /// mapped directly rather than copied into memory. The other one is deleted. Only the headers
-    /// are read to choose; only the file used is validated (the older one only if the newer turns
-    /// out damaged), and it is read ahead in the background ([`crate::index::Readahead::run`]).
+    /// mapped directly when it is this service's cache, otherwise copied into memory. Only the
+    /// headers are read to choose; the older file is tried when the newer one is damaged.
     pub(super) fn load_cache(&self) {
         let Some(path) = &self.opts.cache else {
             return;
         };
         let fingerprint = self.rules().fingerprint();
         // Roots or the skip-build-dirs setting changed: the old index is unusable.
+        let fits = |roots: &[PathBuf], skipped, excluded| {
+            roots == self.opts.roots
+                && skipped == self.opts.skip_build_dirs
+                && excluded == fingerprint
+        };
         let (candidates, mut missing) = usable_caches(path, |header| {
-            header.roots == self.opts.roots
-                && header.skipped_build_dirs == self.opts.skip_build_dirs
-                && header.excluded_hash == fingerprint
+            fits(
+                &header.roots,
+                header.skipped_build_dirs,
+                header.excluded_hash,
+            )
         });
         let mut best: Option<(Index, PathBuf)> = None;
         for candidate in candidates {
             let init = &self.opts.thread_init;
-            let opened = Index::open_with(&candidate, |ahead| {
-                spawn("index-readahead", init, move || {
-                    ahead.run();
-                });
-            });
+            let opened = if self.shared_cache {
+                std::fs::File::open(&candidate).and_then(|mut file| Index::read_from(&mut file))
+            } else {
+                Index::open_with(&candidate, |ahead| {
+                    spawn("index-readahead", init, move || {
+                        ahead.run();
+                    });
+                })
+            };
             match opened {
-                Ok(index) => {
+                Ok(index)
+                    if fits(
+                        index.roots(),
+                        index.skipped_build_dirs(),
+                        index.excluded_hash(),
+                    ) =>
+                {
                     best = Some((index, candidate));
                     break;
                 }
+                Ok(_) => missing = Rebuild::SettingsChanged,
                 Err(err) => {
                     if missing == Rebuild::NoIndex {
                         missing = Rebuild::Unreadable;
@@ -54,12 +75,14 @@ impl Shared {
             return;
         };
         log::info!("loaded index: {} items ({})", index.len(), from.display());
-        for other in [path.clone(), alt_path(path)] {
-            if other != from {
-                let _ = std::fs::remove_file(&other);
+        if !self.shared_cache {
+            for other in [path.clone(), alt_path(path)] {
+                if other != from {
+                    let _ = std::fs::remove_file(&other);
+                }
             }
+            *self.cache_file.lock() = Some(from);
         }
-        *self.cache_file.lock() = Some(from);
         *self.last_full_walk.lock() = std::fs::read_to_string(walked_path(path))
             .ok()
             .and_then(|s| s.trim().parse().ok());
@@ -80,14 +103,14 @@ impl Shared {
     pub(super) fn save_and_map(&self, index: Index) -> (Index, Option<PathBuf>) {
         let mut index = index;
         let mut replaced = None;
-        if let Some(path) = &self.opts.cache {
+        if let Some(path) = self.writable_cache() {
             // The currently mapped file can't be overwritten: write the other one and map that
             // instead (the in-memory copy can then be released).
             let current = self.cache_file.lock().clone();
-            let target = if current.as_deref() == Some(path.as_path()) {
+            let target = if current.as_deref() == Some(path) {
                 alt_path(path)
             } else {
-                path.clone()
+                path.to_path_buf()
             };
             match save(&target, &index) {
                 Ok(()) => match Index::open(&target) {

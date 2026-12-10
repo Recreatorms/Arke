@@ -30,6 +30,14 @@ pub(crate) fn default_window_size(cx: &App) -> gpui::Size<gpui::Pixels> {
     )
 }
 
+#[cfg(windows)]
+pub(crate) fn file_dialog_size(
+    usable: Option<gpui::Size<gpui::Pixels>>,
+) -> gpui::Size<gpui::Pixels> {
+    let target = size(px(1160.), px(700.));
+    usable.map_or(target, |usable| target.min(&usable))
+}
+
 /// The size a later window (not the first) opens at: the remembered window size, at most the
 /// screen's usable area and at least the window minimum (unless the screen is smaller). The
 /// position is not remembered; the window is centered.
@@ -171,6 +179,16 @@ pub(crate) fn move_to_place(window: &mut gpui::Window, place: settings::WindowPl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn file_dialog_uses_reference_size_and_fits_the_work_area() {
+        let target = size(px(1160.), px(700.));
+        let smaller = size(px(960.), px(640.));
+        assert_eq!(file_dialog_size(None), target);
+        assert_eq!(file_dialog_size(Some(size(px(1440.), px(900.)))), target);
+        assert_eq!(file_dialog_size(Some(smaller)), smaller);
+    }
 
     fn screen(x: f32, y: f32, width: f32, height: f32) -> Bounds<gpui::Pixels> {
         Bounds::new(gpui::point(px(x), px(y)), size(px(width), px(height)))

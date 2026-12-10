@@ -103,12 +103,17 @@ fn ghost_button_inked(
 /// snap layouts menu. Maximized, they also take the screen edge above them and Close the corner
 /// (`caption.rs`).
 pub(crate) fn caption_buttons(window: &Window) -> impl IntoElement {
-    caption_group(window).pl(theme::s_8())
+    caption_group(window).when(!window.has_native_caption(), |buttons| {
+        buttons.pl(theme::s_8())
+    })
 }
 
 /// [`caption_buttons`] without the space before them (the title row makes that space a drag
 /// area).
 pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
+    if window.has_native_caption() {
+        return div().flex_none().w(window.native_caption_width());
+    }
     let maximized = window.is_maximized();
     let gap = theme::s_2();
     let button = |id: &'static str, icon: Icon, area: WindowControlArea, close: bool| {

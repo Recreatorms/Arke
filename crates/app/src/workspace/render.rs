@@ -98,6 +98,7 @@ impl Render for Workspace {
         self.sidebar.update(cx, |s, cx| s.set_props(props, cx));
         self.begin_layout_frame(cx);
         let body = self.render_body(start_clock, window, cx);
+        let file_dialog_bar = crate::file_dialogs::bar(self, window, cx);
         // The layout editor, while it is open, over the window as it is drawn (`edit_layout.rs`);
         // nothing of it is built otherwise.
         let editor = self.render_layout_editor(window, cx);
@@ -275,6 +276,7 @@ impl Render for Workspace {
                 }
             })
             .child(body)
+            .children(file_dialog_bar)
             .child(Self::watch_pointer_exit(cx))
             .children(self.render_split_drop_zone(cx))
             // Horizontal tabs: the pin zone floats under the start of the strip, where the pinned

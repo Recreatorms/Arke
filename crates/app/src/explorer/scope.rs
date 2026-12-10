@@ -297,7 +297,7 @@ fn to_results(found: Found, generation: arke_core::service::Gen) -> SearchResult
 pub(super) struct PcQuery {
     serial: u64,
     task: Option<gpui::Task<()>>,
-    count: Option<usize>,
+    version: (Option<usize>, u64),
     watch: Option<gpui::Subscription>,
 }
 
@@ -306,7 +306,7 @@ impl PcQuery {
         Self {
             serial: 0,
             task: None,
-            count: None,
+            version: (None, 0),
             watch: None,
         }
     }
@@ -700,7 +700,7 @@ impl Explorer {
         let query = iq::without_content(&self.query).trim().to_string();
         let search = GlobalSearch::global(cx).and_then(|g| {
             let g = g.read(cx);
-            self.pc_query.count = g.total_count();
+            self.pc_query.version = g.query_version();
             if query.is_empty() || !g.enabled() {
                 None
             } else {
@@ -744,8 +744,7 @@ impl Explorer {
             if this.active_scope() != Scope::Computer {
                 return;
             }
-            let count = global.read(cx).total_count();
-            if count != this.pc_query.count {
+            if global.read(cx).query_version() != this.pc_query.version {
                 this.run_global(cx);
             }
             cx.notify();
@@ -837,6 +836,7 @@ impl Explorer {
     }
 
     fn computer_off_state(cx: &mut Context<Self>) -> AnyElement {
+        let picker = GlobalSearch::global(cx).is_some_and(|g| g.read(cx).picker());
         div()
             .flex_1()
             .flex()
@@ -856,28 +856,33 @@ impl Explorer {
                     .text_color(theme::text_muted())
                     .child(t!("scope.computer_off").to_string()),
             )
-            .child(
-                div()
-                    .max_w(crate::theme::scaled_px(420.))
-                    .text_center()
-                    .text_size(theme::fs_12())
-                    .text_color(theme::text_subtle())
-                    .child(t!("search.index_enable_tip").to_string()),
-            )
-            .child(
-                crate::components::Button::new(
-                    "scope-enable-index",
-                    t!("scope.enable").into_owned(),
-                )
-                .variant(crate::components::ButtonVariant::Primary)
-                .size(crate::components::ButtonSize::Regular)
-                .into_div()
-                .mt(theme::s_8())
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    GlobalSearch::enable(cx);
-                    this.run_global(cx);
-                })),
-            )
+            .when(!picker, |state| {
+                state
+                    .child(
+                        div()
+                            .max_w(crate::theme::scaled_px(420.))
+                            .text_center()
+                            .text_size(theme::fs_12())
+                            .text_color(theme::text_subtle())
+                            .child(t!("search.index_enable_tip").to_string()),
+                    )
+                    .child(
+                        crate::components::Button::new(
+                            "scope-enable-index",
+                            t!("scope.enable").into_owned(),
+                        )
+                        .variant(crate::components::ButtonVariant::Primary)
+                        .size(crate::components::ButtonSize::Regular)
+                        .into_div()
+                        .mt(theme::s_8())
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                GlobalSearch::enable(cx);
+                                this.run_global(cx);
+                            },
+                        )),
+                    )
+            })
             .into_any_element()
     }
 
@@ -1374,7 +1379,7 @@ fn index_control_state(cx: &App) -> (Option<(bool, bool)>, bool) {
         return (None, false);
     };
     let g = global.read(cx);
-    if !g.enabled() {
+    if !g.enabled() || g.picker() {
         return (None, false);
     }
     let status = g.status;

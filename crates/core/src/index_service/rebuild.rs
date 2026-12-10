@@ -259,7 +259,7 @@ impl Shared {
         if full {
             let now = crate::index::unix_secs(SystemTime::now());
             *self.last_full_walk.lock() = Some(now);
-            if let Some(cache) = &self.opts.cache {
+            if let Some(cache) = self.writable_cache() {
                 let _ = std::fs::write(walked_path(cache), now.to_string());
             }
         }

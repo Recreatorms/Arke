@@ -62,6 +62,7 @@ features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
@@ -83,10 +84,12 @@ features = [
     "Win32_System_ProcessStatus",
     # The HKEY field in SHELLEXECUTEINFOW, and the folder handler registration (folder_handler.rs)
     "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Variant",
+    "Win32_UI_Accessibility",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
@@ -97,6 +100,9 @@ embed-resource = "3"
 # Packs the texts for `texts.rs`; the translations are read as `rust_i18n::i18n!` reads them
 flate2.workspace = true
 rust-i18n-support = { version = "4", features = ["codegen"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+gpui_windows = { workspace = true, features = ["test-support"] }
 
 [dev-dependencies]
 rust-i18n-support = { version = "4", features = ["codegen"] }

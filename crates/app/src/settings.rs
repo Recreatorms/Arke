@@ -970,6 +970,8 @@ pub(crate) struct Settings {
     /// Names the user gave favorites (#259), shown on their tile or row in the sidebar only.
     pub(crate) favorite_names: crate::place_names::Names,
     pub(crate) theme: ThemeMode,
+    /// Use the native Windows buttons in Arke's title bar.
+    pub(crate) native_caption: bool,
     /// Background of the dark theme.
     pub(crate) dark_shade: DarkShade,
     /// The sidebar is collapsed to a column of icons (Ctrl+B).
@@ -1292,6 +1294,7 @@ impl Default for Settings {
             place_names: crate::place_names::Names::new(),
             favorite_names: crate::place_names::Names::new(),
             theme: ThemeMode::default(),
+            native_caption: false,
             accent: Accent::default(),
             tint: Tint::default(),
             material: Material::default(),
@@ -1711,6 +1714,13 @@ pub(crate) struct GlobalSettings(pub(crate) Entity<SettingsStore>);
 
 impl Global for GlobalSettings {}
 
+#[cfg(windows)]
+pub(crate) fn file_dialog_settings() -> Settings {
+    default_path()
+        .and_then(|path| load(&path))
+        .unwrap_or_default()
+}
+
 /// An administrative window inherits the appearance without writing another session or loading external tools.
 pub(crate) fn load_admin_appearance(store: &Entity<SettingsStore>, cx: &mut App) {
     let Some(path) = default_path() else { return };
@@ -1725,6 +1735,7 @@ pub(crate) fn load_admin_appearance(store: &Entity<SettingsStore>, cx: &mut App)
                 store.update(
                     |s| {
                         s.theme = saved.theme;
+                        s.native_caption = saved.native_caption;
                         s.dark_shade = saved.dark_shade;
                         s.accent = saved.accent;
                         s.tint = saved.tint;

@@ -45,6 +45,7 @@ pub(crate) fn open_session_windows(
                     bounds: restored.map(|r| r.bounds),
                     display: restored.and_then(|r| r.display),
                     focus: false,
+                    show: true,
                 };
                 open_workspace_window(cx, &services, start, None, Instant::now(), None)
             });
@@ -128,6 +129,35 @@ pub(crate) fn open_explorer(
 ) -> bool {
     let asked = path.map(Asked::folder);
     open_explorer_window(cx, services, asked, bench, started_at, None).is_some()
+}
+
+#[cfg(windows)]
+pub(crate) fn open_file_dialog_window(
+    cx: &mut App,
+    services: &Services,
+    path: PathBuf,
+    placement: Option<crate::window_place::Restored>,
+) -> Option<gpui::WindowHandle<Workspace>> {
+    let fallback = || {
+        let usable = cx
+            .primary_display()
+            .map(|display| display.visible_bounds().size);
+        WindowBounds::Windowed(Bounds::centered(
+            None,
+            crate::window_place::file_dialog_size(usable),
+            cx,
+        ))
+    };
+    let start = WindowStart {
+        path,
+        default: false,
+        session: None,
+        bounds: Some(placement.map_or_else(fallback, |placement| placement.bounds)),
+        display: placement.and_then(|placement| placement.display),
+        focus: false,
+        show: false,
+    };
+    open_workspace_window(cx, services, start, None, Instant::now(), None)
 }
 
 /// Opens a window (at `path`, or where the settings say) and brings it to the front. `received`:
@@ -251,6 +281,7 @@ pub(crate) fn open_explorer_window(
                 .or_else(|| later_window_bounds(first_window, remembered, cx)),
             display: restored.and_then(|r| r.display),
             focus: true,
+            show: true,
         };
         let wait_for_session = first_window && !loaded && bench.is_none();
         let handle = open_workspace_window(cx, services, start, bench, started_at, received)?;
@@ -287,6 +318,7 @@ pub(crate) fn open_explorer_window(
             .or_else(|| later_window_bounds(first_window, remembered, cx)),
         display: restored.and_then(|r| r.display),
         focus: true,
+        show: true,
     };
     let handle = open_workspace_window(cx, services, start, bench, started_at, received)?;
     // The pinned tabs in front of the last folder (#1107); a start on Home gets them as it
@@ -328,6 +360,7 @@ pub(crate) fn open_moved_tab_window(
         bounds: Some(WindowBounds::Windowed(bounds)),
         display,
         focus: true,
+        show: true,
     };
     let handle = open_workspace_window(cx, services, start, None, Instant::now(), None)?;
     handle
@@ -349,6 +382,8 @@ struct WindowStart {
     display: Option<gpui::DisplayId>,
     /// Takes the foreground; the other windows of a restored session open behind.
     focus: bool,
+    /// Picker windows prepare a frame before they are shown.
+    show: bool,
 }
 
 fn open_workspace_window(
@@ -365,17 +400,18 @@ fn open_workspace_window(
     let window_bounds = start.bounds.unwrap_or_else(|| {
         WindowBounds::Windowed(Bounds::centered(None, default_window_size(cx), cx))
     });
+    let native_caption = crate::caption::native_caption(cx);
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(window_bounds),
-            // The title bar is drawn by us (the frame's top bar); the system keeps only the border
-            // and snap layouts.
             titlebar: Some(TitlebarOptions {
                 title: Some("Arke".into()),
                 appears_transparent: true,
+                native_caption_buttons: native_caption,
                 ..Default::default()
             }),
             focus: start.focus,
+            show: start.show,
             display_id: start.display,
             window_min_size: Some(size(theme::scaled_px(720.), theme::scaled_px(480.))),
             // Windows 11: Mica shows through the frame (sidebar, top bar); the list is a layer on

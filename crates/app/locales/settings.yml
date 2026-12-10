@@ -48,6 +48,17 @@ settings.appearance:
   ru: "Оформление"
   fr: "Apparence"
   ko: "모양"
+settings.native_caption:
+  en: "Windows title bar buttons"
+  zh-TW: "Windows 標題列按鈕"
+  zh-CN: "Windows 标题栏按钮"
+  de: "Windows-Titelleisten-Schaltflächen"
+  es: "Botones de la barra de título de Windows"
+  pt-BR: "Botões da barra de título do Windows"
+  ja: "Windows のタイトル バー ボタン"
+  ru: "Системные кнопки окна Windows"
+  fr: "Boutons de la barre de titre Windows"
+  ko: "Windows 제목 표시줄 단추"
 settings.theme:
   en: Theme
   zh-TW: 主題

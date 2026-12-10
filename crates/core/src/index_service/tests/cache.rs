@@ -151,6 +151,66 @@ fn loads_the_newer_saved_file_by_its_header() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn shared_cache_index_finds_new_files_without_writing_the_shared_cache() {
+    use crate::fs::WatchEvent;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("index.bin");
+    let alternate = alt_path(&cache);
+    let (older, newer) = older_and_newer();
+    save(&cache, &older).unwrap();
+    save(&alternate, &newer).unwrap();
+    let before = std::fs::read(&alternate).unwrap();
+
+    let fs = FakeFs::new();
+    let folder = Path::new(r"C:\old");
+    fs.insert_dir(
+        folder,
+        vec![Entry::new("old-report.txt", EntryKind::File, 1, None, 0)],
+    );
+    let shared = IndexService::start_with_shared_cache(
+        Arc::clone(&fs) as Arc<dyn Fs>,
+        IndexOptions {
+            refresh_after: Duration::from_hours(24),
+            ..opts(Some(cache.clone()))
+        },
+        || {},
+    );
+    wait("saved index loaded", || ready(&shared));
+    let mut hits = found(&shared, "report");
+    hits.sort();
+    assert_eq!(hits, [r"C:\old\new-report.txt", r"C:\old\old-report.txt"]);
+    assert_eq!(shared.rebuilds(), 0);
+
+    fs.add_file(folder, "just-created.txt", 1);
+    fs.emit(
+        Path::new(r"C:\"),
+        &WatchEvent::Changed(vec![folder.join("just-created.txt")]),
+    );
+    wait("new file is searchable", || {
+        found(&shared, "just-created").len() == 1
+    });
+    shared.save_changes();
+    shared.rebuild();
+    wait("index rebuilt in memory", || {
+        ready(&shared) && shared.rebuilds() == 1
+    });
+    assert_eq!(shared.checkpoint_writes(), (0, 0));
+    assert!(!cache.with_extension("walked").exists());
+    assert!(!cache.with_extension("checkpoint").exists());
+    assert!(cache.exists(), "the original index must remain available");
+    assert_eq!(std::fs::read(&alternate).unwrap(), before);
+    assert!(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(alternate)
+            .is_ok()
+    );
+    assert_eq!(found(&shared, "just-created"), [r"C:\old\just-created.txt"]);
+}
+
 /// A newer file that is damaged past its header: the older one is opened instead.
 #[test]
 fn falls_back_to_the_older_file_when_the_newer_is_damaged() {
