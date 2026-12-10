@@ -358,7 +358,12 @@ impl Workspace {
             pinned: tab.pinned,
             name: tab.name.clone().filter(|_| tab.pinned),
             synced: tab.synced && panes.len() > 1,
-            browser_page: self.pages.homes.iter().find(|p| self.tab_of(&p.owner) == Some(ix)).map(|p| p.location),
+            browser_page: self
+                .pages
+                .homes
+                .iter()
+                .find(|p| self.tab_of(&p.owner) == Some(ix))
+                .map(|p| p.location),
             panes,
         })
     }

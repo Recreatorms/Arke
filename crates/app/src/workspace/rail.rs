@@ -226,7 +226,9 @@ impl Workspace {
         }
         let delay = settings.sidebar_peek_delay_ms.min(SIDEBAR_PEEK_MAX_MS);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(u64::from(delay))).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(u64::from(delay)))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 let settings = &SettingsStore::global(cx).read(cx).settings;
                 if this.sidebar.read(cx).peek.is_current(ticket)

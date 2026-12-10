@@ -142,7 +142,15 @@ impl Workspace {
                 tab.synced = saved.synced && tab.is_split();
             }
             ids.push(self.tabs.get(tab_ix).map(|t| t.id));
-            if saved.home && !matches!(saved.page, Some(crate::settings::SessionPage::ThisPc | crate::settings::SessionPage::Favorites)) {
+            if saved.home
+                && !matches!(
+                    saved.page,
+                    Some(
+                        crate::settings::SessionPage::ThisPc
+                            | crate::settings::SessionPage::Favorites
+                    )
+                )
+            {
                 // Home over its folder, as it was left; back shows the folder.
                 self.active = tab_ix;
                 self.open_home_fresh(false, false, window, cx);

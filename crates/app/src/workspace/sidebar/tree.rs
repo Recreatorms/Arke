@@ -1264,16 +1264,15 @@ impl Sidebar {
 /// a compact row is too short for a full line, the gap and the bar, so its line is tighter, or
 /// the bar of the last drive hung out of the places and was cut off (#673).
 fn tree_label(label: String, space: Option<DriveSpace>, favorite_root: bool) -> impl IntoElement {
-    let inset = if favorite_root { gpui::px(0.) } else { theme::s_4() };
+    let inset = if favorite_root {
+        gpui::px(0.)
+    } else {
+        theme::s_4()
+    };
     let Some(space) = space else {
         // Most rows are folders: one text box, as before. A drive keeps its letter in view.
         if crate::place_names::letter_suffix(&label).is_none() {
-            return div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .pl(inset)
-                .child(label);
+            return div().flex_1().min_w_0().truncate().pl(inset).child(label);
         }
         return div()
             .flex_1()

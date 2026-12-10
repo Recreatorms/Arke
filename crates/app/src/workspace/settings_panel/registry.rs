@@ -1006,7 +1006,9 @@ pub(super) static ROWS: &[Row] = &[
         "settings.show_sidebar_toggle",
         tabs_sidebar::show_sidebar_toggle,
     )
-    .holds(plain!(hide_sidebar_toggle, |s| on_off(!s.hide_sidebar_toggle))),
+    .holds(plain!(hide_sidebar_toggle, |s| on_off(
+        !s.hide_sidebar_toggle
+    ))),
     Row::new(
         (P::SidebarHome, G::Sidebar, 7),
         "profile-in-this-pc",
@@ -1034,7 +1036,9 @@ pub(super) static ROWS: &[Row] = &[
     )
     .holds(plain!(sidebar_peek_delay_ms, |s| t!(
         "settings.sidebar_peek_delay_value",
-        ms = s.sidebar_peek_delay_ms.min(crate::settings::SIDEBAR_PEEK_MAX_MS)
+        ms = s
+            .sidebar_peek_delay_ms
+            .min(crate::settings::SIDEBAR_PEEK_MAX_MS)
     ))),
     Row::new(
         (P::SidebarHome, G::Sidebar, 20),

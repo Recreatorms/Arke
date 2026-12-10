@@ -264,7 +264,9 @@ impl Workspace {
         }
         self.clear_pages_here();
         match page {
-            arke_core::NavPage::Home | arke_core::NavPage::ThisPc | arke_core::NavPage::Favorites => {
+            arke_core::NavPage::Home
+            | arke_core::NavPage::ThisPc
+            | arke_core::NavPage::Favorites => {
                 let location = if page == arke_core::NavPage::Home && Self::home_disabled(cx) {
                     arke_core::NavPage::ThisPc
                 } else {
@@ -320,9 +322,11 @@ impl Workspace {
             let id = view.entity_id();
             let covered = match view.read(cx).page() {
                 None => continue,
-                Some(arke_core::NavPage::ThisPc | arke_core::NavPage::Home | arke_core::NavPage::Favorites) => {
-                    self.pages.homes.iter().any(|p| p.owner.view == id)
-                }
+                Some(
+                    arke_core::NavPage::ThisPc
+                    | arke_core::NavPage::Home
+                    | arke_core::NavPage::Favorites,
+                ) => self.pages.homes.iter().any(|p| p.owner.view == id),
                 Some(arke_core::NavPage::RecycleBin) => recycle == Some(id),
             };
             if covered {
@@ -474,7 +478,11 @@ impl Workspace {
         let existing = match kind {
             PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
-            PageKind::ThisPc | PageKind::Home | PageKind::Favorites | PageKind::WhatsNew | PageKind::Welcome => None,
+            PageKind::ThisPc
+            | PageKind::Home
+            | PageKind::Favorites
+            | PageKind::WhatsNew
+            | PageKind::Welcome => None,
         };
         if let Some(ix) = existing.and_then(|owner| self.tab_of(owner)) {
             self.flash_tab(ix, cx);

@@ -1772,7 +1772,8 @@ fn home_crumb(page: Option<arke_core::NavPage>) -> AnyElement {
                         Some(arke_core::NavPage::ThisPc) => t!("sidebar.this_pc"),
                         Some(arke_core::NavPage::Favorites) => t!("sidebar.favorites"),
                         _ => t!("home.title"),
-                    }.into_owned(),
+                    }
+                    .into_owned(),
                 ),
         )
         .into_any_element()

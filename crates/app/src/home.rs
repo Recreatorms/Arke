@@ -1994,7 +1994,8 @@ impl Render for HomePage {
             .read(cx)
             .settings
             .is_hidden(SidebarSection::Favorites);
-        let quick: Vec<AnyElement> = if self.computer || (favorites_hidden && !self.favorites_only) {
+        let quick: Vec<AnyElement> = if self.computer || (favorites_hidden && !self.favorites_only)
+        {
             Vec::new()
         } else {
             self.favorites
@@ -2049,7 +2050,10 @@ impl Render for HomePage {
                 .into_any_element()
             })
             .collect();
-        if !self.computer && !self.favorites_only && !SettingsStore::global(cx).read(cx).settings.recycle_pinned {
+        if !self.computer
+            && !self.favorites_only
+            && !SettingsStore::global(cx).read(cx).settings.recycle_pinned
+        {
             let id = ("home-recycle", 0);
             let card = self.place_card(
                 id,

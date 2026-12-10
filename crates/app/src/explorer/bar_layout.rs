@@ -110,7 +110,10 @@ impl Explorer {
             return None;
         }
         let (can_back, can_forward, can_refresh) = self.nav_state();
-        let show_sidebar_toggle = !SettingsStore::global(cx).read(cx).settings.hide_sidebar_toggle;
+        let show_sidebar_toggle = !SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .hide_sidebar_toggle;
         let history = |back: bool| {
             cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();

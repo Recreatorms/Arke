@@ -414,7 +414,10 @@ impl Workspace {
         // the tab shows, which then has no title row of its own (`title_bar.rs`).
         let content = if Self::tabs_in_title(cx) {
             let props = &self.sidebar.read(cx).props;
-            let pane_nav = !props.page_shown() || props.home_open || props.computer_open || props.favorites_open;
+            let pane_nav = !props.page_shown()
+                || props.home_open
+                || props.computer_open
+                || props.favorites_open;
             let controls = Self::header_sidebar_controls(pane_nav, cx.entity().downgrade(), cx);
             let strip = self.render_title_tabs(window, cx);
             div()
@@ -623,10 +626,7 @@ impl Workspace {
             // the basis, so a row that turns out narrower than counted still shrinks it.
             strip.h_full().min_w_0().when_some(strip_w, gpui::Styled::w)
         } else {
-            strip
-                .h(theme::h_bar())
-                .pr(theme::s_8())
-                .flex_none()
+            strip.h(theme::h_bar()).pr(theme::s_8()).flex_none()
         };
         strip
             .when(edges.overflow && !in_title, |d| {

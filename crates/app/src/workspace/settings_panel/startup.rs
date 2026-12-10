@@ -15,8 +15,14 @@ use crate::settings::{ExternalArchiveOpen, StartLocation};
 
 pub(super) fn external_archive_options() -> [(ExternalArchiveOpen, Cow<'static, str>); 2] {
     [
-        (ExternalArchiveOpen::Tab, t!("settings.external_archive_tab")),
-        (ExternalArchiveOpen::Window, t!("settings.external_archive_window")),
+        (
+            ExternalArchiveOpen::Tab,
+            t!("settings.external_archive_tab"),
+        ),
+        (
+            ExternalArchiveOpen::Window,
+            t!("settings.external_archive_window"),
+        ),
     ]
 }
 
@@ -45,7 +51,12 @@ pub(super) fn archive_associations(p: &Page<'_>, cx: &mut Context<SettingsPanel>
     let status = &p.panel.archive_associations;
     let description = status.error.as_ref().map_or_else(
         || t!("settings.archive_associations_desc"),
-        |error| t!("settings.archive_associations_error", error = error.as_str()),
+        |error| {
+            t!(
+                "settings.archive_associations_error",
+                error = error.as_str()
+            )
+        },
     );
     let button = crate::components::Button::new(
         "archive-associations",
@@ -92,7 +103,8 @@ impl SettingsPanel {
                 panel.archive_associations.error = error;
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
         cx.notify();
     }
 }
@@ -113,7 +125,10 @@ pub(super) fn archive_policy(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> A
         false
     });
     let description = match status.error.as_ref() {
-        Some(error) => t!("settings.archive_associations_error", error = error.as_str()),
+        Some(error) => t!(
+            "settings.archive_associations_error",
+            error = error.as_str()
+        ),
         None if status.updated == Some(false) => t!("settings.archive_policy_removed"),
         None if enabled => t!("settings.archive_policy_enabled"),
         None => t!("settings.archive_policy_desc"),
@@ -166,7 +181,8 @@ impl SettingsPanel {
                 status.error = error;
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
         cx.notify();
     }
 }
