@@ -362,7 +362,7 @@ impl Explorer {
         match action {
             ErrorAction::Retry(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
-            ErrorAction::OpenDefault(path) => self.open_file(path, cx),
+            ErrorAction::OpenDefault(path) => self.open_file_with_system(path),
             ErrorAction::OpenAdmin(path) => {
                 self.error = shown;
                 self.launch_admin_folder(path, cx);
