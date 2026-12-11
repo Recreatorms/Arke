@@ -328,103 +328,117 @@ fn file_dialog_workspace_draws_into_a_hidden_native_window() {
 }
 
 #[cfg(windows)]
-#[test]
-#[ignore = "requires a native Windows window"]
-fn file_dialog_native_caption_changes_only_the_buttons_in_the_client_title_row() {
-    use ::windows::Win32::Foundation::{HWND, POINT, RECT};
-    use ::windows::Win32::Graphics::Gdi::ClientToScreen;
-    use ::windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetClientRect, GetWindowLongW, IsWindowVisible, WINDOW_STYLE, WS_CAPTION,
-        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
-    };
-
-    let client_top_and_height = |hwnd| {
-        let mut origin = POINT::default();
-        let mut rect = RECT::default();
-        // SAFETY: this reads the client geometry of the test window into local buffers.
-        unsafe {
-            GetClientRect(hwnd, &mut rect).unwrap();
-            assert!(ClientToScreen(hwnd, &mut origin).as_bool());
+#[gpui::test]
+fn native_caption_buttons_share_the_search_box_height(cx: &mut TestAppContext) {
+    let (_, cx) = setup_workspace_with(cx, fake_fs(), Arc::new(FakeShell::default()), r"C:\a");
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(720.)));
+    for scale in [100, 125, 150] {
+        for windows_style in [false, true] {
+            cx.update(|window, cx| {
+                SettingsStore::global(cx).update(cx, |store, cx| store.update(|s| {
+                    s.native_caption = windows_style;
+                    s.ui_scale = scale;
+                }, cx));
+                window.refresh();
+            });
+            cx.run_until_parked();
+            let search = cx.debug_bounds("filter-box").expect("folder search box");
+            for (id, glyph) in [("win-min", "win-min-glyph"), ("win-max", "win-max-glyph"), ("win-close", "win-close-glyph")] {
+                let button = cx.debug_bounds(id).expect(id);
+                assert_eq!(button.bottom(), search.bottom());
+                if windows_style {
+                    assert_eq!(button.top(), gpui::px(0.), "{id} at {scale}%");
+                    let center = cx.debug_bounds(glyph).expect(glyph).center();
+                    assert!((center.y - search.center().y).abs() <= gpui::px(1.));
+                    assert!((center.x - button.center().x).abs() <= gpui::px(1.));
+                    assert!((button.size.width - crate::caption::windows_button_width()).abs() <= gpui::px(1.));
+                } else {
+                    assert_eq!(button.top(), search.top());
+                }
+            }
+            if windows_style {
+                assert_eq!(cx.debug_bounds("win-close").unwrap().right(), gpui::px(1280.));
+            }
         }
-        (origin.y, rect.bottom)
+    }
+    let at = cx.debug_bounds("this-pc-header").expect("This PC").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let search = cx.debug_bounds("page-search").expect("This PC search box");
+    for id in ["win-min", "win-max", "win-close"] {
+        let button = cx.debug_bounds(id).expect(id);
+        assert_eq!((button.top(), button.bottom()), (gpui::px(0.), search.bottom()), "{id} on This PC");
+    }
+    assert_eq!(cx.debug_bounds("win-close").unwrap().right(), gpui::px(1280.));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a Windows DirectX renderer"]
+fn native_caption_draws_windows_glyphs_on_the_title_row_background() {
+    use ::windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, WINDOW_STYLE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU},
     };
     let (result, observed) = flume::bounded(1);
     gpui_platform::application()
         .with_assets(crate::assets::Assets)
         .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx| {
-            let store = crate::settings::SettingsStore::global(cx);
-            crate::follow_settings::follow_native_caption(&store, cx);
+            let store = SettingsStore::global(cx);
+            store.update(cx, |store, cx| store.update(|s| s.native_caption = true, cx));
             let _ = crate::file_dialogs::set_test_picker(cx);
-            let services = services(&fake_fs());
-            let picker =
-                crate::app_windows::open_file_dialog_window(cx, &services, p(r"C:\a"), None)
-                    .expect("creating the file picker");
-            let picker = gpui::AnyWindowHandle::from(picker);
-            let original_client = picker
-                .update(cx, |_, window, _| {
-                    client_top_and_height(HWND(
-                        crate::shell::window_ref(window).unwrap().raw() as *mut _
-                    ))
-                })
-                .unwrap();
-            cx.spawn(async move |cx| {
-                for wanted in [true, false] {
-                    cx.update(|cx| {
-                        store.update(cx, |store, cx| {
-                            store.update(|settings| settings.native_caption = wanted, cx);
-                        });
-                    });
-                    let mut matched = false;
-                    for _ in 0..50 {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(10))
-                            .await;
-                        matched = picker
-                            .update(cx, |_, window, _| {
-                                let hwnd =
-                                    HWND(crate::shell::window_ref(window).unwrap().raw() as *mut _);
-                                // SAFETY: only reads this test's hidden picker window.
-                                let style =
-                                    WINDOW_STYLE(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32);
-                                assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
-                                assert!(
-                                    style.contains(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
-                                );
-                                let applied = window.has_native_caption() == wanted
-                                    && style.contains(WS_CAPTION) == wanted;
-                                if applied {
-                                    let client = client_top_and_height(hwnd);
-                                    // The resize frame can differ by a device pixel with
-                                    // WS_CAPTION. The app row must start at the same top edge.
-                                    assert_eq!(client.0, original_client.0);
-                                    assert!(client.1.abs_diff(original_client.1) <= 2);
-                                    assert_eq!(
-                                        window.native_caption_width() > gpui::Pixels::ZERO,
-                                        wanted
-                                    );
-                                }
-                                applied
-                            })
-                            .unwrap();
-                        if matched {
-                            break;
+            let picker = crate::app_windows::open_file_dialog_window(cx, &services(&fake_fs()), p(r"C:\a"), None).unwrap();
+            let measured = gpui::AnyWindowHandle::from(picker).update(cx, |_, window, cx| -> gpui::Result<_> {
+                let hwnd = HWND(crate::shell::window_ref(window).unwrap().raw() as *mut _);
+                // SAFETY: this reads the style of the test's own hidden picker.
+                let style = WINDOW_STYLE(unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32);
+                assert!(!window.has_native_caption());
+                assert!(style.contains(WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
+                for material in [crate::settings::Material::Solid, crate::settings::Material::MicaAlt] {
+                    store.update(cx, |store, cx| store.update(|s| s.material = material, cx));
+                    crate::workspace::apply_theme(window, cx);
+                    let move_to = |window: &mut gpui::Window, cx: &mut gpui::App, position| {
+                        window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                            position, pressed_button: None, modifiers: gpui::Modifiers::none(),
+                        }), cx);
+                    };
+                    move_to(window, cx, gpui::point(gpui::px(20.), gpui::px(120.)));
+                    window.draw(cx).clear(cx);
+                    let image = window.render_to_image()?;
+                    let scale = window.scale_factor();
+                    let px = |value: gpui::Pixels| (f32::from(value) * scale).round() as u32;
+                    let width = crate::caption::windows_button_width();
+                    let right = image.width();
+                    let y = px(crate::theme::h_bar() / 2.);
+                    let background = image.get_pixel(right - px(width * 3.) - 2, y);
+                    // The renderer dithers flat fills by a channel level.
+                    let difference = |col, row| image.get_pixel(col, row).0.iter().zip(background.0)
+                        .map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+                    let radius = px(crate::theme::scaled_px(9.));
+                    for i in [0., 1., 2.] {
+                        let x = right - px(width * (i + 0.5));
+                        assert!(difference(x - radius - 1, y) <= 2, "button {i} on {material:?}");
+                        assert!((y-radius..=y+radius).any(|row| (x-radius..=x+radius).any(|col| difference(col, row) > 30)),
+                            "missing glyph for button {i} on {material:?}");
+                    }
+                    for inset in [width / 2., gpui::px(2.)] {
+                        let pointer = gpui::point(window.viewport_size().width - inset, crate::theme::h_bar() / 2.);
+                        move_to(window, cx, pointer);
+                        window.draw(cx).clear(cx);
+                        let lit = window.render_to_image()?;
+                        for (x, y) in [(right - px(width / 2.), 1), (image.width() - 2, y)] {
+                            let [r, g, b, _] = lit.get_pixel(x, y).0;
+                            assert!(r > 140 && g < 80 && b < 80, "Close hover at {x},{y}: {r},{g},{b}");
                         }
                     }
-                    if !matched {
-                        break;
-                    }
-                    if !wanted {
-                        let _ = result.send(());
-                    }
                 }
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
+                Ok(())
+            }).and_then(std::convert::identity);
+            let _ = result.send(measured.map_err(|e| e.to_string()));
+            cx.quit();
         });
-    observed
-        .try_recv()
-        .expect("native frame must follow both switch changes");
+    observed.try_recv().unwrap().unwrap();
 }
 
 #[gpui::test]

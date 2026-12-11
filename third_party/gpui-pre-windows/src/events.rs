@@ -1749,12 +1749,13 @@ impl WindowsWindowInner {
                 // Arke: also when only the accent color changed, which this message reports too.
                 let mut callback = self.state.callbacks.appearance_changed.take()?;
 
-                callback();
-                self.state.callbacks.appearance_changed.set(Some(callback));
                 if changed {
                     // zed#63821: keeps the dark frame the Windows 10 top border needs.
                     configure_dwm_dark_mode(handle, new_appearance, self.needs_win10_top_border());
                 }
+                // The app may choose a different frame theme from the desktop's.
+                callback();
+                self.state.callbacks.appearance_changed.set(Some(callback));
             }
         }
         Some(0)

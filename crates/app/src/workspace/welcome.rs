@@ -1613,7 +1613,7 @@ impl Workspace {
                 )
             })
             .child(super::drag_area("welcome-drag", cx).flex_1().h_full())
-            .child(crate::explorer::caption_buttons(window));
+            .child(crate::explorer::caption_buttons(window, cx));
         Some(
             div()
                 .id("welcome-tab")

@@ -59,6 +59,8 @@ features = [
     "Storage",
     # Cloud sync roots (StorageProviderSyncRootManager)
     "Storage_Provider",
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",

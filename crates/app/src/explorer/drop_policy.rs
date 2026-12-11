@@ -291,6 +291,8 @@ impl Allowed {
 /// The place under the pointer, as the surface classifies it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
+    /// Shown at the window edge for a single folder dragged from this pane.
+    SplitPane,
     /// A place that shows a folder; [`DropInput::dest`] says which.
     Folder(Role),
     /// A program, a batch script or a shortcut in the list (a row or a tile), which opens files
@@ -501,6 +503,7 @@ impl Offers {
 /// What letting go does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
+    OpenInSplit,
     /// Nothing happens.
     Nothing,
     /// Into the folder.
@@ -558,6 +561,7 @@ pub(crate) enum Insert {
 /// The drag card's line: a locale key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Label {
+    OpenInSplit,
     Move,
     Copy,
     Shortcut,
@@ -575,6 +579,7 @@ impl Label {
     /// The key in `locales/menus.yml`.
     pub(crate) const fn key(self) -> &'static str {
         match self {
+            Self::OpenInSplit => "menu.open_in_split",
             Self::Move => "dnd.menu_move",
             Self::Copy => "dnd.menu_copy",
             Self::Shortcut => "dnd.menu_shortcut",
@@ -655,6 +660,7 @@ impl DropDecision {
             | Op::Shell(_)
             | Op::AddToShelf
             | Op::OpenWith
+            | Op::OpenInSplit
             | Op::AddFavorite
             | Op::MoveFavorite
             | Op::KeepFavorite
@@ -707,6 +713,10 @@ fn restore_into(input: &DropInput<'_>, role: Role) -> DropDecision {
 /// A drag that carries files (or stands for some).
 fn files(input: &DropInput<'_>) -> DropDecision {
     match input.target {
+        Target::SplitPane if input.source == Source::Files && input.payload.folders == Folders::All && input.button != Button::Right => DropDecision {
+            op: Op::OpenInSplit, accepts: true, ole_effect: None, highlight: Highlight::Into,
+            label: Some(Label::OpenInSplit), keys_matter: false, spring: None,
+        },
         Target::Folder(role) if input.source == Source::Recycled => restore_into(input, role),
         Target::Folder(Role::Favorite) | Target::RecycleBin
             if input.zone != Zone::Middle && can_pin(input) =>
@@ -729,7 +739,7 @@ fn files(input: &DropInput<'_>) -> DropDecision {
             refused(Some(Label::NoTarget), countdown)
         }
         Target::Outside => hand_out(input),
-        Target::FavoritesGap | Target::SidebarSpace | Target::Nothing => {
+        Target::FavoritesGap | Target::SidebarSpace | Target::SplitPane | Target::Nothing => {
             refused(Some(Label::NoTarget), None)
         }
     }
@@ -1026,6 +1036,7 @@ fn favorite(target: Target) -> DropDecision {
         }
         Target::Folder(_)
         | Target::Program
+        | Target::SplitPane
         | Target::Shelf
         | Target::Back
         | Target::MoreLevels

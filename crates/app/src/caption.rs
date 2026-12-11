@@ -18,9 +18,13 @@ pub(crate) fn native_caption(cx: &gpui::App) -> bool {
             .is_some_and(|store| store.read(cx).settings.native_caption)
 }
 
-pub(crate) fn caption_width(window: &gpui::Window) -> Pixels {
-    if window.has_native_caption() {
-        window.native_caption_width()
+pub(crate) fn windows_button_width() -> Pixels {
+    crate::theme::scaled_px(46.)
+}
+
+pub(crate) fn caption_width(cx: &gpui::App) -> Pixels {
+    if native_caption(cx) {
+        windows_button_width() * 3.
     } else {
         crate::theme::h_ctl() * 3. + crate::theme::s_2() * 2.
     }
@@ -63,7 +67,13 @@ pub(crate) fn edge_hit_bounds(
 /// that extra area (outside the button itself, where the button's own hover look doesn't apply)
 /// it paints the hover background, so a flick into the corner lights Close up as it would in
 /// Windows. Put it before the icon so the icon draws on top.
-pub(crate) fn edge_hit(area: WindowControlArea, last: bool, gap: Pixels) -> impl IntoElement {
+pub(crate) fn edge_hit(
+    area: WindowControlArea,
+    last: bool,
+    gap: Pixels,
+    hover: gpui::Rgba,
+    radius: Pixels,
+) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
             edge_hit_bounds(
@@ -83,12 +93,7 @@ pub(crate) fn edge_hit(area: WindowControlArea, last: bool, gap: Pixels) -> impl
             };
             let lit = in_edge(window);
             if lit {
-                let color = if last {
-                    crate::theme::danger_wash(true)
-                } else {
-                    crate::theme::wash_strong()
-                };
-                window.paint_quad(fill(button, color).corner_radii(crate::theme::r_8()));
+                window.paint_quad(fill(button, hover).corner_radii(radius));
             }
             window.insert_window_control_hitbox(area, hitbox);
             // Draw again when the pointer enters or leaves the extra area.

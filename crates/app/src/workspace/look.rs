@@ -80,7 +80,7 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
         theme::set_dark(dark);
         window.refresh();
     }
-    if theme::mica()
+    if (theme::mica() || look.native_caption)
         && let Some(hwnd) = Explorer::owner_from(window)
     {
         crate::platform::sys::set_dark_frame(hwnd, dark);

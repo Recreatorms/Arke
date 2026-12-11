@@ -316,8 +316,57 @@ impl Workspace {
 
     /// While dragging a tab over the content area, the right half is a drop zone for split view (Arc's split gesture).
     pub(super) fn render_split_drop_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let from = self.tab_drag.tab?;
         let into = self.active;
+        if self.tab_drag.tab.is_none() {
+            use crate::explorer::{
+                DropPlace, ListDragStart, RightDrag, TakesDrops, drop_policy::Target,
+            };
+            if !cx.has_active_drag()
+                || cx.has_global::<RightDrag>()
+                || self.tabs[into].is_split()
+                || self.page_shown()
+            {
+                return None;
+            }
+            let folder = cx
+                .try_global::<ListDragStart>()?
+                .single_folder_from(self.active_view().entity_id())?;
+            if crate::archive_browser::Location::parse(folder).is_some() {
+                return None;
+            }
+            let title = folder
+                .file_name()
+                .unwrap_or(folder.as_os_str())
+                .to_string_lossy();
+            let place = DropPlace::new(Target::SplitPane, Self::tab_target(&cx.weak_entity()));
+            return Some(
+                div()
+                    .id("folder-split-zone")
+                    .debug_selector(|| "folder-split-zone".to_owned())
+                    .absolute()
+                    .top(Self::top_rows_height(cx))
+                    .bottom(theme::paper_gap())
+                    .right_0()
+                    .w((self.panes_width_hint() / 4.).min(theme::scaled_px(172.)))
+                    .occlude()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(theme::s_8())
+                    .px(theme::s_8())
+                    .rounded(theme::r_paper())
+                    .border_2()
+                    .border_color(theme::signal_line())
+                    .bg(theme::overlay())
+                    .text_center()
+                    .text_color(theme::text())
+                    .child(t!("split.drop_here", name = title).into_owned())
+                    .drop_target(place)
+                    .into_any_element(),
+            );
+        }
+        let from = self.tab_drag.tab?;
         if from == into
             || self.tabs.get(from).is_none_or(Tab::is_split)
             || self.tabs[into].is_split()

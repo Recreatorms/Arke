@@ -339,6 +339,11 @@ pub(crate) struct ListDragStart {
 impl gpui::Global for ListDragStart {}
 
 impl ListDragStart {
+    pub(crate) fn single_folder_from(&self, source: gpui::EntityId) -> Option<&Path> {
+        let [folder] = self.folders.as_deref()? else { return None };
+        (self.source == source).then_some(folder.as_path())
+    }
+
     /// Reads what a drag from `dragged`'s list carries, as it starts.
     fn record(dragged: &DraggedFiles, cx: &mut App) {
         let Some(list) = dragged.source.upgrade() else {
@@ -807,6 +812,7 @@ const fn op_icon(op: Op) -> Icon {
         Op::Recycle | Op::DeletePermanently => Icon::Trash,
         Op::AddToShelf => Icon::Shelf,
         Op::OpenWith => Icon::OpenWith,
+        Op::OpenInSplit => Icon::Split,
         Op::AddFavorite | Op::MoveFavorite => Icon::Pin,
         Op::Nothing | Op::KeepFavorite | Op::RemoveFavorite | Op::HandOut { .. } => Icon::Folder,
     }
@@ -2229,6 +2235,11 @@ pub(crate) fn apply(
     }
     let paths = Arc::unwrap_or_clone(paths);
     match decision.op {
+        Op::OpenInSplit => {
+            if let [path] = paths.as_slice() {
+                runner.update(cx, |_, cx| cx.emit(super::ExplorerEvent::OpenInSplit { path: path.clone() }));
+            }
+        }
         Op::Transfer(transfer) => {
             if let Some(dest) = dest {
                 transfer_into(source, paths, dest, transfer, runner, cx);
