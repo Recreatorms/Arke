@@ -54,8 +54,11 @@ pub(crate) fn save_place(window: WindowId, place: WindowPlace, cx: &mut App) {
 /// A window became the active one: it is where folders from outside go
 /// ([`LastActiveWindow`]), and it comes first in the session, so a restore puts it in front again.
 pub(crate) fn activated(handle: AnyWindowHandle, cx: &mut App) {
-    cx.set_global(LastActiveWindow(Some(handle)));
     let window = handle.window_id();
+    if crate::file_dialogs::is_picker_window(window, cx) {
+        return;
+    }
+    cx.set_global(LastActiveWindow(Some(handle)));
     change(cx, |open| {
         if let Some(ix) = open.iter().position(|(id, _)| *id == window)
             && ix > 0
@@ -75,10 +78,10 @@ pub(crate) fn keep_all(cx: &mut App) {
 }
 
 fn closed(cx: &mut App, window: WindowId) {
-    let others = cx
-        .windows()
-        .iter()
-        .any(|w| w.downcast::<Workspace>().is_some());
+    let others = cx.windows().iter().any(|w| {
+        w.downcast::<Workspace>().is_some()
+            && !crate::file_dialogs::is_picker_window(w.window_id(), cx)
+    });
     if others {
         change(cx, |open| open.retain(|(id, _)| *id != window));
     } else {

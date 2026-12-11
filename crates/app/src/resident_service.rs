@@ -19,7 +19,7 @@ pub(crate) fn quit_with_last_window(resident: bool, cx: &mut App) {
                 .read(cx)
                 .settings
                 .keep_running;
-        if !keep && cx.windows().is_empty() {
+        if !keep && !crate::file_dialogs::watching(cx) && cx.windows().is_empty() {
             log::info!("last window closed, not staying in the background: quitting");
             update_quiet::quit(update_quiet::QuitReason::User, cx);
         }
@@ -112,6 +112,7 @@ pub(crate) fn start_resident_service(
                 Request::Select { folder, items } => select_items(cx, &services, &folder, &items),
                 Request::Open(open) => handle_open(cx, &services, open, received),
                 Request::Search(text) => handle_search(cx, &services, text, received),
+                Request::WatchFileDialogs => crate::file_dialogs::start(&services, cx),
                 // Answered on the pipe thread.
                 Request::Api(_) => false,
             });

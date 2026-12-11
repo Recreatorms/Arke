@@ -1,7 +1,8 @@
-//! Recognizes owned Windows Open dialogs and keeps their result channel alive.
+//! Recognizes owned Windows file and folder dialogs and keeps their result channel alive.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WAIT_OBJECT_0, WPARAM};
@@ -22,7 +23,7 @@ use windows::Win32::UI::Accessibility::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BSTR, Interface as _, w};
 
-use super::{FileType, OpenDialog};
+use super::{FileType, Mode, OpenDialog};
 use crate::shell::WindowRef;
 
 const FILE_NAME_ID: i32 = 0x47c;
@@ -237,7 +238,7 @@ pub(super) enum Command {
         dialog: Dialog,
         path: PathBuf,
         filter: Option<usize>,
-        reply: flume::Sender<Result<(), String>>,
+        reply: flume::Sender<Result<(), &'static str>>,
     },
     Restore(Dialog),
 }
@@ -246,12 +247,12 @@ pub(super) enum Event {
     Open(Dialog, Option<Caller>, OpenDialog),
     Activate(Dialog),
     Gone(Dialog, bool),
-    Stop,
 }
 
 struct Occluded(Dialog);
 
 struct Takeover {
+    mode: Mode,
     started: Instant,
     hidden: Occluded,
     ready: bool,
@@ -260,8 +261,9 @@ struct Takeover {
 }
 
 impl Takeover {
-    fn new(hidden: Occluded) -> Self {
+    fn new(hidden: Occluded, mode: Mode) -> Self {
         Self {
+            mode,
             started: Instant::now(),
             hidden,
             ready: false,
@@ -473,7 +475,6 @@ pub(super) fn watch(
     let stop = HANDLE(stop_handle as *mut _);
     // SAFETY: the worker owns its COM apartment and all UI Automation objects.
     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
-        let _ = events.send(Event::Stop);
         return;
     }
     let automation: Option<IUIAutomation> =
@@ -492,7 +493,6 @@ pub(super) fn watch(
     drop(automation);
     // SAFETY: balances the successful call above.
     unsafe { CoUninitialize() };
-    let _ = events.send(Event::Stop);
 }
 
 fn watch_windows(
@@ -612,9 +612,12 @@ fn watch_windows(
             // Before the dialog is shown, recognize it from native controls. Accessibility
             // queries on a partially initialized dialog can wait for the caller's UI thread.
             let accessibility = automation.filter(|_| foreground == hwnd && dialog.visible());
-            if !controls.is_open(hwnd, accessibility) || !dialog.alive() {
+            let Some(mode) = controls
+                .mode(hwnd, accessibility)
+                .filter(|_| dialog.alive())
+            else {
                 continue;
-            }
+            };
             let caller = dialog.caller(prior_window);
             let Some(hidden) = Occluded::new(dialog) else {
                 continue;
@@ -623,7 +626,11 @@ fn watch_windows(
             if let Some(previous) = active.take() {
                 let _ = events.send(Event::Gone(previous.hidden.0, false));
             }
-            let (types, selected) = controls.types();
+            let (types, selected) = if mode == Mode::File {
+                controls.types()
+            } else {
+                (Vec::new(), 0)
+            };
             let initial_name = text(controls.edit, 1024)
                 .or_else(|| {
                     let edit = uia_input(hwnd, automation)?;
@@ -640,12 +647,13 @@ fn watch_windows(
                     .flatten()
             });
             seen.push(dialog);
-            active = Some(Takeover::new(hidden));
+            active = Some(Takeover::new(hidden, mode));
             if events
                 .send(Event::Open(
                     dialog,
                     caller,
                     OpenDialog {
+                        mode,
                         types,
                         selected,
                         initial_name,
@@ -692,23 +700,21 @@ fn handle(
             path,
             filter,
             reply,
-        } if target == dialog && current.ready => match submit(dialog, &path, filter, automation) {
-            Ok(()) => {
-                if wait_for_close(dialog) {
-                    *active = None;
-                    let _ = reply.send(Ok(()));
-                } else {
-                    let _ = reply.send(Err(super::label(
-                        "Windows kept the selection open. Check the file and try again.",
-                        "Приложение не приняло файл. Проверь имя и тип файла и попробуй снова.",
-                    )
-                    .into()));
+        } if target == dialog && current.ready => {
+            match submit(dialog, current.mode, &path, filter, automation) {
+                Ok(()) => {
+                    if wait_for_close(dialog) {
+                        *active = None;
+                        let _ = reply.send(Ok(()));
+                    } else {
+                        let _ = reply.send(Err(selection_rejected(current.mode)));
+                    }
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
                 }
             }
-            Err(error) => {
-                let _ = reply.send(Err(error));
-            }
-        },
+        }
         Command::Restore(target) if target == dialog => {
             *active = None;
             dialog.raise();
@@ -899,22 +905,16 @@ impl Controls {
         controls
     }
 
-    fn is_open(&self, hwnd: HWND, automation: Option<&IUIAutomation>) -> bool {
+    fn mode(&self, hwnd: HWND, automation: Option<&IUIAutomation>) -> Option<Mode> {
         if let Some(caption) = text(self.button, 48) {
-            return open_caption(&caption)
-                && (!self.edit.is_invalid() || uia_input(hwnd, automation).is_some());
+            return dialog_caption(&caption)
+                .filter(|_| !self.edit.is_invalid() || uia_input(hwnd, automation).is_some());
         }
-        let Some((automation, root)) = uia_root(hwnd, automation) else {
-            return false;
-        };
-        let Some(button) = uia_control(automation, &root, "1", false) else {
-            return false;
-        };
+        let (automation, root) = uia_root(hwnd, automation)?;
+        let button = uia_control(automation, &root, "1", false)?;
         // SAFETY: this is the accessibility control rooted at the verified modal.
-        let caption = unsafe { button.CurrentName() }
-            .ok()
-            .map_or_else(String::new, |name| name.to_string());
-        open_caption(&caption) && uia_value(automation, &root).is_some()
+        let caption = unsafe { button.CurrentName() }.ok()?.to_string();
+        dialog_caption(&caption).filter(|_| uia_value(automation, &root).is_some())
     }
 
     fn types(&self) -> (Vec<FileType>, usize) {
@@ -952,9 +952,15 @@ impl Controls {
     }
 }
 
-fn open_caption(text: &str) -> bool {
+fn dialog_caption(text: &str) -> Option<Mode> {
     let text = text.trim().trim_end_matches(['.', '…']).replace('&', "");
-    matches!(text.to_lowercase().as_str(), "open" | "открыть")
+    match text.to_lowercase().as_str() {
+        "open" | "открыть" => Some(Mode::File),
+        "select folder" | "choose folder" | "pick folder" | "выбор папки" | "выбрать папку" => {
+            Some(Mode::Folder)
+        }
+        _ => None,
+    }
 }
 
 fn send(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Option<usize> {
@@ -1130,22 +1136,26 @@ fn known_address(name: &str) -> Option<PathBuf> {
 
 fn submit(
     dialog: Dialog,
-    path: &std::path::Path,
+    mode: Mode,
+    path: &Path,
     filter: Option<usize>,
     automation: Option<&IUIAutomation>,
-) -> Result<(), String> {
-    if !path.is_file() {
-        return Err(super::label("The file is unavailable.", "Файл недоступен.").into());
+) -> Result<(), &'static str> {
+    match mode {
+        Mode::File if !path.is_file() => {
+            return Err("file_dialog.file_unavailable");
+        }
+        Mode::Folder if !path.is_dir() => {
+            return Err("file_dialog.folder_unavailable");
+        }
+        _ => {}
     }
-    let error = || {
-        super::label(
-            "Could not return the file to Windows.",
-            "Не удалось передать файл в Windows.",
-        )
-        .to_owned()
+    let error = match mode {
+        Mode::File => "file_dialog.file_return_failed",
+        Mode::Folder => "file_dialog.folder_return_failed",
     };
     if !dialog.alive() {
-        return Err(error());
+        return Err(error);
     }
     let hwnd = dialog.hwnd();
     let controls = Controls::read(hwnd);
@@ -1164,23 +1174,72 @@ fn submit(
             );
         }
     }
-    let utf16 = arke_core::wide(path.as_os_str());
+    let already_in_folder = mode == Mode::Folder
+        && start_folder(hwnd, &controls, automation)
+            .is_some_and(|current| arke_core::path::same(&current, path));
+    let value = if already_in_folder {
+        OsStr::new("")
+    } else {
+        path.as_os_str()
+    };
+    confirm_value(dialog, &controls, value, automation).ok_or(error)?;
+    if mode == Mode::File || already_in_folder {
+        return Ok(());
+    }
+
+    // The folder picker can treat a full path as navigation. Only confirm the current folder
+    // after Windows reports that it reached the exact directory the user selected in Arke.
+    let start = Instant::now();
+    while dialog.alive() && start.elapsed() < Duration::from_millis(1200) {
+        if dismiss_file_error(dialog) {
+            return Err(selection_rejected(mode));
+        }
+        let controls = Controls::read(hwnd);
+        if start_folder(hwnd, &controls, automation)
+            .is_some_and(|current| arke_core::path::same(&current, path))
+        {
+            return confirm_value(dialog, &controls, OsStr::new(""), automation).ok_or(error);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if dialog.alive() {
+        Err(selection_rejected(mode))
+    } else {
+        Ok(())
+    }
+}
+
+fn selection_rejected(mode: Mode) -> &'static str {
+    match mode {
+        Mode::File => "file_dialog.file_rejected",
+        Mode::Folder => "file_dialog.folder_rejected",
+    }
+}
+
+fn confirm_value(
+    dialog: Dialog,
+    controls: &Controls,
+    value: &OsStr,
+    automation: Option<&IUIAutomation>,
+) -> Option<()> {
+    let hwnd = dialog.hwnd();
+    let utf16 = arke_core::wide(value);
     let expected = &utf16[..utf16.len() - 1];
     let native_value = send(controls.edit, WM_SETTEXT, 0, utf16.as_ptr() as isize) == Some(1)
         && text_wide(controls.edit, utf16.len() + 1).as_deref() == Some(expected);
     if !native_value {
-        let edit = uia_input(hwnd, automation).ok_or_else(error)?;
+        let edit = uia_input(hwnd, automation)?;
         let value = BSTR::from_wide(expected);
         // SAFETY: the string lives through the call, and the edit is scoped to the modal.
         unsafe {
-            edit.SetValue(&value).map_err(|_| error())?;
-            if edit.CurrentValue().map_err(|_| error())? != value {
-                return Err(error());
+            edit.SetValue(&value).ok()?;
+            if edit.CurrentValue().ok()? != value {
+                return None;
             }
         }
     }
     if !dialog.alive() {
-        return Err(error());
+        return None;
     }
     if !controls.button.is_invalid() {
         // SAFETY: the command is the Open button's notification to its verified modal.
@@ -1192,27 +1251,30 @@ fn submit(
                 LPARAM(controls.button.0 as isize),
             )
         }
-        .map_err(|_| error());
+        .ok();
     }
-    let (automation, root) = uia_root(hwnd, automation).ok_or_else(error)?;
-    let button = uia_control(automation, &root, "1", false).ok_or_else(error)?;
+    let (automation, root) = uia_root(hwnd, automation)?;
+    let button = uia_control(automation, &root, "1", false)?;
     // SAFETY: the dialog and its Open button were verified before it was presented to the user.
     unsafe {
         button
             .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
             .and_then(|invoke| invoke.Invoke())
     }
-    .map_err(|_| error())
+    .ok()
 }
 
 #[cfg(test)]
 #[test]
-fn open_buttons_do_not_match_save_or_folder_controls() {
+fn picker_buttons_distinguish_files_and_folders_from_save() {
     for text in ["&Open", "О&ткрыть", "Open…"] {
-        assert!(open_caption(text));
+        assert_eq!(dialog_caption(text), Some(Mode::File));
     }
-    for text in ["Save", "Сохранить", "Select folder", "Выбор папки", "OK"] {
-        assert!(!open_caption(text));
+    for text in ["Select &Folder", "Выбор папки", "Выбрать папку"] {
+        assert_eq!(dialog_caption(text), Some(Mode::Folder));
+    }
+    for text in ["Save", "Сохранить", "OK"] {
+        assert_eq!(dialog_caption(text), None);
     }
 }
 
@@ -1298,7 +1360,7 @@ fn file_dialog_waits_for_the_native_show_and_activates_once_per_return_to_its_ca
     };
     let matches = [caller, owner, dialog_window, unrelated, HWND::default()]
         .map(|window| dialog.matches_foreground(window));
-    let mut takeover = Takeover::new(Occluded(dialog));
+    let mut takeover = Takeover::new(Occluded(dialog), Mode::File);
     let before_ready = takeover.request_activation(caller, unrelated);
     takeover.ready = true;
     let before_native_show = takeover.request_activation(caller, unrelated);

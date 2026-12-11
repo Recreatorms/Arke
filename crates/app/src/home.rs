@@ -464,6 +464,7 @@ fn card_label(label: CardName) -> AnyElement {
     reason = "independent page, preview and recent-file states"
 )]
 pub(crate) struct HomePage {
+    window_id: gpui::WindowId,
     pub(crate) computer: bool,
     favorites_only: bool,
     preview_motion: crate::motion::PanelMotion,
@@ -656,6 +657,7 @@ impl HomePage {
         let search = cx.new(|cx| SearchBox::new(page, window, cx));
         let searched = cx.subscribe_in(&search, window, Self::on_search);
         let mut this = Self {
+            window_id: window.window_handle().window_id(),
             computer: location == arke_core::NavPage::ThisPc,
             favorites_only: location == arke_core::NavPage::Favorites,
             preview_motion: crate::motion::PanelMotion::default(),
@@ -879,7 +881,7 @@ impl HomePage {
     }
 
     fn open_file(&self, path: PathBuf, cx: &mut Context<Self>) {
-        if crate::file_dialogs::submit(cx, std::slice::from_ref(&path)) {
+        if crate::file_dialogs::submit(self.window_id, cx, std::slice::from_ref(&path)) {
             return;
         }
         crate::search_history::SearchHistory::record(&path, false, cx);

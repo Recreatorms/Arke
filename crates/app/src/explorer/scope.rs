@@ -705,7 +705,15 @@ impl Explorer {
                 None
             } else {
                 // Similar names (#396) only once asked for, or when none match as typed.
-                g.search(query.clone(), MAX_COMPUTER_HITS, self.similar_opened(), cx)
+                let query = if crate::file_dialogs::folders_only(self.window_id, cx) {
+                    let (mut terms, text) = iq::take_conditions(&query, false);
+                    terms.retain(|term| !term.eq_ignore_ascii_case("file:"));
+                    terms.insert(0, "folder:".to_owned());
+                    iq::join_conditions(&terms, &text)
+                } else {
+                    query
+                };
+                g.search(query, MAX_COMPUTER_HITS, self.similar_opened(), cx)
             }
         });
         let Some(search) = search else {
@@ -836,7 +844,6 @@ impl Explorer {
     }
 
     fn computer_off_state(cx: &mut Context<Self>) -> AnyElement {
-        let picker = GlobalSearch::global(cx).is_some_and(|g| g.read(cx).picker());
         div()
             .flex_1()
             .flex()
@@ -856,33 +863,28 @@ impl Explorer {
                     .text_color(theme::text_muted())
                     .child(t!("scope.computer_off").to_string()),
             )
-            .when(!picker, |state| {
-                state
-                    .child(
-                        div()
-                            .max_w(crate::theme::scaled_px(420.))
-                            .text_center()
-                            .text_size(theme::fs_12())
-                            .text_color(theme::text_subtle())
-                            .child(t!("search.index_enable_tip").to_string()),
-                    )
-                    .child(
-                        crate::components::Button::new(
-                            "scope-enable-index",
-                            t!("scope.enable").into_owned(),
-                        )
-                        .variant(crate::components::ButtonVariant::Primary)
-                        .size(crate::components::ButtonSize::Regular)
-                        .into_div()
-                        .mt(theme::s_8())
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                GlobalSearch::enable(cx);
-                                this.run_global(cx);
-                            },
-                        )),
-                    )
-            })
+            .child(
+                div()
+                    .max_w(crate::theme::scaled_px(420.))
+                    .text_center()
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text_subtle())
+                    .child(t!("search.index_enable_tip").to_string()),
+            )
+            .child(
+                crate::components::Button::new(
+                    "scope-enable-index",
+                    t!("scope.enable").into_owned(),
+                )
+                .variant(crate::components::ButtonVariant::Primary)
+                .size(crate::components::ButtonSize::Regular)
+                .into_div()
+                .mt(theme::s_8())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    GlobalSearch::enable(cx);
+                    this.run_global(cx);
+                })),
+            )
             .into_any_element()
     }
 
@@ -1379,7 +1381,7 @@ fn index_control_state(cx: &App) -> (Option<(bool, bool)>, bool) {
         return (None, false);
     };
     let g = global.read(cx);
-    if !g.enabled() || g.picker() {
+    if !g.enabled() {
         return (None, false);
     }
     let status = g.status;

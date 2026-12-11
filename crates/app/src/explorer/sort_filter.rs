@@ -254,7 +254,7 @@ impl Explorer {
 
     #[cfg(windows)]
     pub(crate) fn refresh_file_dialog_filter(&mut self, cx: &mut Context<Self>) {
-        self.dialog_type_filter = crate::file_dialogs::active_filter(cx);
+        self.dialog_type_filter = crate::file_dialogs::active_filter(self.window_id, cx);
         if let Some(view) = self.view() {
             self.selection.retain_visible(&view);
         }

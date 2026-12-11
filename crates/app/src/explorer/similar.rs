@@ -140,16 +140,24 @@ impl Explorer {
     }
 
     /// The subfolder search's query.
-    pub(super) fn search_query(&self) -> iq::Query {
-        iq::Query {
+    pub(super) fn search_query(&self, cx: &gpui::App) -> iq::Query {
+        let mut query = iq::Query {
             names: self.search_names(),
             ..iq::Query::parse(&self.query, crate::platform::sys::clock())
+        };
+        if crate::file_dialogs::folders_only(self.window_id, cx) {
+            query.kind = Some(iq::Kind::Folder);
         }
+        query
     }
 
     /// The finished exact search found nothing in the subfolders: look for similar names instead.
     /// Returns whether it did (the empty result is then not shown).
-    pub(super) fn fall_back_to_similar(&mut self, results: &arke_core::SearchResults) -> bool {
+    pub(super) fn fall_back_to_similar(
+        &mut self,
+        results: &arke_core::SearchResults,
+        cx: &gpui::App,
+    ) -> bool {
         if results.searching
             || !results.hits.is_empty()
             || self.search_names() != NameMatch::Exact
@@ -158,7 +166,7 @@ impl Explorer {
             return false;
         }
         self.similar.fallback = Some(self.query.clone());
-        self.search.service.set_parsed(self.search_query());
+        self.search.service.set_parsed(self.search_query(cx));
         true
     }
 
@@ -293,7 +301,7 @@ impl Explorer {
                 if self.search.global {
                     self.run_global(cx);
                 } else if self.search.root.is_some() {
-                    self.search.service.set_parsed(self.search_query());
+                    self.search.service.set_parsed(self.search_query(cx));
                 }
             }
             Some((_, SimilarRow::Open)) => {
@@ -303,7 +311,7 @@ impl Explorer {
                     // A query in flight would bring them back.
                     self.pc_query.cancel();
                 } else if self.search.root.is_some() {
-                    self.search.service.set_parsed(self.search_query());
+                    self.search.service.set_parsed(self.search_query(cx));
                 }
             }
             Some((_, SimilarRow::Only)) | None => return,

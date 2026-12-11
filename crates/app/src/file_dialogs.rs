@@ -1,4 +1,4 @@
-//! A standard Arke workspace in the role of a file chooser.
+//! A standard Arke workspace in the role of a file or folder chooser.
 
 #[cfg(windows)]
 mod native;
@@ -6,10 +6,37 @@ mod native;
 mod service;
 
 #[cfg(windows)]
-pub(crate) use service::run_cli;
+pub(crate) use service::{start, stop, watching};
+
+#[cfg(not(windows))]
+pub(crate) fn start(_: &crate::explorer::Services, _: &mut gpui::App) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub(crate) fn watching(_: &gpui::App) -> bool {
+    false
+}
+
+pub(crate) fn is_picker_window(_window: gpui::WindowId, _cx: &gpui::App) -> bool {
+    #[cfg(windows)]
+    if let Some(picker) = _cx.try_global::<Picker>() {
+        return picker.window == Some(_window);
+    }
+    false
+}
+
+#[cfg(windows)]
+pub(crate) fn register_window(window: gpui::WindowId, cx: &mut App) {
+    cx.update_global::<Picker, _>(|picker, _| picker.window = Some(window));
+}
 
 #[cfg(windows)]
 use gpui::{App, Context, Div, Entity, Global, Subscription, Window, div, prelude::*};
+#[cfg(windows)]
+use rust_i18n::t;
+#[cfg(windows)]
+use std::borrow::Cow;
 #[cfg(windows)]
 use std::path::{Path, PathBuf};
 
@@ -22,7 +49,15 @@ use crate::workspace::Workspace;
 use crate::{explorer::Explorer, theme};
 
 #[cfg(windows)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    File,
+    Folder,
+}
+
+#[cfg(windows)]
 struct OpenDialog {
+    mode: Mode,
     types: Vec<FileType>,
     selected: usize,
     initial_name: String,
@@ -70,23 +105,108 @@ impl FileType {
         Self::new(title, Some(index))
     }
 
-    fn caption<'a>(&'a self, all_files: &'a str) -> &'a str {
+    fn type_name(&self) -> &str {
+        let title = self.title.trim();
+        title
+            .rsplit_once('(')
+            .filter(|(_, masks)| masks.ends_with(')') && masks.contains("*."))
+            .map_or(title, |(name, _)| name.trim_end())
+    }
+
+    fn caption(&self, locale: &str) -> Cow<'_, str> {
         if self.all_files {
-            all_files
-        } else if self.suffixes.len() > 1 {
-            self.title
-                .split_once(" (")
-                .map_or(&self.title, |(caption, _)| caption)
-        } else {
-            &self.title
+            return t!("file_dialog.all_files", locale = locale);
         }
+        let name = self.type_name();
+        let normalized = name.to_ascii_lowercase();
+        let key = match normalized.as_str() {
+            "image files" | "images" | "picture files" | "pictures" => "filter.type_image",
+            "audio files" | "audio" | "sound files" => "filter.type_audio",
+            "video files" | "video" | "videos" | "movie files" => "filter.type_video",
+            "document files" | "documents" => "filter.type_document",
+            "text files" | "plain text files" => "file_dialog.text_files",
+            "archive files" | "archives" | "compressed files" => "filter.type_archive",
+            "source files" | "source code" => "filter.type_code",
+            "applications" | "application files" | "program files" => "filter.type_app",
+            "all supported files" | "supported files" | "all supported formats" => {
+                "file_dialog.supported_files"
+            }
+            "custom" | "custom files" => "file_dialog.custom_files",
+            "" | "files" => "file_dialog.files",
+            _ => "",
+        };
+        if !key.is_empty() {
+            t!(key, locale = locale)
+        } else if let Some(format) = normalized.strip_suffix(" files")
+            && (self.suffixes.iter().any(|suffix| suffix == format)
+                || arke_core::filetype::kind_for_extension(format)
+                    != arke_core::filetype::FileKind::Other)
+        {
+            let format = &name[..format.len()];
+            t!("file_dialog.format_files", locale = locale, format = format)
+        } else {
+            Cow::Borrowed(name)
+        }
+    }
+
+    fn masks(&self) -> impl Iterator<Item = String> + '_ {
+        self.suffixes.iter().map(|suffix| format!("*.{suffix}"))
     }
 }
 
 #[cfg(windows)]
+fn picker_file_types(native: &[FileType]) -> Vec<FileType> {
+    let mut types = native.to_vec();
+    if !native.iter().any(|kind| kind.all_files) {
+        types.push(FileType::new("*.*".into(), None));
+    }
+    if native.iter().all(|kind| kind.all_files) {
+        types.extend(
+            [
+                "Images (*.png; *.jpg; *.jpeg; *.webp; *.gif; *.svg)",
+                "Archives (*.zip; *.7z; *.rar; *.tar.gz)",
+                "Documents (*.pdf; *.docx; *.txt; *.xlsx)",
+            ]
+            .into_iter()
+            .map(|title| FileType::new(title.to_owned(), None)),
+        );
+    }
+    types
+}
+
+#[cfg(windows)]
+fn picker_type_captions(types: &[FileType], locale: &str) -> Vec<String> {
+    let captions: Vec<_> = types.iter().map(|kind| kind.caption(locale)).collect();
+    let mut seen = std::collections::HashMap::new();
+    captions
+        .iter()
+        .zip(types)
+        .map(|(caption, kind)| {
+            let same_row = captions.iter().zip(types).filter(|(other, other_kind)| {
+                *other == caption && other_kind.suffixes == kind.suffixes
+            });
+            if same_row.count() <= 1 {
+                return caption.to_string();
+            }
+            let position = seen
+                .entry((caption.as_ref(), kind.suffixes.as_ref()))
+                .or_insert(0);
+            *position += 1;
+            format!("{caption} · {position}")
+        })
+        .collect()
+}
+
+#[cfg(windows)]
 pub(crate) struct TypeFilter {
-    suffixes: std::sync::Arc<[String]>,
+    rule: FilterRule,
     cache: std::cell::RefCell<Option<FilteredEntries>>,
+}
+
+#[cfg(windows)]
+enum FilterRule {
+    Folders,
+    Extensions(std::sync::Arc<[String]>),
 }
 
 #[cfg(windows)]
@@ -102,9 +222,6 @@ impl TypeFilter {
         entries: std::sync::Arc<Vec<arke_core::Entry>>,
     ) -> std::sync::Arc<Vec<arke_core::Entry>> {
         use std::sync::Arc;
-        if self.suffixes.is_empty() {
-            return entries;
-        }
         let mut cache = self.cache.borrow_mut();
         if let Some((source, filtered)) = cache.as_ref()
             && Arc::ptr_eq(source, &entries)
@@ -114,8 +231,11 @@ impl TypeFilter {
         let filtered = Arc::new(
             entries
                 .iter()
-                .filter(|entry| {
-                    entry.is_dir_like() || matches_suffixes(&entry.name, &self.suffixes)
+                .filter(|entry| match &self.rule {
+                    FilterRule::Folders => entry.is_dir_like(),
+                    FilterRule::Extensions(suffixes) => {
+                        entry.is_dir_like() || matches_suffixes(&entry.name, suffixes)
+                    }
                 })
                 .cloned()
                 .collect(),
@@ -138,17 +258,37 @@ fn matches_suffixes(name: &str, suffixes: &[String]) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) fn active_filter(cx: &App) -> Option<TypeFilter> {
+pub(crate) fn active_filter(window: gpui::WindowId, cx: &App) -> Option<TypeFilter> {
+    if !is_picker_window(window, cx) {
+        return None;
+    }
     let picker = cx.try_global::<Picker>()?;
-    let kind = picker.types.get(picker.selected)?;
-    (!kind.suffixes.is_empty()).then(|| TypeFilter {
-        suffixes: kind.suffixes.clone(),
+    let rule = if picker.mode == Mode::Folder {
+        FilterRule::Folders
+    } else {
+        let kind = picker.types.get(picker.selected)?;
+        if kind.suffixes.is_empty() {
+            return None;
+        }
+        FilterRule::Extensions(kind.suffixes.clone())
+    };
+    Some(TypeFilter {
+        rule,
         cache: std::cell::RefCell::default(),
     })
 }
 
+pub(crate) fn folders_only(_window: gpui::WindowId, _cx: &gpui::App) -> bool {
+    #[cfg(windows)]
+    if let Some(picker) = _cx.try_global::<Picker>() {
+        return picker.window == Some(_window) && picker.mode == Mode::Folder;
+    }
+    false
+}
+
 #[cfg(windows)]
 struct Picker {
+    mode: Mode,
     request: Request,
     name: Entity<TextInput>,
     types: Vec<FileType>,
@@ -157,7 +297,7 @@ struct Picker {
     drop_open: bool,
     sending: bool,
     ready: bool,
-    error: Option<String>,
+    error: Option<&'static str>,
     window: Option<gpui::WindowId>,
     input: Option<Subscription>,
 }
@@ -175,7 +315,7 @@ impl Request {
         &self,
         path: PathBuf,
         filter: Option<usize>,
-        reply: flume::Sender<Result<(), String>>,
+        reply: flume::Sender<Result<(), &'static str>>,
     ) -> bool {
         self.commands
             .send(native::Command::Open {
@@ -209,41 +349,12 @@ impl Picker {
             field.set_text(open.initial_name.clone(), cx);
             field
         });
-        let mut types = open.types.clone();
-        types.extend(
-            [
-                ("*.*", None),
-                (
-                    label(
-                        "Images (*.png; *.jpg; *.jpeg; *.webp; *.gif; *.svg)",
-                        "Изображения (*.png; *.jpg; *.jpeg; *.webp; *.gif; *.svg)",
-                    ),
-                    None,
-                ),
-                (
-                    label(
-                        "Documents (*.pdf; *.docx; *.txt; *.xlsx)",
-                        "Документы (*.pdf; *.docx; *.txt; *.xlsx)",
-                    ),
-                    None,
-                ),
-                (
-                    label(
-                        "Archives (*.zip; *.7z; *.rar; *.tar.gz)",
-                        "Архивы (*.zip; *.7z; *.rar; *.tar.gz)",
-                    ),
-                    None,
-                ),
-            ]
-            .into_iter()
-            .map(|(title, native)| FileType::new(title.to_owned(), native))
-            .filter(|kind| {
-                !open.types.iter().any(|original| {
-                    original.title == kind.title || (kind.all_files && original.all_files)
-                })
-            }),
-        );
+        let types = match open.mode {
+            Mode::File => picker_file_types(&open.types),
+            Mode::Folder => Vec::new(),
+        };
         Self {
+            mode: open.mode,
             request,
             name,
             types,
@@ -260,15 +371,6 @@ impl Picker {
 }
 
 #[cfg(windows)]
-fn label(english: &'static str, russian: &'static str) -> &'static str {
-    if rust_i18n::locale().starts_with("ru") {
-        russian
-    } else {
-        english
-    }
-}
-
-#[cfg(windows)]
 fn local_path(path: &Path) -> bool {
     path.is_absolute()
         && !arke_core::remote::is_remote(path)
@@ -277,19 +379,31 @@ fn local_path(path: &Path) -> bool {
 
 /// Handles Open in a picker. The regular file manager keeps its usual Open actions.
 #[cfg(windows)]
-pub(crate) fn submit(cx: &mut App, paths: &[PathBuf]) -> bool {
-    let Some(picker) = cx.try_global::<Picker>() else {
+pub(crate) fn submit(window: gpui::WindowId, cx: &mut App, paths: &[PathBuf]) -> bool {
+    let Some(picker) = cx
+        .try_global::<Picker>()
+        .filter(|picker| picker.window == Some(window))
+    else {
         return false;
     };
     if !picker.ready || picker.sending || paths.is_empty() {
         return true;
     }
+    let mode = picker.mode;
     let [path] = paths else {
-        show_error(label("Choose one file.", "Выбери один файл."), cx);
+        let message = match mode {
+            Mode::File => "file_dialog.one_file",
+            Mode::Folder => "file_dialog.one_folder",
+        };
+        show_error(message, cx);
         return true;
     };
     if !local_path(path) {
-        show_error(label("Choose a local file.", "Выбери локальный файл."), cx);
+        let message = match mode {
+            Mode::File => "file_dialog.local_file",
+            Mode::Folder => "file_dialog.local_folder",
+        };
+        show_error(message, cx);
         return true;
     }
     let target = picker.request.dialog;
@@ -299,13 +413,7 @@ pub(crate) fn submit(cx: &mut App, paths: &[PathBuf]) -> bool {
         .and_then(|kind| kind.native);
     let (reply, result) = flume::bounded(1);
     if !picker.request.open(path.clone(), filter, reply) {
-        show_error(
-            label(
-                "The file request has closed.",
-                "Запрос выбора файла закрыт.",
-            ),
-            cx,
-        );
+        show_error("file_dialog.closed", cx);
         return true;
     }
     cx.update_global::<Picker, _>(|picker, _| {
@@ -324,13 +432,7 @@ pub(crate) fn submit(cx: &mut App, paths: &[PathBuf]) -> bool {
             match result {
                 Ok(Ok(())) => service::close_picker(cx),
                 Ok(Err(message)) => show_error(message, cx),
-                Err(_) => show_error(
-                    label(
-                        "The file request has closed.",
-                        "Запрос выбора файла закрыт.",
-                    ),
-                    cx,
-                ),
+                Err(_) => show_error("file_dialog.closed", cx),
             }
         });
     })
@@ -340,27 +442,29 @@ pub(crate) fn submit(cx: &mut App, paths: &[PathBuf]) -> bool {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn submit(_: &mut gpui::App, _: &[std::path::PathBuf]) -> bool {
+pub(crate) fn submit(_: gpui::WindowId, _: &mut gpui::App, _: &[std::path::PathBuf]) -> bool {
     false
 }
 
 #[cfg(windows)]
-fn show_error(message: impl Into<String>, cx: &mut App) {
+fn show_error(message: &'static str, cx: &mut App) {
     cx.update_global::<Picker, _>(|picker, _| {
-        picker.error = Some(message.into());
+        picker.error = Some(message);
         picker.sending = false;
     });
     cx.refresh_windows();
 }
 
 #[cfg(windows)]
-fn single_selection(explorer: &Explorer) -> Option<PathBuf> {
-    let mut files = explorer
+fn single_selection(explorer: &Explorer, mode: Mode) -> Option<PathBuf> {
+    let mut paths = explorer
         .menu_targets()
         .into_iter()
-        .filter_map(|(path, directory)| (!directory && local_path(&path)).then_some(path));
-    let first = files.next()?;
-    files.next().is_none().then_some(first)
+        .filter_map(|(path, directory)| {
+            (directory == (mode == Mode::Folder) && local_path(&path)).then_some(path)
+        });
+    let first = paths.next()?;
+    paths.next().is_none().then_some(first)
 }
 
 #[cfg(windows)]
@@ -368,9 +472,7 @@ fn form_path(workspace: &Workspace, cx: &App) -> Option<PathBuf> {
     let picker = cx.try_global::<Picker>()?;
     let input = picker.name.read(cx).text().trim();
     if let Some(path) = &picker.selected_path
-        && path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy() == input)
+        && selection_name(path) == input
     {
         return Some(path.clone());
     }
@@ -378,24 +480,38 @@ fn form_path(workspace: &Workspace, cx: &App) -> Option<PathBuf> {
         .strip_prefix('"')
         .and_then(|text| text.strip_suffix('"'))
         .unwrap_or(input);
+    let explorer = workspace.active_view().read(cx);
     if input.is_empty() {
-        return None;
+        return explorer
+            .current_path()
+            .filter(|path| {
+                picker.mode == Mode::Folder
+                    && Some(*path) == explorer.display_path()
+                    && local_path(path)
+                    && explorer.menu_targets().is_empty()
+            })
+            .map(Path::to_path_buf);
     }
     let path = PathBuf::from(input);
     if path.is_absolute() {
         return Some(path);
     }
-    workspace
-        .active_view()
-        .read(cx)
-        .current_path()
-        .map(|folder| folder.join(path))
+    explorer.current_path().map(|folder| folder.join(path))
+}
+
+#[cfg(windows)]
+fn selection_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
 }
 
 #[cfg(windows)]
 fn confirm(workspace: &Workspace, cx: &mut App) {
     if let Some(path) = form_path(workspace, cx) {
-        submit(cx, &[path]);
+        if let Some(window) = cx.global::<Picker>().window {
+            submit(window, cx, &[path]);
+        }
     }
 }
 
@@ -419,26 +535,18 @@ pub(crate) fn bar(
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
     let picker = cx.try_global::<Picker>()?;
-    if picker
-        .window
-        .is_some_and(|id| id != window.window_handle().window_id())
-    {
+    if picker.window != Some(window.window_handle().window_id()) {
         return None;
     }
-    let selected_path = single_selection(workspace.active_view().read(cx));
+    let mode = picker.mode;
+    let selected_path = single_selection(workspace.active_view().read(cx), mode);
     if selected_path != picker.selected_path {
         let name = picker.name.clone();
         if let Some(path) = &selected_path {
-            let display = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            let display = selection_name(path).into_owned();
             name.update(cx, |input, cx| input.set_text(display, cx));
         } else if let Some(path) = &cx.global::<Picker>().selected_path
-            && path
-                .file_name()
-                .is_some_and(|old| old.to_string_lossy() == name.read(cx).text())
+            && selection_name(path) == name.read(cx).text()
         {
             name.update(cx, |input, cx| input.set_text("", cx));
         }
@@ -447,39 +555,95 @@ pub(crate) fn bar(
     let picker = cx.global::<Picker>();
     let name = picker.name.clone();
     let ready = picker.ready && !picker.sending && form_path(workspace, cx).is_some();
-    let error = picker.error.clone();
-    let type_name = label("Files of type", "Тип файлов");
-    let types = picker.types.clone();
+    let error = picker.error;
+    let type_name = t!("file_dialog.file_type");
     let filter_open = picker.drop_open;
     let type_index = picker.selected;
     let sending = picker.sending;
-    let all_files = rust_i18n::t!("file_dialog.all_files");
-    let caption = types
-        .get(type_index)
-        .map_or("", |kind| kind.caption(&all_files))
-        .to_owned();
+    let field_label = match mode {
+        Mode::File => t!("file_dialog.file_name"),
+        Mode::Folder => t!("file_dialog.folder"),
+    };
+    let confirm_label = match mode {
+        Mode::File => t!("menu.open"),
+        Mode::Folder => t!("file_dialog.select_folder"),
+    };
+    let captions = picker_type_captions(&picker.types, &rust_i18n::locale());
+    let caption = captions.get(type_index).cloned().unwrap_or_default();
+    let type_tip = picker.types.get(type_index).map(|kind| {
+        let masks: Vec<_> = kind.masks().collect();
+        if masks.is_empty() {
+            caption.clone()
+        } else {
+            format!("{caption}\n{}", masks.join("; "))
+        }
+    });
     let filter_options = filter_open.then(|| {
-        Dropdown::new("file-dialog-types", types.len())
-            .label(type_name)
-            .absolute()
-            .bottom_full()
-            .left_0()
-            .right_0()
-            .bg(gpui::Rgba {
-                a: 1.0,
-                ..theme::overlay()
-            })
-            .max_h(theme::scaled_px(260.))
-            .scrolls(true)
-            .children(types.into_iter().enumerate().map(|(index, kind)| {
-                let workspace = cx.weak_entity();
-                DropdownOption::new(("file-type", index), kind.caption(&all_files).to_owned())
-                    .selected(index == type_index)
-                    .on_click(move |_, _, cx| {
-                        let _ =
-                            workspace.update(cx, |workspace, cx| choose_type(index, workspace, cx));
-                    })
-            }))
+        let panel =
+            Dropdown::new("file-dialog-types", captions.len())
+                .label(type_name.into_owned())
+                .absolute()
+                .bottom_full()
+                .right_0()
+                .w(theme::scaled_px(280.))
+                .bg(gpui::Rgba {
+                    a: 1.0,
+                    ..theme::overlay()
+                })
+                .max_h(theme::scaled_px(260.))
+                .scrolls(true)
+                .children(captions.into_iter().zip(&picker.types).enumerate().map(
+                    |(index, (caption, kind))| {
+                        let workspace = cx.weak_entity();
+                        let masks: Vec<_> = kind.masks().collect();
+                        let description = if masks.is_empty() {
+                            caption.clone()
+                        } else {
+                            format!("{caption} ({})", masks.join("; "))
+                        };
+                        DropdownOption::new(("file-type", index), description)
+                            .selector(format!("file-dialog-type-option-{index}"))
+                            .h(gpui::Length::Auto)
+                            .min_h(theme::h_ctl_md())
+                            .py(theme::s_6())
+                            .items_start()
+                            .content(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(theme::s_2())
+                                    .child(div().whitespace_normal().child(caption))
+                                    .when(!masks.is_empty(), |row| {
+                                        row.child(
+                                            div()
+                                                .id(("file-dialog-type-masks", index))
+                                                .debug_selector(move || {
+                                                    format!("file-dialog-type-masks-{index}")
+                                                })
+                                                .w_full()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_x(theme::s_6())
+                                                .text_size(theme::fs_12())
+                                                .text_color(theme::text_muted())
+                                                .children(masks.into_iter().map(|mask| {
+                                                    div().whitespace_normal().child(mask)
+                                                })),
+                                        )
+                                    }),
+                            )
+                            .selected(index == type_index)
+                            .on_click(move |_, _, cx| {
+                                let _ = workspace
+                                    .update(cx, |workspace, cx| choose_type(index, workspace, cx));
+                            })
+                    },
+                ))
+                .into_div();
+        // The footer paints its border after its children. The popup must cover that border.
+        gpui::deferred(panel).with_priority(1)
     });
     Some(
         div()
@@ -492,7 +656,7 @@ pub(crate) fn bar(
             .border_t_1()
             .border_color(theme::line())
             .bg(theme::frame_solid())
-            .children(error.map(crate::components::error_line))
+            .children(error.map(|key| crate::components::error_line(t!(key).into_owned())))
             .child(
                 div()
                     .flex()
@@ -501,7 +665,7 @@ pub(crate) fn bar(
                     .child(
                         div()
                             .w(theme::scaled_px(100.))
-                            .child(label("File name", "Имя файла")),
+                            .child(field_label.into_owned()),
                     )
                     .child(
                         div()
@@ -511,26 +675,34 @@ pub(crate) fn bar(
                             .min_w_0()
                             .child(field(&name, window, cx)),
                     )
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .w(theme::scaled_px(176.) + theme::s_8())
-                            .child(
-                                Button::new("file-dialog-type", format!("{caption}  ▾"))
-                                    .w_full()
-                                    .size(ButtonSize::Regular)
-                                    .key_stop()
-                                    .disabled(sending)
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.update_global::<Picker, _>(|picker, _| {
-                                            picker.drop_open = !picker.drop_open
-                                        });
-                                        cx.notify();
-                                    })),
-                            )
-                            .children(filter_options),
-                    ),
+                    .when(mode == Mode::File, |row| {
+                        row.child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .w(theme::scaled_px(176.) + theme::s_8())
+                                .child({
+                                    let button =
+                                        Button::new("file-dialog-type", format!("{caption}  ▾"))
+                                            .w_full()
+                                            .size(ButtonSize::Regular)
+                                            .key_stop()
+                                            .disabled(sending)
+                                            .on_click(cx.listener(|_, _, _, cx| {
+                                                cx.update_global::<Picker, _>(|picker, _| {
+                                                    picker.drop_open = !picker.drop_open
+                                                });
+                                                cx.notify();
+                                            }));
+                                    if let Some(tip) = type_tip.filter(|_| !filter_open) {
+                                        button.tooltip(crate::workspace::tooltip(tip))
+                                    } else {
+                                        button
+                                    }
+                                })
+                                .children(filter_options),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -538,8 +710,8 @@ pub(crate) fn bar(
                     .gap(theme::s_8())
                     .justify_end()
                     .child(
-                        Button::new("file-dialog-open", label("Open", "Открыть"))
-                            .w(theme::scaled_px(88.))
+                        Button::new("file-dialog-open", confirm_label.into_owned())
+                            .min_w(theme::scaled_px(88.))
                             .size(ButtonSize::Regular)
                             .key_stop()
                             .variant(ButtonVariant::Primary)
@@ -547,7 +719,7 @@ pub(crate) fn bar(
                             .on_click(cx.listener(|workspace, _, _, cx| confirm(workspace, cx))),
                     )
                     .child(
-                        Button::new("file-dialog-cancel", label("Cancel", "Отмена"))
+                        Button::new("file-dialog-cancel", t!("confirm.cancel").into_owned())
                             .w(theme::scaled_px(88.))
                             .size(ButtonSize::Regular)
                             .key_stop()
@@ -586,7 +758,29 @@ fn bind_name(_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
 
 #[cfg(all(test, windows))]
 pub(crate) fn set_test_picker(cx: &mut App) -> impl FnOnce() -> bool + use<> {
+    let observed = test_picker(Mode::File, cx);
+    move || {
+        matches!(observed.try_recv(), Ok(native::Command::PickerClosed(_, _)))
+            && observed.is_empty()
+    }
+}
+
+#[cfg(all(test, windows))]
+pub(crate) fn set_test_folder_picker(cx: &mut App) -> impl FnOnce() -> Option<PathBuf> + use<> {
+    let observed = test_picker(Mode::Folder, cx);
+    cx.update_global::<Picker, _>(|picker, _| picker.ready = true);
+    move || match observed.try_recv() {
+        Ok(native::Command::Open {
+            path, filter: None, ..
+        }) => Some(path),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, windows))]
+fn test_picker(mode: Mode, cx: &mut App) -> flume::Receiver<native::Command> {
     let open = OpenDialog {
+        mode,
         types: Vec::new(),
         selected: 0,
         initial_name: String::new(),
@@ -604,16 +798,13 @@ pub(crate) fn set_test_picker(cx: &mut App) -> impl FnOnce() -> bool + use<> {
         cx,
     );
     cx.set_global(picker);
-    move || {
-        matches!(observed.try_recv(), Ok(native::Command::PickerClosed(_, _)))
-            && observed.is_empty()
-    }
+    observed
 }
 
 #[cfg(all(test, windows))]
 pub(crate) fn observe_test_picker_window(window: gpui::WindowId, cx: &mut App) {
     cx.update_global::<Picker, _>(|picker, _| picker.window = Some(window));
-    service::observe_picker_close(cx);
+    service::observe_picker_close(cx).detach();
 }
 
 #[cfg(all(test, windows))]
@@ -634,11 +825,6 @@ fn filters_use_extensions_and_keep_compound_suffixes() {
 #[cfg(all(test, windows))]
 #[test]
 fn file_dialog_localizes_the_native_all_files_filter() {
-    use rust_i18n::Backend as _;
-    let russian = crate::texts::Packed
-        .translate("ru", "file_dialog.all_files")
-        .unwrap();
-    assert_eq!(russian, "Все файлы (*.*)");
     for title in [
         "All files (*.*)",
         "All Files",
@@ -646,10 +832,90 @@ fn file_dialog_localizes_the_native_all_files_filter() {
         "All files(*.*)",
     ] {
         let kind = FileType::native(title.into(), 2);
-        assert_eq!(kind.caption(&russian), russian);
+        assert_eq!(kind.caption("ru"), "Все файлы");
         assert!(kind.suffixes.is_empty());
         assert_eq!(kind.native, Some(2));
     }
-    let kind = FileType::native("Custom (*.png)".into(), 1);
-    assert_eq!(kind.caption(&russian), "Custom (*.png)");
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn file_dialog_localizes_native_type_captions_without_changing_their_filters() {
+    for (title, expected) in [
+        ("Image files", "Изображения"),
+        ("IMAGE FILES (*.PNG; *.jpg)", "Изображения"),
+        ("Audio files", "Аудио"),
+        ("Video files", "Видео"),
+        ("Text files (*.txt)", "Текстовые файлы"),
+        ("PDF files (*.pdf)", "Файлы PDF"),
+        ("All supported files", "Все поддерживаемые файлы"),
+        ("Custom (*.png)", "Пользовательские типы файлов"),
+        ("Acme project (*.acme)", "Acme project"),
+    ] {
+        let kind = FileType::native(title.into(), 2);
+        assert_eq!(kind.caption("ru"), expected);
+        assert_eq!(kind.title, title);
+        assert_eq!(kind.native, Some(2));
+    }
+    let images = FileType::native("Image files (*.PNG; *.jpg)".into(), 1);
+    assert_eq!(images.caption("de"), "Bilder");
+    assert_eq!(images.caption("fr"), "Images");
+    assert_eq!(&*images.suffixes, ["png", "jpg"]);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn file_dialog_lists_only_application_filters_and_all_files_when_types_are_supplied() {
+    let image = FileType::native("Image files (*.png;*.jpg)".into(), 5);
+    let all = FileType::native("All files (*.*)".into(), 7);
+    let types = picker_file_types(std::slice::from_ref(&image));
+    assert_eq!(
+        picker_type_captions(&types, "ru"),
+        ["Изображения", "Все файлы"]
+    );
+    assert_eq!(types[0].native, Some(5));
+    assert_eq!(types[0].masks().collect::<Vec<_>>(), ["*.png", "*.jpg"]);
+    assert_eq!(types[1].native, None);
+
+    let types = picker_file_types(&[image, all.clone()]);
+    assert_eq!(types.len(), 2);
+    assert_eq!(types[1].native, Some(7));
+    for fallback in [picker_file_types(&[]), picker_file_types(&[all])] {
+        assert_eq!(
+            picker_type_captions(&fallback, "ru"),
+            ["Все файлы", "Изображения", "Архивы", "Документы"]
+        );
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn file_dialog_distinguishes_same_named_application_filters() {
+    let types = [
+        FileType::native("Image files (*.png; *.jpg)".into(), 1),
+        FileType::native("Images (*.tif; *.bmp)".into(), 2),
+    ];
+    assert_eq!(
+        picker_type_captions(&types, "ru"),
+        ["Изображения", "Изображения"]
+    );
+    assert_eq!(types[0].masks().collect::<Vec<_>>(), ["*.png", "*.jpg"]);
+    assert_eq!(types[1].masks().collect::<Vec<_>>(), ["*.tif", "*.bmp"]);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn file_dialog_texts_cover_every_supported_language() {
+    use rust_i18n::Backend as _;
+    let backend = crate::texts::Packed;
+    let english = backend.messages_for_locale("en").unwrap();
+    let keys = english
+        .iter()
+        .filter(|(key, _)| key.starts_with("file_dialog."));
+    let locales = backend.available_locales();
+    for (key, _) in keys {
+        for locale in &locales {
+            assert!(backend.translate(locale, key).is_some(), "{locale}: {key}");
+        }
+    }
 }

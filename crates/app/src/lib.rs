@@ -187,9 +187,11 @@ const INDEXD_ARG: &str = "--indexd";
 pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
     let args = text_args();
+    let watch_file_dialogs =
+        cfg!(windows) && args.get(1).is_some_and(|arg| arg == "--file-dialogs");
     #[cfg(windows)]
-    if let Some(result) = file_dialogs::run_cli(args.get(1).map(String::as_str)) {
-        return result;
+    if args.get(1).is_some_and(|arg| arg == "--stop-file-dialogs") {
+        return file_dialogs::stop();
     }
     #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(platform::admin_listing::ARG) {
@@ -241,6 +243,11 @@ pub fn run() -> std::process::ExitCode {
         return code;
     }
     let mut args = parse_args();
+    if watch_file_dialogs {
+        args.path = None;
+        args.background = true;
+        args.resident = true;
+    }
     if let Some(target) = args.shell_fallback(settings::home_opens_arke) {
         hand_to_explorer(&target);
         return std::process::ExitCode::SUCCESS;
@@ -260,7 +267,7 @@ pub fn run() -> std::process::ExitCode {
     if args.bench == Some(BenchArg::List) {
         return bench_list::run(args.path.as_deref(), args.bench_out.as_deref());
     }
-    app_main(args);
+    app_main(args, watch_file_dialogs);
     std::process::ExitCode::SUCCESS
 }
 
@@ -286,7 +293,7 @@ fn hand_to_explorer(target: &str) {
     clippy::too_many_lines,
     reason = "Startup order (args, handoff to the resident process, window, settings-driven pieces) reads best top to bottom in one place"
 )]
-fn app_main(mut args: Args) {
+fn app_main(mut args: Args, watch_file_dialogs: bool) {
     if run_shell_host() || run_thumb_host() || run_video_host() {
         return;
     }
@@ -371,7 +378,12 @@ fn app_main(mut args: Args) {
         return;
     }
     let linger = (!admin_folder).then(|| shell_window(&args)).flatten();
-    let listener = if admin_folder {
+    let listener = if watch_file_dialogs {
+        match hand_off(&Request::WatchFileDialogs) {
+            HandOff::BecomeResident(listener) => Some(listener),
+            HandOff::Done | HandOff::Standalone => return,
+        }
+    } else if admin_folder {
         None
     } else if args.background || args.embedding {
         // Background launch: if a resident process exists we're not needed; otherwise become
@@ -625,6 +637,9 @@ fn app_main(mut args: Args) {
             search_computer(cx, text);
         }
         if let (Some(listener), Some(api_queue)) = (listener, api_queue) {
+            if watch_file_dialogs {
+                file_dialogs::start(&services, cx);
+            }
             start_resident_service(cx, listener, services, api_queue);
             resident::watch(cx);
             if background {

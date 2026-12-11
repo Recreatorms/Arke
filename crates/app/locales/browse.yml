@@ -6,16 +6,256 @@ _version: 2
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 file_dialog.all_files:
-  en: "All files (*.*)"
-  zh-TW: "所有檔案 (*.*)"
-  zh-CN: "所有文件 (*.*)"
-  de: "Alle Dateien (*.*)"
-  es: "Todos los archivos (*.*)"
-  pt-BR: "Todos os arquivos (*.*)"
-  ja: "すべてのファイル (*.*)"
-  ru: "Все файлы (*.*)"
-  fr: "Tous les fichiers (*.*)"
-  ko: "모든 파일 (*.*)"
+  en: "All files"
+  zh-TW: "所有檔案"
+  zh-CN: "所有文件"
+  de: "Alle Dateien"
+  es: "Todos los archivos"
+  pt-BR: "Todos os arquivos"
+  ja: "すべてのファイル"
+  ru: "Все файлы"
+  fr: "Tous les fichiers"
+  ko: "모든 파일"
+
+file_dialog.folder:
+  en: Folder
+  zh-TW: 資料夾
+  zh-CN: 文件夹
+  de: Ordner
+  es: Carpeta
+  pt-BR: Pasta
+  ja: フォルダー
+  ru: Папка
+  fr: Dossier
+  ko: 폴더
+
+file_dialog.select_folder:
+  en: Select folder
+  zh-TW: 選取資料夾
+  zh-CN: 选择文件夹
+  de: Ordner auswählen
+  es: Seleccionar carpeta
+  pt-BR: Selecionar pasta
+  ja: フォルダーの選択
+  ru: Выбрать папку
+  fr: Sélectionner un dossier
+  ko: 폴더 선택
+
+file_dialog.file_name:
+  en: "File name"
+  zh-TW: "檔案名稱"
+  zh-CN: "文件名"
+  de: "Dateiname"
+  es: "Nombre de archivo"
+  pt-BR: "Nome do arquivo"
+  ja: "ファイル名"
+  ru: "Имя файла"
+  fr: "Nom du fichier"
+  ko: "파일 이름"
+
+file_dialog.file_type:
+  en: "Files of type"
+  zh-TW: "檔案類型"
+  zh-CN: "文件类型"
+  de: "Dateityp"
+  es: "Tipo de archivo"
+  pt-BR: "Tipo de arquivo"
+  ja: "ファイルの種類"
+  ru: "Тип файлов"
+  fr: "Type de fichiers"
+  ko: "파일 형식"
+
+file_dialog.files:
+  en: "Files"
+  zh-TW: "檔案"
+  zh-CN: "文件"
+  de: "Dateien"
+  es: "Archivos"
+  pt-BR: "Arquivos"
+  ja: "ファイル"
+  ru: "Файлы"
+  fr: "Fichiers"
+  ko: "파일"
+
+file_dialog.text_files:
+  en: "Text files"
+  zh-TW: "文字檔"
+  zh-CN: "文本文件"
+  de: "Textdateien"
+  es: "Archivos de texto"
+  pt-BR: "Arquivos de texto"
+  ja: "テキスト ファイル"
+  ru: "Текстовые файлы"
+  fr: "Fichiers texte"
+  ko: "텍스트 파일"
+
+file_dialog.supported_files:
+  en: "All supported files"
+  zh-TW: "所有支援的檔案"
+  zh-CN: "所有支持的文件"
+  de: "Alle unterstützten Dateien"
+  es: "Todos los archivos compatibles"
+  pt-BR: "Todos os arquivos compatíveis"
+  ja: "サポートされているすべてのファイル"
+  ru: "Все поддерживаемые файлы"
+  fr: "Tous les fichiers pris en charge"
+  ko: "지원되는 모든 파일"
+
+file_dialog.custom_files:
+  en: "Custom files"
+  zh-TW: "自訂檔案"
+  zh-CN: "自定义文件"
+  de: "Benutzerdefinierte Dateitypen"
+  es: "Tipos de archivo personalizados"
+  pt-BR: "Tipos de arquivo personalizados"
+  ja: "カスタム ファイル"
+  ru: "Пользовательские типы файлов"
+  fr: "Types de fichiers personnalisés"
+  ko: "사용자 지정 파일 형식"
+
+file_dialog.format_files:
+  en: "%{format} files"
+  zh-TW: "%{format} 檔案"
+  zh-CN: "%{format} 文件"
+  de: "%{format}-Dateien"
+  es: "Archivos %{format}"
+  pt-BR: "Arquivos %{format}"
+  ja: "%{format} ファイル"
+  ru: "Файлы %{format}"
+  fr: "Fichiers %{format}"
+  ko: "%{format} 파일"
+
+file_dialog.one_file:
+  en: "Choose one file."
+  zh-TW: "請選擇一個檔案。"
+  zh-CN: "请选择一个文件。"
+  de: "Wähle eine Datei aus."
+  es: "Selecciona un archivo."
+  pt-BR: "Selecione um arquivo."
+  ja: "ファイルを 1 つ選択してください。"
+  ru: "Выбери один файл."
+  fr: "Sélectionnez un seul fichier."
+  ko: "파일을 하나 선택하세요."
+
+file_dialog.one_folder:
+  en: "Choose one folder."
+  zh-TW: "請選擇一個資料夾。"
+  zh-CN: "请选择一个文件夹。"
+  de: "Wähle einen Ordner aus."
+  es: "Selecciona una carpeta."
+  pt-BR: "Selecione uma pasta."
+  ja: "フォルダーを 1 つ選択してください。"
+  ru: "Выбери одну папку."
+  fr: "Sélectionnez un seul dossier."
+  ko: "폴더를 하나 선택하세요."
+
+file_dialog.local_file:
+  en: "Choose a local file."
+  zh-TW: "請選擇本機檔案。"
+  zh-CN: "请选择本地文件。"
+  de: "Wähle eine lokale Datei aus."
+  es: "Selecciona un archivo local."
+  pt-BR: "Selecione um arquivo local."
+  ja: "ローカル ファイルを選択してください。"
+  ru: "Выбери локальный файл."
+  fr: "Sélectionnez un fichier local."
+  ko: "로컬 파일을 선택하세요."
+
+file_dialog.local_folder:
+  en: "Choose a local folder."
+  zh-TW: "請選擇本機資料夾。"
+  zh-CN: "请选择本地文件夹。"
+  de: "Wähle einen lokalen Ordner aus."
+  es: "Selecciona una carpeta local."
+  pt-BR: "Selecione uma pasta local."
+  ja: "ローカル フォルダーを選択してください。"
+  ru: "Выбери локальную папку."
+  fr: "Sélectionnez un dossier local."
+  ko: "로컬 폴더를 선택하세요."
+
+file_dialog.closed:
+  en: "The selection request has closed."
+  zh-TW: "選擇要求已關閉。"
+  zh-CN: "选择请求已关闭。"
+  de: "Die Auswahlanfrage wurde geschlossen."
+  es: "La solicitud de selección se ha cerrado."
+  pt-BR: "A solicitação de seleção foi encerrada."
+  ja: "選択の要求は終了しました。"
+  ru: "Запрос выбора закрыт."
+  fr: "La demande de sélection a été fermée."
+  ko: "선택 요청이 닫혔습니다."
+
+file_dialog.file_unavailable:
+  en: "The file is unavailable."
+  zh-TW: "無法存取此檔案。"
+  zh-CN: "无法访问此文件。"
+  de: "Die Datei ist nicht verfügbar."
+  es: "El archivo no está disponible."
+  pt-BR: "O arquivo não está disponível."
+  ja: "ファイルを利用できません。"
+  ru: "Файл недоступен."
+  fr: "Le fichier est indisponible."
+  ko: "파일을 사용할 수 없습니다."
+
+file_dialog.folder_unavailable:
+  en: "The folder is unavailable."
+  zh-TW: "無法存取此資料夾。"
+  zh-CN: "无法访问此文件夹。"
+  de: "Der Ordner ist nicht verfügbar."
+  es: "La carpeta no está disponible."
+  pt-BR: "A pasta não está disponível."
+  ja: "フォルダーを利用できません。"
+  ru: "Папка недоступна."
+  fr: "Le dossier est indisponible."
+  ko: "폴더를 사용할 수 없습니다."
+
+file_dialog.file_return_failed:
+  en: "Could not return the file to Windows."
+  zh-TW: "無法將檔案傳回 Windows。"
+  zh-CN: "无法将文件传回 Windows。"
+  de: "Die Datei konnte nicht an Windows übergeben werden."
+  es: "No se pudo devolver el archivo a Windows."
+  pt-BR: "Não foi possível devolver o arquivo ao Windows."
+  ja: "ファイルを Windows に返せませんでした。"
+  ru: "Не удалось передать файл в Windows."
+  fr: "Impossible de renvoyer le fichier à Windows."
+  ko: "파일을 Windows에 반환할 수 없습니다."
+
+file_dialog.folder_return_failed:
+  en: "Could not return the folder to Windows."
+  zh-TW: "無法將資料夾傳回 Windows。"
+  zh-CN: "无法将文件夹传回 Windows。"
+  de: "Der Ordner konnte nicht an Windows übergeben werden."
+  es: "No se pudo devolver la carpeta a Windows."
+  pt-BR: "Não foi possível devolver a pasta ao Windows."
+  ja: "フォルダーを Windows に返せませんでした。"
+  ru: "Не удалось передать папку в Windows."
+  fr: "Impossible de renvoyer le dossier à Windows."
+  ko: "폴더를 Windows에 반환할 수 없습니다."
+
+file_dialog.file_rejected:
+  en: "The application did not accept the file. Check its name and type, then try again."
+  zh-TW: "應用程式未接受此檔案。請確認檔案名稱與類型後再試一次。"
+  zh-CN: "应用未接受此文件。请检查文件名和类型，然后重试。"
+  de: "Die Anwendung hat die Datei nicht angenommen. Prüfe den Dateinamen und den Dateityp und versuche es erneut."
+  es: "La aplicación no aceptó el archivo. Comprueba su nombre y tipo y vuelve a intentarlo."
+  pt-BR: "O aplicativo não aceitou o arquivo. Verifique o nome e o tipo e tente novamente."
+  ja: "アプリがファイルを受け付けませんでした。ファイル名と種類を確認して、もう一度お試しください。"
+  ru: "Приложение не приняло файл. Проверь имя и тип файла и попробуй снова."
+  fr: "L’application n’a pas accepté le fichier. Vérifiez son nom et son type, puis réessayez."
+  ko: "앱에서 파일을 수락하지 않았습니다. 이름과 형식을 확인하고 다시 시도하세요."
+
+file_dialog.folder_rejected:
+  en: "The application did not accept the folder. Check the path and try again."
+  zh-TW: "應用程式未接受此資料夾。請確認路徑後再試一次。"
+  zh-CN: "应用未接受此文件夹。请检查路径，然后重试。"
+  de: "Die Anwendung hat den Ordner nicht angenommen. Prüfe den Pfad und versuche es erneut."
+  es: "La aplicación no aceptó la carpeta. Comprueba la ruta y vuelve a intentarlo."
+  pt-BR: "O aplicativo não aceitou a pasta. Verifique o caminho e tente novamente."
+  ja: "アプリがフォルダーを受け付けませんでした。パスを確認して、もう一度お試しください。"
+  ru: "Приложение не приняло папку. Проверь путь и попробуй снова."
+  fr: "L’application n’a pas accepté le dossier. Vérifiez le chemin, puis réessayez."
+  ko: "앱에서 폴더를 수락하지 않았습니다. 경로를 확인하고 다시 시도하세요."
 
 # ─── Known folders and drives (win::load_places)
 place.profile:
