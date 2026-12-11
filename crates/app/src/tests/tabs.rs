@@ -969,6 +969,64 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
     });
 }
 
+#[gpui::test]
+fn split_close_buttons_keep_the_other_folder_in_the_same_tab(cx: &mut TestAppContext) {
+    use crate::settings::{LastTabAction, TabLayout};
+    for (side, layout) in [(0, TabLayout::Horizontal), (1, TabLayout::Vertical)] {
+        let fs = FakeFs::new();
+        for dir in [r"C:\left", r"C:\right"] { fs.insert_many(dir, 1); }
+        let (ws, cx) = setup_workspace(cx, fs, r"C:\left");
+        change(cx, move |s| { s.tab_layout = layout; s.last_tab = LastTabAction::Home; });
+        let first = ws.update(cx, |ws, _| ws.active_view().clone());
+        wait_until(cx, &first, "left folder", loaded(r"C:\left"));
+        let (left, right) = split_to(&ws, cx, r"C:\right");
+        let bounds = cx.debug_bounds(if side == 0 { "pane-close-0" } else { "pane-close-1" }).expect("each pane has its own close button");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        ws.update(cx, |ws, cx| {
+            let kept = if side == 0 { right } else { left };
+            assert_eq!(ws.pane_views(), [kept.clone()]);
+            assert!(kept.read(cx).page().is_none());
+            assert_eq!(ws.tab_views().count(), 1);
+        });
+    }
+}
+
+#[gpui::test]
+fn closing_both_panes_of_the_last_tab_replaces_it_and_undo_restores_the_pair(cx: &mut TestAppContext) {
+    use crate::settings::{LastTabAction, TabLayout};
+    for (by_mouse, action, page) in [(true, LastTabAction::Home, arke_core::NavPage::Home), (false, LastTabAction::ThisPc, arke_core::NavPage::ThisPc)] {
+        let fs = FakeFs::new();
+        for dir in [r"C:\left", r"C:\right"] { fs.insert_many(dir, 1); }
+        let (ws, cx) = setup_workspace(cx, fs, r"C:\left");
+        change(cx, move |s| { s.tab_layout = TabLayout::Horizontal; s.close_both_panes = true; s.last_tab = action; });
+        let first = ws.update(cx, |ws, _| ws.active_view().clone());
+        wait_until(cx, &first, "left folder", loaded(r"C:\left"));
+        let (left, right) = split_to(&ws, cx, r"C:\right");
+        assert!(cx.debug_bounds("pane-close-0").is_none());
+        if by_mouse {
+            let bounds = cx.debug_bounds("tab-close-0").expect("one close button for the pair");
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        } else {
+            cx.simulate_keystrokes("ctrl-w");
+        }
+        cx.run_until_parked();
+        ws.update(cx, |ws, cx| {
+            assert_eq!(ws.tab_views().count(), 1);
+            assert_eq!(ws.pane_views().len(), 1);
+            assert_ne!(ws.active_view(), &left);
+            assert_ne!(ws.active_view(), &right);
+            assert_eq!(ws.active_view().read(cx).page(), Some(page));
+        });
+        cx.simulate_keystrokes("ctrl-shift-t");
+        cx.run_until_parked();
+        let panes = ws.update(cx, |ws, _| ws.pane_views());
+        assert_eq!(panes.len(), 2);
+        wait_until(cx, &panes[0], "restored left folder", loaded(r"C:\left"));
+        wait_until(cx, &panes[1], "restored right folder", loaded(r"C:\right"));
+    }
+}
+
 /// The item the preview shows.
 fn previewing(v: &Explorer, cx: &App) -> Option<String> {
     v.preview.read(cx).shown().map(|p| p.entry.name.to_string())

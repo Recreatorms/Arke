@@ -36,7 +36,7 @@ fn sidebar_favorites(
     match location {
         NavPage::Favorites => super::sidebar::all_favorite_folders(places, cx),
         NavPage::Home => super::sidebar::favorite_tiles(places, cx),
-        NavPage::ThisPc | NavPage::RecycleBin => Vec::new(),
+        NavPage::ThisPc | NavPage::Wsl | NavPage::RecycleBin => Vec::new(),
     }
 }
 
@@ -115,7 +115,8 @@ impl super::sidebar::Sidebar {
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 self.on_window(|this, e: &gpui::MouseDownEvent, _, cx| {
-                    let items = super::sidebar::section_menu(SidebarSection::Home, cx);
+                    cx.stop_propagation();
+                    let items = super::sidebar::section_menu(SidebarSection::Home, false, cx);
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             );
@@ -142,6 +143,10 @@ impl Workspace {
     pub(super) fn favorites_open(&self) -> bool {
         self.home_here()
             .is_some_and(|p| p.location == NavPage::Favorites)
+    }
+
+    pub(super) fn wsl_open(&self) -> bool {
+        self.home_here().is_some_and(|p| p.location == NavPage::Wsl)
     }
 
     pub(super) fn home_disabled(cx: &App) -> bool {
@@ -239,16 +244,19 @@ impl Workspace {
         self.open_home_as(new_tab, new_tab, window, cx);
     }
 
-    /// Up from the root of `drive` (#878): Home opens in this tab, as the path bar's Home item
-    /// opens it, with the keyboard on the card of the drive that was left, so a screen reader
-    /// says where it landed.
+    /// Up from the root of a drive or WSL distribution: open its overview and focus the card
+    /// of the location that was left.
     pub(super) fn open_home_from_drive(
         &mut self,
         drive: &std::path::Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_browser_page(true, false, false, window, cx);
+        if arke_core::net::is_wsl(drive) {
+            self.open_wsl(false, window, cx);
+        } else {
+            self.open_browser_page(true, false, false, window, cx);
+        }
         if let Some(page) = self.home_here() {
             page.view.update(cx, |home, cx| home.pick_drive(drive, cx));
         }
@@ -319,6 +327,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_browser_location(NavPage::Favorites, new_tab, new_tab, window, cx);
+    }
+
+    pub(super) fn open_wsl(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_browser_location(NavPage::Wsl, new_tab, new_tab, window, cx);
     }
 
     fn open_browser_location(

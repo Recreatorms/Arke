@@ -16,6 +16,28 @@ drive.local:
   ru: "Локальный диск"
   fr: "Disque local"
   ko: "로컬 디스크"
+drive.system_badge:
+  en: Windows system drive
+  zh-TW: Windows 系統磁碟
+  zh-CN: Windows 系统盘
+  de: Windows-Systemlaufwerk
+  es: Unidad del sistema de Windows
+  pt-BR: Unidade do sistema Windows
+  ja: Windows システム ドライブ
+  ru: Системный диск Windows
+  fr: Lecteur système Windows
+  ko: Windows 시스템 드라이브
+drive.shared_badge:
+  en: Shared over the network
+  zh-TW: 已透過網路共用
+  zh-CN: 已通过网络共享
+  de: Im Netzwerk freigegeben
+  es: Compartida en la red
+  pt-BR: Compartilhada na rede
+  ja: ネットワークで共有
+  ru: Общий доступ по сети
+  fr: Partagé sur le réseau
+  ko: 네트워크에서 공유됨
 drive.network:
   en: Network Drive
   zh-TW: 網路磁碟

@@ -95,12 +95,12 @@ macro_rules! settings {
 
 settings! {
     plain:
-        pinned favorites quick_access_seen recycle_pinned recent one_tab_per_folder preview_pane
+        pinned favorites quick_access_seen recycle_pinned recent one_tab_per_folder close_both_panes preview_pane
         external_preview external_preview_switch global_search search_skip_build_dirs
         search_history search_network search_network_auto search_network_excluded
         search_skipped_drives search_excluded net_places net_places_removed remote_places
         insecure_http place_names favorite_names sidebar_collapsed hide_sidebar_toggle sidebar_peek
-        sidebar_peek_delay_ms sidebar_follow hide_profile_in_this_pc computer_view
+        sidebar_peek_delay_ms sidebar_follow hide_profile_in_this_pc sidebar_drive_badges computer_view
         layout_tip_seen native_caption font background_image background_opacity ui_scale sidebar_width
         sidebar_width_locked settings_nav_width
         sidebar_split show_hidden show_extensions show_thumbnails network_thumbnails

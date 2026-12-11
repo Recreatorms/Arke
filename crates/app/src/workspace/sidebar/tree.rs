@@ -39,11 +39,16 @@ fn usage_bar_h() -> gpui::Pixels {
 }
 
 /// Free space shown on a drive row: the text on the right and the used share for the bar.
-pub(super) struct DriveSpace {
+struct DriveSpace {
     free: String,
     used: f32,
     /// Free and total bytes, for the row's tooltip.
     bytes: (u64, u64),
+}
+
+pub(super) struct DriveRow {
+    space: Option<DriveSpace>,
+    badges: [Option<crate::drive_badges::DriveBadge>; 2],
 }
 /// Max subfolders listed per folder; past that a tree is not useful.
 const TREE_MAX_CHILDREN: usize = 500;
@@ -263,7 +268,7 @@ impl Sidebar {
         off: bool,
     ) -> Option<Vec<PathBuf>> {
         // Followed again when This PC's places change too: they load after the first frame.
-        let key = (here.clone(), this_pc_count(places, mapped));
+        let key = (here.clone(), device_count(places, mapped, &here));
         // Turned off (#299), the tree is the user's alone.
         if off || self.followed.as_ref() == Some(&key) {
             return None;
@@ -315,7 +320,7 @@ impl Sidebar {
         &self,
         path: &Path,
         label: String,
-        space: Option<DriveSpace>,
+        drive: Option<DriveRow>,
         icon: Option<Icon>,
         depth: usize,
         parent: Option<&SharedString>,
@@ -356,7 +361,9 @@ impl Sidebar {
             self.place_rename_box(path)
         };
         // A drive: what the number on the right is, as File Explorer's navigation pane tells.
-        let space_tip = space.as_ref().map(|s| s.bytes);
+        let space = drive.as_ref().and_then(|drive| drive.space.as_ref());
+        let space_tip = space.map(|s| s.bytes);
+        let badges = drive.as_ref().map_or([None; 2], |drive| drive.badges);
         let progress = self.label_opacity.get();
         let compact_letter = (depth == 0 && progress < 0.5)
             .then(|| crate::place_names::drive_letter(path))
@@ -370,11 +377,13 @@ impl Sidebar {
             // F6 lands here when the current folder's own row isn't shown.
             self.keys.note_ancestor(path.components().count(), &key);
         }
-        let favorite_root = favorite && depth == 0;
         let row = div()
                 .id(key.clone())
                 .group(key.clone())
-                .a11y_lazy(gpui::Role::TreeItem, || label.clone())
+                .a11y_lazy(gpui::Role::TreeItem, || {
+                    let details: Vec<_> = badges.into_iter().flatten().map(crate::drive_badges::DriveBadge::label).collect();
+                    crate::a11y::item_label(&label, &details)
+                })
                 .debug_selector(|| format!("sidebar {label}"))
                 // Nesting level, from 0 as AccessKit counts it (UI Automation gets it plus one);
                 // "selected" only on the current row.
@@ -398,12 +407,15 @@ impl Sidebar {
                 .child(if let Some(letter) = compact_letter {
                     div().flex_none().w(theme::icon()).h(theme::h_row_side()).flex().items_center().justify_center().text_size(theme::fs_12()).child(format!("{letter}:")).into_any_element()
                 } else { match icon {
-                    Some(icon) => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
+                    Some(icon) => crate::drive_badges::with_drive_badges(
+                        crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
+                        theme::icon(), badges, crate::drive_badges::DriveIconLocation::Sidebar,
+                    ),
                     None => kind_icon(FileKind::Folder, theme::icon()),
                 } })
                 .when(progress > 0. || renaming.is_some(), |d| d.child(match renaming {
                     Some(input) => crate::place_names::rename_box(input),
-                    None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space, favorite_root)).into_any_element(),
+                    None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space)).into_any_element(),
                 }))
                 .when(progress > 0., |d| d.child(div().opacity(progress).child(Self::tree_chevron(
                     Rc::clone(&shared),
@@ -467,14 +479,18 @@ impl Sidebar {
                         });
                     }),
                 )
-                .when_some(space_tip, |d, (free, total)| {
+                .when(space_tip.is_some() || badges.iter().any(Option::is_some), |d| {
+                    let statuses: Vec<_> = badges.into_iter().flatten().map(|badge| badge.label().into_owned()).collect();
                     d.tooltip(move |_, cx| {
-                        let text = t!(
-                            "home.space",
-                            free = arke_core::format::format_size(free),
-                            total = arke_core::format::format_size(total)
-                        );
-                        cx.new(|_| Tooltip(text.into_owned().into())).into()
+                        let mut lines = statuses.clone();
+                        if let Some((free, total)) = space_tip {
+                            lines.push(t!(
+                                "home.space",
+                                free = arke_core::format::format_size(free),
+                                total = arke_core::format::format_size(total)
+                            ).into_owned());
+                        }
+                        cx.new(|_| Tooltip(lines.join("\n").into())).into()
                     })
                 });
         // Only made while the keyboard is in the sidebar or a screen reader is attached.
@@ -609,25 +625,34 @@ impl Sidebar {
             })
     }
 
-    /// This PC: user folders and all drives, all expandable (network drives go under Network).
+    /// Expandable devices under This PC or WSL (network drives usually go under Network).
     /// Drawn straight into the places, so the current folder's row knows its index there.
-    pub(super) fn render_this_pc(
+    pub(super) fn render_devices(
         &self,
         places: &[Place],
         current: Option<&Path>,
         mapped: bool,
+        section: SidebarSection,
         items: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) {
-        self.here_row.set(None);
-        for place in places.iter().filter(|p| in_this_pc(p.kind, mapped)) {
+        let wsl = section == SidebarSection::Wsl;
+        let follows = wsl == current.is_some_and(arke_core::net::is_wsl);
+        if follows {
+            self.here_row.set(None);
+        }
+        for place in places
+            .iter()
+            .filter(|p| in_device_section(p.kind, mapped, wsl))
+        {
             self.render_device(place, current, items, cx);
         }
         // The tree just opened to the current folder: scroll its row into view if needed.
-        if self.reveal.replace(false)
+        if follows
+            && self.reveal.replace(false)
             && let Some(ix) = self.here_row.get()
         {
-            self.this_pc_scroll().scroll_to_item(ix);
+            self.device_scroll().scroll_to_item(ix);
             // Once it has scrolled: not leaving the tiles cut in half at the top.
             self.snap_tiles.set(true);
             self.frame_wanted.set(true);
@@ -740,32 +765,40 @@ impl Sidebar {
         out: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) {
-        let (icon, space) = match place.kind {
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        let (icon, drive) = match place.kind {
             PlaceKind::Drive { remote, space } => {
-                (if remote { Icon::NetDrive } else { Icon::Drive }, space)
+                // Drives get free space on the right and a thin usage bar under the label.
+                let space = space.filter(|&(_, total)| total > 0).map(|(free, total)| {
+                    let used = 1. - free as f32 / total as f32;
+                    DriveSpace {
+                        free: arke_core::format::format_size(free),
+                        used: used.clamp(0., 1.),
+                        bytes: (free, total),
+                    }
+                });
+                (
+                    if remote { Icon::NetDrive } else { Icon::Drive },
+                    Some(DriveRow {
+                        space,
+                        badges: if settings.sidebar_drive_badges {
+                            crate::drive_badges::DriveBadge::for_place(place)
+                        } else {
+                            [None; 2]
+                        },
+                    }),
+                )
             }
             PlaceKind::Folder(kf) => (known_icon(kf), None),
             PlaceKind::Wsl => (Icon::Terminal, None),
             PlaceKind::Phone => (Icon::Phone, None),
             PlaceKind::Cloud => (Icon::Cloud, None),
         };
-        // Drives get free space on the right and a thin usage bar under the label.
-        let space = space.filter(|&(_, total)| total > 0).map(|(free, total)| {
-            let used = 1. - free as f32 / total as f32;
-            DriveSpace {
-                free: arke_core::format::format_size(free),
-                used: used.clamp(0., 1.),
-                bytes: (free, total),
-            }
-        });
-        let label = crate::place_names::place_label(
-            &SettingsStore::global(cx).read(cx).settings.place_names,
-            place,
-        );
+        let label = crate::place_names::place_label(&settings.place_names, place);
         self.render_tree(
             &place.path,
             label,
-            space,
+            drive,
             Some(icon),
             0,
             None,
@@ -880,24 +913,35 @@ const fn in_this_pc(kind: PlaceKind, mapped: bool) -> bool {
             PlaceKind::Folder(KnownFolder::Profile)
                 | PlaceKind::Cloud
                 | PlaceKind::Drive { remote: false, .. }
-                | PlaceKind::Wsl
                 | PlaceKind::Phone
         ),
     }
 }
 
-/// How many places This PC lists.
-fn this_pc_count(places: &[Place], mapped: bool) -> usize {
-    places.iter().filter(|p| in_this_pc(p.kind, mapped)).count()
+fn in_device_section(kind: PlaceKind, mapped: bool, wsl: bool) -> bool {
+    if wsl {
+        matches!(kind, PlaceKind::Wsl)
+    } else {
+        in_this_pc(kind, mapped)
+    }
 }
 
-/// The folders the tree opens to show `here` (#241): from the This PC root that holds it (the
-/// innermost one, so the user folder wins over its drive) down to its parent. Empty when `here`
-/// is a root itself or isn't under This PC.
+/// How many places the current folder's device section lists.
+fn device_count(places: &[Place], mapped: bool, here: &Path) -> usize {
+    let wsl = arke_core::net::is_wsl(here);
+    places
+        .iter()
+        .filter(|p| in_device_section(p.kind, mapped, wsl))
+        .count()
+}
+
+/// The folders the tree opens to show `here` (#241): from the innermost device root that
+/// holds it (the user folder wins over its drive) down to its parent.
 fn follow_chain(places: &[Place], here: &Path, mapped: bool) -> Vec<PathBuf> {
+    let wsl = arke_core::net::is_wsl(here);
     let Some(root) = places
         .iter()
-        .filter(|p| in_this_pc(p.kind, mapped) && here.starts_with(&p.path))
+        .filter(|p| in_device_section(p.kind, mapped, wsl) && here.starts_with(&p.path))
         .map(|p| p.path.as_path())
         .max_by_key(|root| root.components().count())
     else {
@@ -1141,8 +1185,13 @@ impl Workspace {
         let settings = &SettingsStore::global(cx).read(cx).settings;
         let places = visible_tree_places(&places, settings.hide_profile_in_this_pc);
         let mapped = settings.is_hidden(SidebarSection::Network);
-        let off = settings.is_collapsed(SidebarSection::ThisPc)
-            || settings.is_hidden(SidebarSection::ThisPc)
+        let section = if arke_core::net::is_wsl(&here) {
+            SidebarSection::Wsl
+        } else {
+            SidebarSection::ThisPc
+        };
+        let off = settings.is_collapsed(section)
+            || settings.is_hidden(section)
             || !settings.sidebar_follow;
         let Some(to_list) = self
             .sidebar
@@ -1230,7 +1279,7 @@ impl Sidebar {
             .read(cx)
             .settings
             .is_hidden(SidebarSection::Network);
-        let count = this_pc_count(places, mapped);
+        let count = device_count(places, mapped, here);
         let followed = self
             .followed
             .as_ref()
@@ -1255,28 +1304,25 @@ impl Sidebar {
 /// starts at the label's left edge and fits inside the row (its height matches the other rows):
 /// a compact row is too short for a full line, the gap and the bar, so its line is tighter, or
 /// the bar of the last drive hung out of the places and was cut off (#673).
-fn tree_label(label: String, space: Option<DriveSpace>, favorite_root: bool) -> impl IntoElement {
-    let inset = if favorite_root {
-        gpui::px(0.)
-    } else {
-        theme::s_4()
-    };
+fn tree_label(label: String, space: Option<&DriveSpace>) -> impl IntoElement {
     let Some(space) = space else {
         // Most rows are folders: one text box, as before. A drive keeps its letter in view.
         if crate::place_names::letter_suffix(&label).is_none() {
-            return div().flex_1().min_w_0().truncate().pl(inset).child(label);
+            return div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .debug_selector(|| format!("sidebar label {label}"))
+                .child(label);
         }
         return div()
             .flex_1()
             .min_w_0()
-            .pl(inset)
-            .flex()
             .child(crate::place_names::drive_name(label));
     };
     div()
         .flex_1()
         .min_w_0()
-        .pl(theme::s_4())
         .pb(theme::s_4())
         .flex()
         .flex_col()
@@ -1295,7 +1341,7 @@ fn tree_label(label: String, space: Option<DriveSpace>, favorite_root: bool) -> 
                         .flex_none()
                         .text_size(theme::fs_12())
                         .text_color(theme::text_subtle())
-                        .child(space.free),
+                        .child(space.free.clone()),
                 ),
         )
         .child(

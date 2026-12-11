@@ -411,7 +411,8 @@ impl Properties {
     }
 
     fn opens_with_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
-        self.single().filter(|r| !r.entry.is_dir_like())?;
+        let file=self.single().filter(|r| !r.entry.is_dir_like())?;
+        let has_extension=file.path.extension().is_some_and(|ext|!ext.is_empty());
         let app = self
             .loaded
             .as_ref()
@@ -435,11 +436,9 @@ impl Properties {
                         .text_color(theme::text())
                         .child(app),
                 )
-                .child(button(
-                    "props-change-app",
-                    t!("props.change"),
-                    cx.listener(|this, _: &ClickEvent, window, _| this.change_default_app(window)),
-                ))
+                .when(has_extension, |d| d.child(crate::components::Button::new("props-change-app", t!("props.change").into_owned())
+                    .selector("props-change-app").in_row().key_stop().disabled(self.choosing_default)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.change_default_app(window, cx)))))
                 .into_any_element(),
             ROW_H + 4.,
         ))
@@ -534,6 +533,68 @@ impl Properties {
         Some(field("SHA-256".to_owned(), value, height))
     }
 
+    #[cfg(windows)]
+    fn advanced_attribute_rows(&self, cx: &mut Context<Self>) -> Vec<CardRow> {
+        use super::advanced_attributes::{ARCHIVE, COMPRESSED, ENCRYPTED, NO_INDEX};
+        use crate::components::Button;
+        let Some(row) = self.single() else { return vec![]; };
+        let supported = self.loaded.as_ref().map_or(0, |l| l.advanced_supported);
+        if supported == 0 { return vec![]; }
+        let current = row.entry.attributes;
+        let Some(draft) = self.advanced_draft else {
+            return vec![wide(button("props-other-attributes", t!("attrs.other"), cx.listener(move |v, _, _, cx| {
+                v.advanced_draft = Some(current);
+                cx.notify();
+            })), ROW_H)];
+        };
+        let mut rows = Vec::new();
+        for (id, key, bit) in [
+            ("attr-archive", if row.entry.is_dir_like() { "attrs.archive" } else { "attrs.file_archive" }, ARCHIVE),
+            ("attr-index", if row.entry.is_dir_like() { "attrs.index" } else { "attrs.file_index" }, NO_INDEX),
+            ("attr-compress", "attrs.compress", COMPRESSED),
+            ("attr-encrypt", "attrs.encrypt", ENCRYPTED),
+        ] {
+            let label = t!(key).into_owned();
+            let checked = (draft & bit != 0) != (bit == NO_INDEX);
+            let view = cx.weak_entity();
+            rows.push(wide(Checkbox::new(id, label.clone(), checked)
+                .disabled(self.attributes_busy || supported & bit == 0).key_stop().child(label)
+                .on_toggle(move |on, _, cx| {
+                    let _ = view.update(cx, |v, cx| {
+                        if let Some(value) = &mut v.advanced_draft {
+                            if on != (bit == NO_INDEX) { *value |= bit; } else { *value &= !bit; }
+                            if on && bit == COMPRESSED { *value &= !ENCRYPTED; }
+                            if on && bit == ENCRYPTED { *value &= !COMPRESSED; }
+                        }
+                        cx.notify();
+                    });
+                }).into_any_element(), ROW_H));
+        }
+        let mask = (current ^ draft) & (ARCHIVE | COMPRESSED | ENCRYPTED | NO_INDEX);
+        rows.push(wide(div().flex().gap(theme::s_8()).child(
+            Button::new("apply-advanced-attributes", t!("props.apply")).in_row().key_stop()
+                .disabled(self.attributes_busy || mask == 0).on_click(cx.listener(move |v, _, _, cx| {
+                    use std::os::windows::fs::MetadataExt;
+                    let Some(row) = v.single() else { return; };
+                    let path = row.path.clone();
+                    let recursive = v.recursive;
+                    v.attributes_busy = true;
+                    v.attr_error = None;
+                    let tx = v.tx.clone();
+                    crate::explorer::spawn_thread("properties-advanced-attributes", move || {
+                        let result = super::advanced_attributes::apply(&path, mask, draft, recursive);
+                        let actual = std::fs::symlink_metadata(&path).ok().map(|m| m.file_attributes());
+                        let _ = tx.send(super::Msg::AdvancedAttributes(path, actual, result));
+                    });
+                    cx.notify();
+                }))).child(Button::new("cancel-advanced-attributes", t!("props.cancel")).in_row().key_stop()
+                    .disabled(self.attributes_busy).on_click(cx.listener(|v, _, _, cx| {
+                        v.advanced_draft = None;
+                        cx.notify();
+                    }))).into_any_element(), ROW_H));
+        rows
+    }
+
     pub(super) fn security_card(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
         let mut rows = vec![
             self.attribute_row(
@@ -567,6 +628,8 @@ impl Properties {
                 ROW_H,
             ));
         }
+        #[cfg(windows)]
+        rows.extend(self.advanced_attribute_rows(cx));
         if let Some(e) = self.attr_error.as_ref() {
             rows.push(problem_text("props-attr-error", e));
         }

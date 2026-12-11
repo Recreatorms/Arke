@@ -419,6 +419,7 @@ impl Workspace {
             let pane_nav = !props.page_shown()
                 || props.home_open
                 || props.computer_open
+                || props.wsl_open
                 || props.favorites_open;
             let controls = Self::header_sidebar_controls(pane_nav, cx.entity().downgrade(), cx);
             let strip = self.render_title_tabs(window, cx);

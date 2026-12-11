@@ -139,8 +139,91 @@ impl NetProbe for WinNetProbe {
 /// so it fails with access denied until signed in to a server that wants credentials.
 /// Touches the network; call from a background thread.
 fn server_shares(server: &str) -> std::io::Result<Vec<Share>> {
+    use windows::Win32::Storage::FileSystem::SHARE_INFO_1;
+
+    let name = wide(format!(r"\\{server}"));
+    let mut shares = Vec::new();
+    share_pages(PCWSTR(name.as_ptr()), 1, |buf, read| {
+        #[expect(
+            clippy::cast_ptr_alignment,
+            reason = "NetApiBufferAllocate memory is aligned for these records"
+        )]
+        // SAFETY: information level 1 returns `read` SHARE_INFO_1 records.
+        let records = unsafe { std::slice::from_raw_parts(buf.cast::<SHARE_INFO_1>(), read) };
+        for record in records {
+            if record.shi1_netname.is_null() {
+                continue;
+            }
+            // SAFETY: shi1_netname is a NUL-terminated string inside buf.
+            let name = unsafe { record.shi1_netname.as_wide() };
+            shares.push(Share {
+                name: String::from_utf16_lossy(name),
+                kind: record.shi1_type.0,
+            });
+        }
+    })
+    .inspect_err(|err| log::info!("listing the shares of {server} failed: {err}"))?;
+    Ok(shares)
+}
+
+/// Drive roots published as SMB shares on this computer, as an A-to-Z bitmask.
+pub fn shared_drive_roots() -> std::io::Result<u32> {
+    let mut drives = 0;
+    local_shares(|kind,path,_| drives |= shared_drive_bit(kind,path))?;
+    Ok(drives)
+}
+
+/// Enumerate local disk shares, including their paths, without contacting remote servers.
+pub fn local_shares(mut visit: impl FnMut(u32,&Path,&str))->std::io::Result<()> {
+    use windows::Win32::Storage::FileSystem::SHARE_INFO_2;
+    share_pages(PCWSTR::null(), 2, |buf, read| {
+        #[expect(
+            clippy::cast_ptr_alignment,
+            reason = "NetApiBufferAllocate memory is aligned for these records"
+        )]
+        // SAFETY: information level 2 returns `read` SHARE_INFO_2 records.
+        let records = unsafe { std::slice::from_raw_parts(buf.cast::<SHARE_INFO_2>(), read) };
+        for record in records {
+            if record.shi2_path.is_null() {
+                continue;
+            }
+            if record.shi2_netname.is_null() {continue}
+            // SAFETY: shi2_path is a NUL-terminated string inside buf.
+            let path = OsString::from_wide(unsafe { record.shi2_path.as_wide() });
+            let name=unsafe{record.shi2_netname.to_string()}.unwrap_or_default();
+            visit(record.shi2_type.0,Path::new(&path),&name);
+        }
+    })
+}
+
+fn shared_drive_bit(kind: u32, path: &Path) -> u32 {
+    use std::path::{Component, Prefix};
+    use windows::Win32::Storage::FileSystem::{STYPE_DISKTREE, STYPE_MASK, STYPE_SPECIAL};
+
+    if kind & (STYPE_MASK.0 | STYPE_SPECIAL.0) != STYPE_DISKTREE.0 {
+        return 0;
+    }
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return 0;
+    };
+    match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)
+            if components.all(|component| component == Component::RootDir) =>
+        {
+            1 << (letter.to_ascii_uppercase() - b'A')
+        }
+        _ => 0,
+    }
+}
+
+fn share_pages(
+    server: PCWSTR,
+    level: u32,
+    mut visit: impl FnMut(*const u8, usize),
+) -> std::io::Result<()> {
     use windows::Win32::NetworkManagement::NetManagement::NetApiBufferFree;
-    use windows::Win32::Storage::FileSystem::{NetShareEnum, SHARE_INFO_1};
+    use windows::Win32::Storage::FileSystem::NetShareEnum;
     /// "Return all available data" for `prefmaxlen`.
     const MAX_PREFERRED_LENGTH: u32 = u32::MAX;
     const NERR_SUCCESS: u32 = 0;
@@ -152,19 +235,26 @@ fn server_shares(server: &str) -> std::io::Result<Vec<Share>> {
             MOD_NOT_FOUND.cast_signed(),
         ));
     }
-    let name = wide(format!(r"\\{server}"));
-    let mut shares = Vec::new();
+    struct SharePage(*mut u8);
+    impl Drop for SharePage {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the non-null buffer was allocated by NetShareEnum.
+                unsafe { NetApiBufferFree(Some(self.0.cast())) };
+            }
+        }
+    }
     let mut resume = 0u32;
     loop {
         let mut buf: *mut u8 = std::ptr::null_mut();
         let mut read = 0u32;
         let mut total = 0u32;
-        // SAFETY: name is NUL-terminated and outlives the call; the out pointers are valid. On
-        // success (or ERROR_MORE_DATA) buf holds `read` SHARE_INFO_1 records, freed below.
+        // SAFETY: the server is null (local) or a live NUL-terminated string. The out pointers
+        // are valid and any returned buffer is freed by SharePage.
         let status = unsafe {
             NetShareEnum(
-                PCWSTR(name.as_ptr()),
-                1,
+                server,
+                level,
                 &raw mut buf,
                 MAX_PREFERRED_LENGTH,
                 &raw mut read,
@@ -172,40 +262,17 @@ fn server_shares(server: &str) -> std::io::Result<Vec<Share>> {
                 Some(&raw mut resume),
             )
         };
+        let page = SharePage(buf);
         if status != NERR_SUCCESS && status != ERROR_MORE_DATA {
-            if !buf.is_null() {
-                // SAFETY: buf was allocated by NetShareEnum.
-                unsafe { NetApiBufferFree(Some(buf.cast())) };
-            }
-            log::info!("listing the shares of {server} failed: error {status}");
             return Err(std::io::Error::from_raw_os_error(
                 i32::try_from(status).unwrap_or(i32::MAX),
             ));
         }
-        if !buf.is_null() {
-            #[expect(
-                clippy::cast_ptr_alignment,
-                reason = "NetApiBufferAllocate memory is aligned for any record type"
-            )]
-            // SAFETY: NetShareEnum returned `read` consecutive SHARE_INFO_1 records at buf.
-            let records =
-                unsafe { std::slice::from_raw_parts(buf.cast::<SHARE_INFO_1>(), read as usize) };
-            for record in records {
-                if record.shi1_netname.is_null() {
-                    continue;
-                }
-                // SAFETY: shi1_netname is a NUL-terminated string inside buf.
-                let name = unsafe { record.shi1_netname.as_wide() };
-                shares.push(Share {
-                    name: String::from_utf16_lossy(name),
-                    kind: record.shi1_type.0,
-                });
-            }
-            // SAFETY: buf was allocated by NetShareEnum and is not used after this.
-            unsafe { NetApiBufferFree(Some(buf.cast())) };
+        if !page.0.is_null() && read != 0 {
+            visit(page.0, read as usize);
         }
         if status == NERR_SUCCESS || read == 0 {
-            return Ok(shares);
+            return Ok(());
         }
     }
 }
@@ -519,6 +586,34 @@ pub fn drive_dialog(owner: Option<WindowRef>, map: bool) -> Result<bool, NetErro
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_explicitly_shared_drive_roots_get_a_badge() {
+        use super::{Path, shared_drive_bit};
+        use windows::Win32::Storage::FileSystem::{STYPE_DISKTREE, STYPE_PRINTQ, STYPE_SPECIAL};
+
+        assert_eq!(
+            shared_drive_bit(STYPE_DISKTREE.0, Path::new(r"p:\")),
+            1 << 15
+        );
+        assert_eq!(
+            shared_drive_bit(STYPE_DISKTREE.0, Path::new(r"\\?\S:\")),
+            1 << 18
+        );
+        assert_eq!(
+            shared_drive_bit(STYPE_DISKTREE.0, Path::new(r"P:\Projects")),
+            0
+        );
+        assert_eq!(
+            shared_drive_bit(STYPE_DISKTREE.0, Path::new(r"\\server\share")),
+            0
+        );
+        assert_eq!(
+            shared_drive_bit(STYPE_DISKTREE.0 | STYPE_SPECIAL.0, Path::new(r"C:\")),
+            0
+        );
+        assert_eq!(shared_drive_bit(STYPE_PRINTQ.0, Path::new(r"P:\")), 0);
+    }
+
     /// The wide-character resolver finds this computer by name, including one that isn't
     /// ASCII the way the probe would see it (#262).
     #[test]

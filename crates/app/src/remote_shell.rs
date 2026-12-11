@@ -1627,6 +1627,17 @@ impl Shell for RemoteShell {
         }
         self.inner.show_properties(paths, owner)
     }
+    fn open_property_page(
+        &self,
+        path: &Path,
+        page: crate::properties::PropertyPage,
+        owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.open_property_page(path, page, owner)
+    }
     fn shortcut_target(&self, path: &Path) -> Option<(PathBuf, bool)> {
         if remote(path).is_some() {
             return None;
@@ -1703,12 +1714,16 @@ impl Shell for RemoteShell {
         }
         self.inner.open_with_type_app(path, id)
     }
-    fn set_default_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
+    fn default_app_dialog(self: Arc<Self>, path: &Path, owner: Option<WindowRef>) -> Result<crate::shell::DefaultAppDialog, ShellError> {
         if remote(path).is_some() {
             return Err(ShellError::NotOnRemote);
         }
-        self.inner.set_default_app(path, owner)
+        self.inner.clone().default_app_dialog(path, owner)
     }
+    fn open_computer_management(&self) -> Result<(), ShellError> {
+        self.inner.open_computer_management()
+    }
+
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         if remote(dir).is_some() {
             return Err(ShellError::NotOnRemote);

@@ -65,6 +65,7 @@ pub(super) enum PageKind {
     Recycle,
     Home,
     ThisPc,
+    Wsl,
     Favorites,
     WhatsNew,
     Welcome,
@@ -76,6 +77,7 @@ impl PageKind {
             Self::Settings => rust_i18n::t!("settings.title"),
             Self::Recycle => rust_i18n::t!("recycle.title"),
             Self::ThisPc => rust_i18n::t!("sidebar.this_pc"),
+            Self::Wsl => rust_i18n::t!("sidebar.wsl"),
             Self::Home => rust_i18n::t!("home.title"),
             Self::Favorites => rust_i18n::t!("sidebar.favorites"),
             Self::WhatsNew => rust_i18n::t!("whats_new.title"),
@@ -90,6 +92,7 @@ impl PageKind {
             Self::Recycle => Icon::Trash,
             Self::Home => Icon::KfHome,
             Self::ThisPc => Icon::Drive,
+            Self::Wsl => Icon::Terminal,
             Self::Favorites => Icon::Pin,
             Self::WhatsNew => Icon::Bolt,
             Self::Welcome => Icon::Explorer,
@@ -110,6 +113,7 @@ impl Pages {
         if let Some(p) = self.homes.iter().find(|p| owns(&p.owner)) {
             return match p.location {
                 arke_core::NavPage::ThisPc => Some(PageKind::ThisPc),
+                arke_core::NavPage::Wsl => Some(PageKind::Wsl),
                 arke_core::NavPage::Favorites => Some(PageKind::Favorites),
                 arke_core::NavPage::Home => Some(PageKind::Home),
                 arke_core::NavPage::RecycleBin => None,
@@ -266,6 +270,7 @@ impl Workspace {
         match page {
             arke_core::NavPage::Home
             | arke_core::NavPage::ThisPc
+            | arke_core::NavPage::Wsl
             | arke_core::NavPage::Favorites => {
                 let location = if page == arke_core::NavPage::Home && Self::home_disabled(cx) {
                     arke_core::NavPage::ThisPc
@@ -324,6 +329,7 @@ impl Workspace {
                 None => continue,
                 Some(
                     arke_core::NavPage::ThisPc
+                    | arke_core::NavPage::Wsl
                     | arke_core::NavPage::Home
                     | arke_core::NavPage::Favorites,
                 ) => self.pages.homes.iter().any(|p| p.owner.view == id),
@@ -467,6 +473,7 @@ impl Workspace {
         if activate {
             match kind {
                 PageKind::ThisPc => self.open_browser_page(true, true, true, window, cx),
+                PageKind::Wsl => self.open_wsl(true, window, cx),
                 PageKind::Home => self.open_home_fresh(true, true, window, cx),
                 PageKind::Favorites => self.open_favorites(true, window, cx),
                 PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
@@ -479,6 +486,7 @@ impl Workspace {
             PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
             PageKind::ThisPc
+            | PageKind::Wsl
             | PageKind::Home
             | PageKind::Favorites
             | PageKind::WhatsNew
@@ -493,6 +501,7 @@ impl Workspace {
         };
         match kind {
             PageKind::ThisPc => self.open_browser_page(true, true, true, window, cx),
+            PageKind::Wsl => self.open_wsl(true, window, cx),
             PageKind::Home => self.open_home_fresh(true, true, window, cx),
             PageKind::Favorites => self.open_favorites(true, window, cx),
             PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),

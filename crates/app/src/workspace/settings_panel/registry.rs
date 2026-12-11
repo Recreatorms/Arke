@@ -983,6 +983,14 @@ pub(super) static ROWS: &[Row] = &[
         &s.last_tab
     ))),
     Row::new(
+        (P::TabsWindows, G::Tabs, 50),
+        "split-close", "settings.split_close", tabs_sidebar::split_close,
+    )
+    .words(&["ctrl+w"])
+    .holds(plain!(close_both_panes, |s| label_of(
+        &tabs_sidebar::split_close_options(), &s.close_both_panes
+    ))),
+    Row::new(
         (P::TabsWindows, G::Windows, 10),
         "start",
         "settings.start",
@@ -1037,6 +1045,14 @@ pub(super) static ROWS: &[Row] = &[
         "settings.profile_in_this_pc",
         tabs_sidebar::profile_in_this_pc,
     ),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 8),
+        "sidebar-drive-badges",
+        "settings.sidebar_drive_badges",
+        tabs_sidebar::sidebar_drive_badges,
+    )
+    .words(&["system drive", "shared drive", "badge", "indicator"])
+    .holds(on_off!(sidebar_drive_badges)),
     Row::new(
         (P::SidebarHome, G::Sidebar, 10),
         "sidebar-peek",

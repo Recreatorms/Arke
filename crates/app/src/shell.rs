@@ -566,6 +566,8 @@ fn cloud_failures(failed: &[(String, OsError)]) -> String {
 pub(crate) struct DriveDetails {
     pub(crate) kind: String,
     pub(crate) file_system: Option<String>,
+    pub(crate) system: bool,
+    pub(crate) shared: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -749,6 +751,26 @@ pub(crate) fn run_menu_verb(
     Ok(true)
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "queries the actual This PC shell menu"]
+fn computer_menu_exposes_manage_and_properties() {
+    let menu =
+        arke_platform::windows::menu::query(&[PathBuf::from(COMPUTER_ITEM)], false, false).unwrap();
+    let verbs = menu_verbs(&menu.entries);
+    arke_platform::windows::menu::release(menu.session);
+    for expected in ["manage", "properties"] {
+        assert!(
+            verbs.iter().any(|v| v.eq_ignore_ascii_case(expected)),
+            "{verbs:?}"
+        );
+    }
+}
+
+pub(crate) const COMPUTER_ITEM: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+pub(crate) type DefaultAppDialog = Box<dyn FnOnce() -> Result<(), ShellError> + Send>;
+
 pub(crate) trait Shell: Send + Sync + 'static {
     /// Last access time and space on disk of an item. Reads attributes only: a cloud file that is
     /// not on this device is never downloaded. Background thread.
@@ -798,6 +820,14 @@ pub(crate) trait Shell: Send + Sync + 'static {
         owner: Option<WindowRef>,
     ) -> Result<(), ShellError> {
         run_menu_verb(self, paths, "properties", owner).map(|_| ())
+    }
+    fn open_property_page(
+        &self,
+        _path: &Path,
+        _page: crate::properties::PropertyPage,
+        _owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
     }
     /// Known folders and drive letters. Background thread; must not probe network drives.
     fn load_places(&self) -> Vec<Place>;
@@ -1443,8 +1473,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     }
     /// Windows' "How do you want to open .xxx files from now on?" chooser, as File Explorer's
     /// Properties "Change..." shows it: the pick becomes the default app of the file type, and
-    /// nothing is opened. Background thread.
-    fn set_default_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
+    /// nothing is opened. Prepare on the foreground thread and run the returned dialog on a worker.
+    fn default_app_dialog(
+        self: Arc<Self>,
+        path: &Path,
+        owner: Option<WindowRef>,
+    ) -> Result<DefaultAppDialog, ShellError> {
         let _ = (path, owner);
         Err(ShellError::Unsupported)
     }
@@ -1530,6 +1564,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// Background thread.
     fn update_pinned_shortcuts(&self) -> Result<usize, ShellError> {
         Ok(0)
+    }
+    /// Opens the local Computer Management console.
+    fn open_computer_management(&self) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
     }
     /// Windows "Map network drive" dialog. Returns `true` if a drive was mapped, `false` on cancel. Background thread.
     fn map_drive_dialog(&self, owner: Option<WindowRef>) -> Result<bool, ShellError> {

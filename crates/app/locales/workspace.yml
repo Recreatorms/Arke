@@ -602,6 +602,17 @@ home.no_favorites:
   ko: "아직 즐겨찾는 폴더가 없습니다"
   en: No favorite folders yet
   ru: "В избранном пока нет папок"
+home.no_wsl:
+  en: No WSL distributions available
+  zh-TW: 沒有可用的 WSL 發行版本
+  zh-CN: 没有可用的 WSL 发行版
+  de: Keine WSL-Distributionen verfügbar
+  es: No hay distribuciones de WSL disponibles
+  pt-BR: Nenhuma distribuição do WSL disponível
+  ja: 利用できる WSL ディストリビューションがありません
+  ru: Нет доступных дистрибутивов WSL
+  fr: Aucune distribution WSL disponible
+  ko: 사용 가능한 WSL 배포판이 없습니다
 home.no_recent:
   en: No recent files yet
   zh-TW: 還沒有最近使用的檔案
@@ -668,6 +679,17 @@ sidebar.scroll_tabs_right:
   ru: "Прокрутить вкладки вправо"
   fr: "Faire défiler les onglets vers la droite"
   ko: "탭을 오른쪽으로 스크롤"
+sidebar.close_named_pane:
+  en: "Close pane “%{name}”"
+  ru: "Закрыть панель «%{name}»"
+  de: "Bereich „%{name}“ schließen"
+  fr: "Fermer le volet « %{name} »"
+  es: "Cerrar el panel «%{name}»"
+  pt-BR: "Fechar o painel “%{name}”"
+  ja: "ペイン「%{name}」を閉じる"
+  zh-CN: "关闭窗格“%{name}”"
+  zh-TW: "關閉「%{name}」窗格"
+  ko: "‘%{name}’ 창 닫기"
 sidebar.close_side:
   en: Close active side
   zh-TW: 關閉目前這一側
@@ -724,6 +746,17 @@ sidebar.network:
   ru: "Сеть"
   fr: "Réseau"
   ko: "네트워크"
+sidebar.wsl:
+  en: WSL
+  zh-TW: WSL
+  zh-CN: WSL
+  de: WSL
+  es: WSL
+  pt-BR: WSL
+  ja: WSL
+  ru: WSL
+  fr: WSL
+  ko: WSL
 sidebar.network_hint:
   en: Shared folders you open show up here
   zh-TW: "開啟過的共用資料夾會顯示在這裡"

@@ -51,7 +51,7 @@ pub(crate) enum PinSlot {
     List(usize),
 }
 
-/// A sidebar section. Favorites, This PC and Network collapse to their heading; Home (its row)
+/// A sidebar section. Favorites, This PC, Network and WSL collapse to their heading; Home (its row)
 /// never collapses, nor do the tabs. Home, Favorites, the Shelf, This PC and Network can be hidden
 /// (#323); the tiles belong to Favorites. The Shelf hides but doesn't collapse here: its own row
 /// opens and closes its items.
@@ -62,6 +62,7 @@ pub(crate) enum SidebarSection {
     Favorites,
     ThisPc,
     Network,
+    Wsl,
     /// Added in 0.11; 0.10 skips the name (`known_sections`) and shows the Shelf.
     Shelf,
 }
@@ -472,6 +473,7 @@ pub(crate) struct SessionTab {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SessionPage {
     ThisPc,
+    Wsl,
     Favorites,
     Settings,
     Recycle,
@@ -924,6 +926,8 @@ pub(crate) struct Settings {
     pub(crate) computer_view: BrowseLayout,
     /// What closing the last tab does (#253, #255).
     pub(crate) last_tab: LastTabAction,
+    /// Close a split tab as a unit with one close button and Ctrl+W.
+    pub(crate) close_both_panes: bool,
     pub(crate) density: Density,
     /// Preview pane on the right.
     pub(crate) preview_pane: bool,
@@ -986,6 +990,8 @@ pub(crate) struct Settings {
     /// (#416); a settings file that stores a value keeps it.
     pub(crate) sidebar_follow: bool,
     pub(crate) hide_profile_in_this_pc: bool,
+    /// Show system and shared drive badges next to drive names in the sidebar.
+    pub(crate) sidebar_drive_badges: bool,
     /// Sidebar sections collapsed to their heading. Before 0.8 only This PC could collapse
     /// (`this_pc_collapsed`, see [`Settings::migrate_this_pc_collapsed`]).
     pub(crate) collapsed_sections: Vec<SidebarSection>,
@@ -1274,6 +1280,7 @@ impl Default for Settings {
             new_tab: NewTabAction::default(),
             computer_view: BrowseLayout::default(),
             last_tab: LastTabAction::default(),
+            close_both_panes: false,
             density: Density::default(),
             preview_pane: false,
             external_preview: String::new(),
@@ -1305,6 +1312,7 @@ impl Default for Settings {
             sidebar_peek_delay_ms: SIDEBAR_PEEK_DEFAULT_MS,
             sidebar_follow: false,
             hide_profile_in_this_pc: false,
+            sidebar_drive_badges: true,
             collapsed_sections: Vec::new(),
             hidden_sections: Vec::new(),
             sidebar_order: Vec::new(),
@@ -1440,8 +1448,8 @@ impl Settings {
         self.recent.truncate(RECENT_MAX);
     }
 
-    /// Records the share root of a network location that was opened. Only real SMB servers: WSL
-    /// distros and localhost already have their own place under This PC.
+    /// Records the share root of a network location on a real SMB server. WSL distros are
+    /// listed in their own section.
     pub(crate) fn remember_share(&mut self, path: &Path) {
         if arke_core::net::server_of(path).is_none() {
             return;
@@ -2798,6 +2806,17 @@ mod tests {
         let unpinned =
             parse_settings(br#"{"recycle_pinned": false}"#, Path::new("settings.json")).unwrap();
         assert!(!unpinned.recycle_pinned);
+    }
+
+    #[test]
+    fn sidebar_drive_badges_are_on_unless_disabled() {
+        let path = Path::new("settings.json");
+        assert!(parse_settings(b"{}", path).unwrap().sidebar_drive_badges);
+        assert!(
+            !parse_settings(br#"{"sidebar_drive_badges":false}"#, path)
+                .unwrap()
+                .sidebar_drive_badges
+        );
     }
 
     /// #416: the tree doesn't follow the folder on a new install, and a file that stores the

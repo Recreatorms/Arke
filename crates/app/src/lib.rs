@@ -73,6 +73,7 @@ mod cli;
 mod cloud_places;
 mod commands;
 mod crashlog;
+mod drive_badges;
 mod explorer;
 mod external;
 mod file_dialogs;
@@ -186,6 +187,12 @@ const INDEXD_ARG: &str = "--indexd";
 /// this). Returns the process's exit code.
 pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|s| s == platform::windows::property_host::ARG) {
+        return platform::windows::property_host::serve();
+    }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|s| s==platform::windows::access::ARG){platform::windows::access::cli();}
     let args = text_args();
     let watch_file_dialogs =
         cfg!(windows) && args.get(1).is_some_and(|arg| arg == "--file-dialogs");

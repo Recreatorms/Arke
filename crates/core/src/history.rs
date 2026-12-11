@@ -31,6 +31,8 @@ pub enum NavPage {
     Home,
     /// Drive roots in the current window.
     ThisPc,
+    /// Available WSL distributions.
+    Wsl,
     /// All favorite folders.
     Favorites,
     /// The Recycle Bin page.

@@ -295,6 +295,7 @@ struct FakeShell {
     /// What Windows' Quick Access has pinned (`None`: unreadable).
     quick_access: Mutex<Option<Vec<PathBuf>>>,
     opened: Mutex<Vec<PathBuf>>,
+    computer_management_requests: AtomicU32,
     /// The view order each `opened` file was opened in.
     opened_sorts: Mutex<Vec<Option<SortSpec>>>,
     /// The files of each `open_many` call (they are in `opened` too).
@@ -498,6 +499,7 @@ struct FakeShell {
     unblocked: Mutex<Vec<PathBuf>>,
     /// Windows' own Properties window was asked for these items.
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
+    property_dialogs: Mutex<Vec<(PathBuf, crate::properties::PropertyPage)>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
     /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does.
@@ -1470,6 +1472,11 @@ impl Shell for FakeShell {
         ))
     }
 
+    fn open_computer_management(&self) -> Result<(), ShellError> {
+        self.computer_management_requests.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),
@@ -1694,14 +1701,14 @@ impl Shell for FakeShell {
         Ok(())
     }
 
-    fn set_default_app(&self, path: &Path, _owner: Option<WindowRef>) -> Result<(), ShellError> {
-        assert!(
-            !arke_core::fs::is_ui_thread(),
-            "set_default_app called on the UI thread"
-        );
-        self.set_default_app_calls.lock().push(path.to_path_buf());
-        *self.app_name.lock() = Some("Paint".into());
-        Ok(())
+    fn default_app_dialog(self: Arc<Self>, path: &Path, _owner: Option<WindowRef>) -> Result<crate::shell::DefaultAppDialog, ShellError> {
+        let path = path.to_owned();
+        Ok(Box::new(move || {
+            assert!(!arke_core::fs::is_ui_thread());
+            self.set_default_app_calls.lock().push(path);
+            *self.app_name.lock() = Some("Paint".into());
+            Ok(())
+        }))
     }
 
     fn choose_app(&self, path: &Path, _owner: Option<WindowRef>) -> Result<(), ShellError> {
@@ -1800,6 +1807,15 @@ impl Shell for FakeShell {
 
     fn show_properties(&self, paths: &[PathBuf], _: Option<WindowRef>) -> Result<(), ShellError> {
         self.native_properties.lock().push(paths.to_vec());
+        Ok(())
+    }
+    fn open_property_page(
+        &self,
+        path: &Path,
+        page: crate::properties::PropertyPage,
+        _: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        self.property_dialogs.lock().push((path.to_owned(), page));
         Ok(())
     }
 

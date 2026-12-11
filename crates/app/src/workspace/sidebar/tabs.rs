@@ -120,11 +120,13 @@ impl Sidebar {
         ix: usize,
         active_pane: Option<usize>,
         titles: Vec<SharedString>,
+        separate_close: bool,
     ) -> Vec<AnyElement> {
         titles
             .into_iter()
             .enumerate()
             .map(|(pane, title)| {
+                let tip = t!("sidebar.close_named_pane", name = title.as_ref()).into_owned();
                 div()
                     .id(("tab-half", ix * 2 + pane))
                     .flex_1()
@@ -136,8 +138,21 @@ impl Sidebar {
                     .gap(theme::s_6())
                     .rounded(theme::r_4())
                     .when(active_pane == Some(pane), |d| d.bg(theme::signal_wash()))
-                    .child(kind_icon(FileKind::Folder, theme::icon()))
-                    .child(div().min_w_0().truncate().child(title))
+                    .when(!separate_close, |d| d.child(kind_icon(FileKind::Folder, theme::icon())))
+                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .when(separate_close, |d| d
+                        .child(IconButton::new(("pane-close", ix * 2 + pane), Icon::Close, tip.clone())
+                            .size(IconButtonSize::Small)
+                            .icon_color(theme::text_subtle())
+                            .tooltip(crate::workspace::tooltip(tip))
+                            .on_click(self.on_window(move |ws, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                ws.close_pane(ix, pane, window, cx);
+                            })))
+                        .on_mouse_down(MouseButton::Middle, self.on_window(move |ws, _: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            ws.close_pane(ix, pane, window, cx);
+                        })))
                     .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         this.activate_pane(ix, pane, window, cx);
@@ -164,13 +179,14 @@ impl Sidebar {
         }))
     }
 
-    fn tab_close_button(&self, ix: usize) -> IconButton {
-        IconButton::new(("tab-close", ix), Icon::Close, t!("sidebar.close_tab").into_owned())
+    fn tab_close_button(&self, ix: usize, split: bool) -> IconButton {
+        let label = if split { t!("settings.close_both_panes") } else { t!("sidebar.close_tab") };
+        IconButton::new(("tab-close", ix), Icon::Close, label.clone().into_owned())
             .size(IconButtonSize::Small)
             .icon_color(theme::text_subtle())
             // Every icon-only button says what it does, as the pin beside it does.
             .tooltip(crate::workspace::tooltip(
-                t!("sidebar.close_tab").to_string(),
+                label.into_owned(),
             ))
             .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
@@ -199,13 +215,14 @@ impl Sidebar {
         let split = tab.is_split();
         let group = SharedString::from(format!("tab-{ix}"));
         let titles = tab.titles.clone();
-        let close_button = self.tab_close_button(ix);
+        let separate_close = split && !tab.pinned && !Workspace::close_both_panes(cx);
+        let close_button = self.tab_close_button(ix, split);
         let horizontal = Workspace::horizontal_tabs(cx);
         // Tabs on top: the close button sits over the end of the tab and takes its room from the
         // title only where it shows (the active tab, the one under the pointer), so the other
         // titles keep it (#533). The title doesn't move, its end is cut sooner.
         let compact = !horizontal && self.compact();
-        let floating_close = horizontal && !tab.pinned;
+        let floating_close = horizontal && !tab.pinned && !separate_close;
         let close_shown = floating_close && strip_close;
         // Sidebar tabs follow the density like the other sidebar rows (#438); the top strip's
         // tabs fill its bar and keep their height.
@@ -337,7 +354,7 @@ impl Sidebar {
                 None => kind_icon(FileKind::Folder, theme::icon()),
             })
         } else if split {
-            row.children(self.tab_halves(ix, active.then_some(tab.active_pane), titles))
+            row.children(self.tab_halves(ix, active.then_some(tab.active_pane), titles, separate_close))
         } else {
             let title = titles.into_iter().next().unwrap_or_default();
             // Home, Settings and Recycle Bin use their own page icon.
@@ -368,7 +385,7 @@ impl Sidebar {
             };
             row.gap(theme::s_8()).child(icon).child(title)
         };
-        let row = if compact {
+        let row = if compact || separate_close {
             row
         } else if tab.pinned {
             // Pinned: a pin instead of the close button, always shown; clicking it unpins.

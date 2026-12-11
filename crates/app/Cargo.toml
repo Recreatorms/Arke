@@ -63,6 +63,7 @@ features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
+    "Win32_NetworkManagement_NetManagement",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
@@ -73,6 +74,7 @@ features = [
     "Win32_System_DataExchange",
     "Win32_System_Environment",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     # Crash log: which module faulted
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Kernel",
@@ -89,9 +91,12 @@ features = [
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Variant",
+    "Win32_System_WindowsProgramming",
     "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ]
 

@@ -1511,6 +1511,39 @@ settings.new_tab_here:
   ru: "Новая вкладка здесь"
   fr: "Nouvel onglet ici"
   ko: "여기서 새 탭 열기"
+settings.split_close:
+  en: "Closing a split tab"
+  ru: "Закрытие вкладки с двумя панелями"
+  de: "Geteilte Registerkarte schließen"
+  fr: "Fermeture d’un onglet scindé"
+  es: "Al cerrar una pestaña dividida"
+  pt-BR: "Ao fechar uma guia dividida"
+  ja: "分割タブを閉じるとき"
+  zh-CN: "关闭拆分标签页时"
+  zh-TW: "關閉分割分頁時"
+  ko: "분할 탭을 닫을 때"
+settings.close_one_pane:
+  en: "Close one pane"
+  ru: "Закрыть одну панель"
+  de: "Einen Bereich schließen"
+  fr: "Fermer un volet"
+  es: "Cerrar un panel"
+  pt-BR: "Fechar um painel"
+  ja: "片方のペインを閉じる"
+  zh-CN: "关闭一个窗格"
+  zh-TW: "關閉一個窗格"
+  ko: "창 하나 닫기"
+settings.close_both_panes:
+  en: "Close both panes"
+  ru: "Закрыть обе панели"
+  de: "Beide Bereiche schließen"
+  fr: "Fermer les deux volets"
+  es: "Cerrar ambos paneles"
+  pt-BR: "Fechar os dois painéis"
+  ja: "両方のペインを閉じる"
+  zh-CN: "关闭两个窗格"
+  zh-TW: "關閉兩個窗格"
+  ko: "양쪽 창 닫기"
 settings.last_tab:
   en: When the last tab is closed
   zh-TW: 關閉最後一個分頁時
@@ -1621,6 +1654,17 @@ settings.sidebar_peek:
   ru: "Открывать свернутую боковую панель при наведении указателя"
   fr: "Ouvrir la barre latérale réduite quand le pointeur reste dessus"
   ko: "포인터를 올리면 접힌 사이드바 열기"
+settings.sidebar_drive_badges:
+  en: Show drive indicators in the sidebar
+  zh-TW: 在側邊欄顯示磁碟指示圖示
+  zh-CN: 在侧边栏显示磁盘状态图标
+  de: Laufwerksymbole in der Seitenleiste anzeigen
+  es: Mostrar indicadores de unidades en la barra lateral
+  pt-BR: Mostrar indicadores de unidades na barra lateral
+  ja: サイドバーにドライブの状態アイコンを表示
+  ru: Показывать индикаторы дисков в сайдбаре
+  fr: Afficher les indicateurs de lecteurs dans la barre latérale
+  ko: 사이드바에 드라이브 상태 아이콘 표시
 settings.sidebar_follow:
   en: Open This PC to the current folder
   zh-TW: 此電腦跟著目前資料夾展開

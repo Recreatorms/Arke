@@ -89,7 +89,13 @@ pub(super) fn read_items(
     } else {
         Vec::new()
     };
+    #[cfg(windows)]
+    let advanced_supported = single.filter(|r| matches!(r.entry.kind, EntryKind::Dir | EntryKind::File) && !r.entry.is_cloud_placeholder() && !is_drive_root(&r.path)
+        && !arke_core::net::is_wsl(&r.path) && !arke_core::remote::is_remote(&r.path))
+        .map_or(0, |r| super::advanced_attributes::supported(&r.path));
     Loaded {
+        #[cfg(windows)]
+        advanced_supported,
         rows,
         unreadable,
         details,
@@ -137,6 +143,21 @@ fn hero_of(services: &Services, row: &Row) -> (Option<Arc<RenderImage>>, bool, O
     {
         let image = crate::media::to_render_image(frame);
         return (image.clone(), image.is_some(), None);
+    }
+    if entry.is_dir_like()
+        && !entry.is_cloud_placeholder()
+        && crate::localized::may_have_name(entry.attributes)
+        && let Some((Some(spec), _)) = crate::localized::read_look(services.fs.as_ref(), &row.path)
+    {
+        let file =
+            crate::localized::icon_file(&row.path, &spec.file, |s| services.shell.expand_env(s));
+        if let Some(icon) = services
+            .shell
+            .icon_resource(&file, spec.index, 64)
+            .and_then(crate::media::to_render_image)
+        {
+            return (Some(icon), false, None);
+        }
     }
     let thumb = if wants_system_icon(entry) {
         services

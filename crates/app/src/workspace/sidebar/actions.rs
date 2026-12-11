@@ -306,6 +306,60 @@ impl Workspace {
             }
             SidebarAction::ToggleSection(SidebarSection::Shelf) => self.toggle_shelf(cx),
             SidebarAction::ToggleSection(section) => self.toggle_section(section, cx),
+            SidebarAction::ComputerNewTab => self.open_browser_page(true, true, true, window, cx),
+            SidebarAction::ComputerNewWindow => {
+                let services = self.active_view().read(cx).services.clone();
+                let request = crate::app_windows::Asked {
+                    target: arke_core::takeover::Target::Home,
+                    select: vec![],
+                };
+                if let Some(handle) = crate::app_windows::open_explorer_window(
+                    cx,
+                    &services,
+                    Some(request),
+                    None,
+                    std::time::Instant::now(),
+                    None,
+                ) {
+                    let _ = handle.update(cx, |ws, w, cx| {
+                        ws.open_browser_page(true, false, false, w, cx)
+                    });
+                }
+            }
+            SidebarAction::ComputerMap => self.system_drive_dialog(true, window, cx),
+            SidebarAction::ComputerDisconnect => self.system_drive_dialog(false, window, cx),
+            SidebarAction::ComputerManage | SidebarAction::ComputerProperties => {
+                let manage = action == SidebarAction::ComputerManage;
+                let owner = Explorer::owner_from(window);
+                let shell = self.active_view().read(cx).services.shell.clone();
+                let view = self.active_view().downgrade();
+                cx.spawn(async move |_, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            if manage {
+                                return shell.open_computer_management().map(|()| true);
+                            }
+                            crate::shell::run_menu_verb(
+                                &*shell,
+                                &[PathBuf::from(crate::shell::COMPUTER_ITEM)],
+                                "properties",
+                                owner,
+                            )
+                        })
+                        .await;
+                    if !matches!(result, Ok(true)) {
+                        let error = result
+                            .err()
+                            .map_or_else(|| t!("props.page_error").into_owned(), |e| e.to_string());
+                        let _ = view.update(cx, |v, cx| {
+                            v.notice.text = Some(error);
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
             SidebarAction::MapDrive => {
                 // Free drive letters (D to Z), derived from the drives already listed instead of asking the system.
                 let used: Vec<char> = self

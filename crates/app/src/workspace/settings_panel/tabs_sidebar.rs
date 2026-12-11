@@ -79,6 +79,17 @@ pub(super) fn new_tab(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElemen
     )
 }
 
+/// What the close buttons and Ctrl+W do in split view.
+pub(super) fn split_close_options() -> [(bool, Cow<'static, str>); 2] {
+    [(false, t!("settings.close_one_pane")), (true, t!("settings.close_both_panes"))]
+}
+
+pub(super) fn split_close(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(Icon::Split, t!("settings.split_close"), None, choice(
+        "split-close", &split_close_options(), p.s.close_both_panes, |st, v| st.close_both_panes = v, p.ui,
+    ))
+}
+
 /// What closing the last tab does (#253, #255).
 pub(super) fn last_tab_options() -> [(LastTabAction, Cow<'static, str>); 3] {
     [
@@ -121,6 +132,17 @@ pub(super) fn profile_in_this_pc(p: &Page<'_>, _: &mut Context<SettingsPanel>) -
         None,
         switch("profile-in-this-pc", !p.s.hide_profile_in_this_pc, |st| {
             st.hide_profile_in_this_pc = !st.hide_profile_in_this_pc;
+        }),
+    )
+}
+
+pub(super) fn sidebar_drive_badges(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Drive,
+        t!("settings.sidebar_drive_badges"),
+        None,
+        switch("sidebar-drive-badges", p.s.sidebar_drive_badges, |st| {
+            st.sidebar_drive_badges = !st.sidebar_drive_badges;
         }),
     )
 }

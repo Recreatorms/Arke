@@ -44,6 +44,7 @@ icons![
     Bolt => "bolt",
     ChevronRight => "chevron-right",
     Drive => "drive",
+    Windows => "windows",
     NetDrive => "net-drive",
     Close => "close",
     Plus => "plus",

@@ -31,8 +31,9 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    SHCNE_RENAMEFOLDER, SHCNRF_NewDelivery, SHCNRF_ShellLevel, SHChangeNotification_Lock,
-    SHChangeNotification_Unlock, SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetPathFromIDListW,
+    SHCNE_NETSHARE, SHCNE_NETUNSHARE, SHCNE_RENAMEFOLDER, SHCNRF_NewDelivery, SHCNRF_ShellLevel,
+    SHChangeNotification_Lock, SHChangeNotification_Unlock, SHChangeNotifyEntry,
+    SHChangeNotifyRegister, SHGetPathFromIDListW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DBT_CUSTOMEVENT, DBT_DEVICEARRIVAL, DBT_DEVICEQUERYREMOVE,
@@ -47,7 +48,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Owned, PCWSTR, w};
 
 /// The shell's folder rename notice, delivered to the hidden window.
-const WM_FOLDER_RENAMED: u32 = WM_APP + 1;
+const WM_SHELL_CHANGED: u32 = WM_APP + 1;
+const SHARE_EVENTS: i32 = (SHCNE_NETSHARE.0 | SHCNE_NETUNSHARE.0).cast_signed();
 
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
@@ -380,9 +382,9 @@ fn path_of(pidl: *const ITEMIDLIST) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
 }
 
-/// `SHCNE_RENAMEFOLDER` with new delivery: `wparam` is the notice's handle, `lparam` the id of
-/// the process that sent it.
-fn on_folder_renamed(wparam: WPARAM, lparam: LPARAM) {
+/// A shell change with new delivery: `wparam` is the notice's handle, `lparam` the id of the
+/// process that sent it.
+fn on_shell_changed(wparam: WPARAM, lparam: LPARAM) {
     let mut pidls: *mut *mut ITEMIDLIST = std::ptr::null_mut();
     let mut event = 0i32;
     // SAFETY: the handle and process id come from the shell with this message; `pidls` and
@@ -398,7 +400,9 @@ fn on_folder_renamed(wparam: WPARAM, lparam: LPARAM) {
     if lock.is_invalid() {
         return;
     }
-    if !pidls.is_null() {
+    let change = if event & SHARE_EVENTS != 0 {
+        Some(DriveEvent::Changed)
+    } else if event & SHCNE_RENAMEFOLDER.0.cast_signed() != 0 && !pidls.is_null() {
         // SAFETY: a rename notice carries two lists, the old item and the new one, valid while
         // the notice is locked.
         let old = unsafe { *pidls };
@@ -406,19 +410,23 @@ fn on_folder_renamed(wparam: WPARAM, lparam: LPARAM) {
         let second = unsafe { pidls.add(1) };
         // SAFETY: as above.
         let new = unsafe { *second };
-        let (from, to) = (path_of(old), path_of(new));
-        if let (Some(from), Some(to)) = (from, to) {
-            WATCHER.with(|cell| {
-                if let Ok(watcher) = cell.try_borrow()
-                    && let Some(watcher) = watcher.as_ref()
-                {
-                    let _ = watcher.events.send(DriveEvent::Renamed { from, to });
-                }
-            });
-        }
-    }
+        path_of(old)
+            .zip(path_of(new))
+            .map(|(from, to)| DriveEvent::Renamed { from, to })
+    } else {
+        None
+    };
     // SAFETY: the lock taken above.
     let _ = unsafe { SHChangeNotification_Unlock(lock) };
+    if let Some(change) = change {
+        WATCHER.with(|cell| {
+            if let Ok(watcher) = cell.try_borrow()
+                && let Some(watcher) = watcher.as_ref()
+            {
+                let _ = watcher.events.send(change);
+            }
+        });
+    }
 }
 
 extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -427,8 +435,8 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         // TRUE: never deny a removal (BROADCAST_QUERY_DENY); Arke only gets out of the way.
         return LRESULT(1);
     }
-    if msg == WM_FOLDER_RENAMED {
-        on_folder_renamed(wparam, lparam);
+    if msg == WM_SHELL_CHANGED {
+        on_shell_changed(wparam, lparam);
         return LRESULT(0);
     }
     // SAFETY: default handling for every other message of our own window.
@@ -507,7 +515,7 @@ fn run(events: flume::Sender<DriveEvent>) -> windows::core::Result<()> {
         log::info!("portable devices: no plug-in notices: {err}");
     }
     WATCHER.set(Some(watcher));
-    // Folder renames anywhere (a null list is the desktop, so everything under it).
+    // Folder renames and changes to shares anywhere under the desktop.
     let everywhere = SHChangeNotifyEntry {
         pidl: std::ptr::null_mut(),
         fRecursive: true.into(),
@@ -518,14 +526,14 @@ fn run(events: flume::Sender<DriveEvent>) -> windows::core::Result<()> {
         SHChangeNotifyRegister(
             hwnd,
             SHCNRF_ShellLevel | SHCNRF_NewDelivery,
-            SHCNE_RENAMEFOLDER.0.cast_signed(),
-            WM_FOLDER_RENAMED,
+            SHCNE_RENAMEFOLDER.0.cast_signed() | SHARE_EVENTS,
+            WM_SHELL_CHANGED,
             1,
             &raw const everywhere,
         )
     };
     if id == 0 {
-        log::info!("folder renames: no shell notices");
+        log::info!("folder renames and network shares: no shell notices");
     }
     let mut msg = MSG::default();
     // SAFETY: standard message loop for this thread's window.
