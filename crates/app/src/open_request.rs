@@ -215,6 +215,7 @@ fn merge_into_early_tab(
         let app: &App = cx;
         app.windows()
             .into_iter()
+            .filter(|w| !crate::file_dialogs::is_picker_window(w.window_id(), app))
             .filter_map(|w| w.downcast::<Workspace>())
             .filter_map(|w| Some((w, w.read(app).ok()?.early_mark(target, app)?)))
             .max_by_key(|&(_, mark)| mark)
@@ -486,6 +487,9 @@ pub(crate) fn select_items(
     }
     let shown: Vec<Arc<str>> = names.iter().map(|n| Arc::from(n.as_str())).collect();
     for handle in cx.windows().into_iter().rev() {
+        if crate::file_dialogs::is_picker_window(handle.window_id(), cx) {
+            continue;
+        }
         let Some(workspace) = handle.downcast::<Workspace>() else {
             continue;
         };

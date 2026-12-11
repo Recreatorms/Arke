@@ -1714,13 +1714,6 @@ pub(crate) struct GlobalSettings(pub(crate) Entity<SettingsStore>);
 
 impl Global for GlobalSettings {}
 
-#[cfg(windows)]
-pub(crate) fn file_dialog_settings() -> Settings {
-    default_path()
-        .and_then(|path| load(&path))
-        .unwrap_or_default()
-}
-
 /// An administrative window inherits the appearance without writing another session or loading external tools.
 pub(crate) fn load_admin_appearance(store: &Entity<SettingsStore>, cx: &mut App) {
     let Some(path) = default_path() else { return };

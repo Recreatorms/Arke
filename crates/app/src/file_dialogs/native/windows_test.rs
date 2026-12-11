@@ -13,9 +13,10 @@ use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateProcessW, GetCurrentThreadId, PROCESS_INFORMATION, STARTUPINFOW,
     TerminateProcess, WaitForSingleObject,
 };
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FileOpenDialog,
-    IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS,
+    FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
 use windows::core::{GUID, PCWSTR, PWSTR};
 
@@ -62,20 +63,38 @@ impl Drop for Child {
 }
 
 fn fixture(folder: &Path) {
+    let scenario = std::fs::read_to_string(folder.join("arke-file-dialog-fixture")).unwrap();
     // SAFETY: this is the fixture's dedicated UI thread and its owned COM objects.
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
         let _apartment = Apartment;
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).unwrap();
-        dialog
-            .SetOptions(
-                FOS_DONTADDTORECENT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR,
-            )
-            .unwrap();
+        let mut options = FOS_DONTADDTORECENT | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+        if scenario.starts_with("folder") {
+            options |= FOS_PICKFOLDERS;
+        } else {
+            options |= FOS_FILEMUSTEXIST;
+        }
+        dialog.SetOptions(options).unwrap();
         dialog
             .SetClientGuid(&GUID::from_u128(0xa6ebda57_c42f_4c65_b853_995c35447f04))
             .unwrap();
+        if !scenario.starts_with("folder") {
+            dialog
+                .SetFileTypes(&[
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Image files"),
+                        pszSpec: w!("*.png;*.jpg"),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Text files"),
+                        pszSpec: w!("*.txt"),
+                    },
+                ])
+                .unwrap();
+            dialog.SetFileTypeIndex(2).unwrap();
+        }
         let wide = arke_core::wide(folder.as_os_str());
         let folder_item: IShellItem =
             SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).unwrap();
@@ -97,7 +116,7 @@ fn fixture(folder: &Path) {
         .unwrap();
         let result = dialog.Show(Some(owner));
         DestroyWindow(owner).unwrap();
-        if std::fs::read_to_string(folder.join("arke-file-dialog-fixture")).unwrap() == "cancel" {
+        if scenario.ends_with("cancel") {
             let error = result.unwrap_err();
             assert_eq!(
                 error.code(),
@@ -183,13 +202,26 @@ fn visible_fixture(desktop: &Desktop, process: u32) -> Option<Dialog> {
     search.dialog
 }
 
-fn wait_for_fixture(desktop: &Desktop, process: u32, automation: Option<&IUIAutomation>) -> Dialog {
+fn wait_for_fixture(
+    desktop: &Desktop,
+    process: u32,
+    mode: Mode,
+    automation: Option<&IUIAutomation>,
+) -> Dialog {
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
-        if let Some(dialog) = visible_fixture(desktop, process)
-            && Controls::read(dialog.hwnd()).is_open(dialog.hwnd(), automation)
-        {
-            return dialog;
+        if let Some(dialog) = visible_fixture(desktop, process) {
+            let controls = Controls::read(dialog.hwnd());
+            if controls.mode(dialog.hwnd(), automation) == Some(mode) {
+                return dialog;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "unexpected {mode:?} dialog controls, button {:?}, edit {:?}, types {:?}",
+                text(controls.button, 128),
+                text(controls.edit, 128),
+                send(controls.types, CB_GETCOUNT, 0, 0)
+            );
         }
         assert!(
             Instant::now() < deadline,
@@ -304,7 +336,11 @@ fn file_dialog_returns_exact_path_to_external_app() {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }.unwrap();
     let _apartment = Apartment;
     let automation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
-    let dialog = wait_for_fixture(&desktop, pid, automation.as_ref());
+    let dialog = wait_for_fixture(&desktop, pid, Mode::File, automation.as_ref());
+    let (types, selected) = Controls::read(dialog.hwnd()).types();
+    assert_eq!(types[0].caption("ru"), "Изображения");
+    assert_eq!(selected, 1);
+    assert_eq!(types[selected].caption("ru"), "Текстовые файлы");
     let caller = dialog
         .caller(HWND::default())
         .expect("the owner of the file dialog");
@@ -317,7 +353,7 @@ fn file_dialog_returns_exact_path_to_external_app() {
         "the original request must remain open after restoring it"
     );
     let _hidden = Occluded::new(dialog).expect("masking the external dialog again");
-    submit(dialog, &file, None, automation.as_ref()).unwrap();
+    submit(dialog, Mode::File, &file, None, automation.as_ref()).unwrap();
     assert!(
         wait_for_close(dialog),
         "native dialog did not accept the file"
@@ -330,26 +366,54 @@ fn file_dialog_returns_exact_path_to_external_app() {
         std::fs::read_to_string(&selected).unwrap(),
         "Test file contents"
     );
-    std::fs::write(scratch.path().join("arke-file-dialog-fixture"), "cancel").unwrap();
-    let (child, pid) = launch_fixture(scratch.path(), &mut desktop_name);
-    let dialog = wait_for_fixture(&desktop, pid, automation.as_ref());
-    let hidden = Occluded::new(dialog).expect("masking the dialog before cancellation");
-    let mut takeover = Some(Takeover::new(hidden));
-    let (events, _) = flume::unbounded();
-    handle(
-        Command::PickerClosed(dialog, None),
-        automation.as_ref(),
-        &mut takeover,
-        &events,
-    );
-    assert!(
-        takeover.is_none(),
-        "cancellation must end the request while it is still masked"
-    );
-    // SAFETY: this is the second fixture's process handle.
-    assert_eq!(unsafe { WaitForSingleObject(child.0, 3000) }, WAIT_OBJECT_0);
-    assert!(
-        scratch.path().join("cancelled").is_file(),
-        "the calling Windows app did not receive cancellation"
-    );
+    let folder = scratch.path().join("Папка с пробелами");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(scratch.path().join("arke-file-dialog-fixture"), "folder").unwrap();
+    for path in [&folder, &scratch.path().to_path_buf()] {
+        let (child, pid) = launch_fixture(scratch.path(), &mut desktop_name);
+        let dialog = wait_for_fixture(&desktop, pid, Mode::Folder, automation.as_ref());
+        let _hidden = Occluded::new(dialog).expect("masking the folder dialog");
+        assert!(submit(dialog, Mode::Folder, &file, None, automation.as_ref()).is_err());
+        submit(dialog, Mode::Folder, path, None, automation.as_ref()).unwrap();
+        if !wait_for_close(dialog) {
+            let controls = Controls::read(dialog.hwnd());
+            panic!(
+                "native dialog did not accept {path:?}, current folder: {:?}, address: {:?}, edit: {:?}, button: {:?}",
+                start_folder(dialog.hwnd(), &controls, automation.as_ref()),
+                text(controls.address, 4096),
+                text(controls.edit, 4096),
+                text(controls.button, 128),
+            );
+        }
+        // SAFETY: this is the fixture's owned process handle.
+        assert_eq!(unsafe { WaitForSingleObject(child.0, 3000) }, WAIT_OBJECT_0);
+        let selected = std::fs::read_to_string(scratch.path().join("chosen-path")).unwrap();
+        assert_eq!(Path::new(&selected), path);
+    }
+    for (scenario, mode) in [("cancel", Mode::File), ("folder-cancel", Mode::Folder)] {
+        let cancelled = scratch.path().join("cancelled");
+        std::fs::write(scratch.path().join("arke-file-dialog-fixture"), scenario).unwrap();
+        let (child, pid) = launch_fixture(scratch.path(), &mut desktop_name);
+        let dialog = wait_for_fixture(&desktop, pid, mode, automation.as_ref());
+        let hidden = Occluded::new(dialog).expect("masking the dialog before cancellation");
+        let mut takeover = Some(Takeover::new(hidden, mode));
+        let (events, _) = flume::unbounded();
+        handle(
+            Command::PickerClosed(dialog, None),
+            automation.as_ref(),
+            &mut takeover,
+            &events,
+        );
+        assert!(
+            takeover.is_none(),
+            "cancellation must end the masked request"
+        );
+        // SAFETY: this is the fixture's owned process handle.
+        assert_eq!(unsafe { WaitForSingleObject(child.0, 3000) }, WAIT_OBJECT_0);
+        assert!(
+            cancelled.is_file(),
+            "the calling Windows app did not receive cancellation"
+        );
+        std::fs::remove_file(cancelled).unwrap();
+    }
 }

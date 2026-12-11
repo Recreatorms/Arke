@@ -895,6 +895,7 @@ impl RowFold {
 }
 
 pub(crate) struct Explorer {
+    window_id: gpui::WindowId,
     pub(crate) services: Services,
     events_tx: flume::Sender<AppEvent>,
     dir_service: DirService,
@@ -1313,6 +1314,7 @@ impl Explorer {
         };
 
         let mut this = Self {
+            window_id: window.window_handle().window_id(),
             services,
             events_tx,
             dir_service,
@@ -1359,7 +1361,10 @@ impl Explorer {
             filter_terms: Vec::new(),
             filter: filters::ListFilter::default(),
             #[cfg(windows)]
-            dialog_type_filter: crate::file_dialogs::active_filter(cx),
+            dialog_type_filter: crate::file_dialogs::active_filter(
+                window.window_handle().window_id(),
+                cx,
+            ),
             panel: scope::SearchPanel::new(cx.focus_handle()),
             search_pick: search_select::SearchPick::default(),
             similar: similar::Similar::new(),

@@ -153,7 +153,11 @@ impl Workspace {
             SidebarAction::Layout(layout) => self.run_layout_action(layout, window, cx),
             SidebarAction::ToggleFollow(on) => self.set_follow(!on, cx),
             SidebarAction::OpenFile(path) => {
-                if crate::file_dialogs::submit(cx, std::slice::from_ref(&path)) {
+                if crate::file_dialogs::submit(
+                    window.window_handle().window_id(),
+                    cx,
+                    std::slice::from_ref(&path),
+                ) {
                     return;
                 }
                 crate::search_history::SearchHistory::record(&path, false, cx);

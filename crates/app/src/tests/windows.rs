@@ -134,6 +134,110 @@ fn file_dialog_footer_keeps_type_right_of_name_and_buttons_below(cx: &mut TestAp
     assert!(open.origin.y >= kind.origin.y + kind.size.height);
     assert!(cancel.origin.x > open.origin.x);
     assert!(visual.debug_bounds("file-dialog-restore").is_none());
+    visual.simulate_click(kind.center(), gpui::Modifiers::none());
+    let popup = visual.debug_bounds("file-dialog-types").unwrap();
+    assert!((popup.bottom() - kind.top()).abs() <= gpui::px(1.));
+    assert!((popup.right() - kind.right()).abs() <= gpui::px(1.));
+    assert!(popup.size.width > kind.size.width);
+    let filter = visual.debug_bounds("file-dialog-type-option-1").unwrap();
+    let masks = visual.debug_bounds("file-dialog-type-masks-1").unwrap();
+    assert!(masks.bottom() <= filter.bottom());
+    visual.simulate_click(filter.center(), gpui::Modifiers::none());
+    assert!(visual.debug_bounds("file-dialog-types").is_none());
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn file_dialog_folder_picker_filters_the_list_and_returns_the_selected_folder(
+    cx: &mut TestAppContext,
+) {
+    no_window_yet(cx);
+    let fs = fake_fs();
+    fs.insert_dir(r"C:\a\Selected folder", Vec::new());
+    let services = services(&fs);
+    let (window, view, chosen) = cx.update(|cx| {
+        let chosen = crate::file_dialogs::set_test_folder_picker(cx);
+        let window =
+            crate::app_windows::open_file_dialog_window(cx, &services, p(r"C:\a"), None).unwrap();
+        let view = window.read(cx).unwrap().active_view().clone();
+        (window, view, chosen)
+    });
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    wait_until(&mut visual, &view, "folder picker listing", |view| {
+        view.view().is_some_and(|entries| !entries.is_empty())
+    });
+    view.update(&mut visual, |view, cx| {
+        let entries = view.view().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(&*entries[0].name, "Selected folder");
+        view.select_index(0, cx);
+    });
+    assert!(visual.debug_bounds("file-dialog-type").is_none());
+    let select = visual.debug_bounds("file-dialog-open").unwrap();
+    visual.simulate_click(select.center(), gpui::Modifiers::none());
+    assert_eq!(chosen(), Some(p(r"C:\a\Selected folder")));
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn file_dialog_windows_follow_live_settings_without_entering_the_explorer_session(
+    cx: &mut TestAppContext,
+) {
+    use crate::explorer::ViewMode;
+
+    no_window_yet(cx);
+    let services = services(&fake_fs());
+    settings(cx, |s| {
+        s.default_view = ViewMode::Details;
+        s.remember_folder_views = false;
+    });
+    let main = cx.update(|cx| {
+        assert!(crate::app_windows::open_explorer(
+            cx,
+            &services,
+            Some(p(r"C:\b")),
+            None,
+            Instant::now()
+        ));
+        crate::app_windows::last_window(cx).unwrap()
+    });
+    for folder in [false, true] {
+        let picker = cx.update(|cx| {
+            if folder {
+                let _ = crate::file_dialogs::set_test_folder_picker(cx);
+            } else {
+                let _ = crate::file_dialogs::set_test_picker(cx);
+            }
+            let picker =
+                crate::app_windows::open_file_dialog_window(cx, &services, p(r"C:\a"), None)
+                    .unwrap();
+            crate::file_dialogs::observe_test_picker_window(picker.window_id(), cx);
+            assert_eq!(crate::app_windows::last_window(cx), Some(main));
+            assert!(!crate::file_dialogs::submit(
+                main.window_id(),
+                cx,
+                &[p(r"C:\b\example.txt")]
+            ));
+            picker
+        });
+        for mode in [ViewMode::List, ViewMode::Details] {
+            settings(cx, |s| s.default_view = mode);
+            cx.run_until_parked();
+            cx.update(|cx| {
+                for window in [main, picker] {
+                    assert_eq!(
+                        window.read(cx).unwrap().active_view().read(cx).view_mode,
+                        mode
+                    );
+                }
+            });
+        }
+        assert!(!saved_firsts(cx).contains(&p(r"C:\a")));
+        cx.update(|cx| {
+            let _ = picker.update(cx, |_, window, _| window.remove_window());
+        });
+        cx.run_until_parked();
+    }
 }
 
 #[cfg(windows)]

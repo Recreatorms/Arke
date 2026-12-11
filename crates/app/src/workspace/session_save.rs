@@ -202,7 +202,10 @@ impl Workspace {
     /// navigate), beside every other open window's (`session.rs`). Skipped until settings are
     /// loaded and the startup switch is done, so the previous session is not overwritten.
     pub(super) fn save_session_if_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.startup != Startup::Done || !SettingsStore::global(cx).read(cx).loaded {
+        if crate::file_dialogs::is_picker_window(window.window_handle().window_id(), cx)
+            || self.startup != Startup::Done
+            || !SettingsStore::global(cx).read(cx).loaded
+        {
             return;
         }
         // Nothing changed (the usual frame): no snapshot is built. A saved session is never
@@ -232,8 +235,11 @@ impl Workspace {
     /// Writes window position and size to settings 400 ms after it stops changing, so a drag does
     /// not notify every view on each frame.
     pub(super) fn remember_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let place = window_place(window);
         let id = window.window_handle().window_id();
+        if crate::file_dialogs::is_picker_window(id, cx) {
+            return;
+        }
+        let place = window_place(window);
         self.session.bounds_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(400))

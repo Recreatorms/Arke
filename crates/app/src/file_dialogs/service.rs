@@ -1,169 +1,142 @@
-//! A background Arke process for the experimental system dialog takeover.
+//! The resident Arke's worker for standard Windows selection dialogs.
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, QuitMode};
+use gpui::{App, BorrowAppContext as _, Global, Subscription};
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::System::Threading::{CreateEventW, EVENT_MODIFY_STATE, OpenEventW, SetEvent};
 use windows::core::{PCWSTR, w};
 
 use super::{OpenDialog, Picker, Request, bind_name, native};
 use crate::explorer::Services;
-use crate::global_search::GlobalSearch;
-use crate::platform::{SystemShell, sys};
 
 const STOP: PCWSTR = w!("Local\\Arke.FileDialogs.Stop.1");
 
-struct EventHandle(HANDLE);
+struct EventHandle(isize);
+
+impl EventHandle {
+    fn handle(&self) -> HANDLE {
+        HANDLE(self.0 as *mut _)
+    }
+
+    fn signal(&self) -> bool {
+        // SAFETY: the owner keeps the event handle alive.
+        unsafe { SetEvent(self.handle()) }.is_ok()
+    }
+}
 
 impl Drop for EventHandle {
     fn drop(&mut self) {
         // SAFETY: this wrapper owns the handle.
-        let _ = unsafe { CloseHandle(self.0) };
+        let _ = unsafe { CloseHandle(self.handle()) };
     }
 }
 
-pub(crate) fn run_cli(arg: Option<&str>) -> Option<ExitCode> {
-    match arg {
-        Some("--file-dialogs") => Some(run()),
-        Some("--stop-file-dialogs") => {
-            // SAFETY: accesses only this feature's per-session kernel event.
-            if let Ok(handle) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, STOP) } {
-                let event = EventHandle(handle);
-                let result = unsafe { SetEvent(event.0) };
-                return Some(if result.is_ok() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                });
-            }
-            native::restore_leftovers();
-            Some(ExitCode::SUCCESS)
-        }
-        _ => None,
+pub(crate) fn stop() -> ExitCode {
+    // SAFETY: accesses only this feature's per-session kernel event.
+    if let Ok(handle) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, STOP) } {
+        return if EventHandle(handle.0 as isize).signal() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    native::restore_leftovers();
+    ExitCode::SUCCESS
+}
+
+struct Watcher {
+    stop: Arc<EventHandle>,
+    _quit: Subscription,
+    _closed: Subscription,
+}
+
+impl Global for Watcher {}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.stop.signal();
     }
 }
 
-fn run() -> ExitCode {
+pub(crate) fn watching(cx: &App) -> bool {
+    cx.has_global::<Watcher>()
+}
+
+pub(crate) fn start(services: &Services, cx: &mut App) -> bool {
+    if watching(cx) {
+        return true;
+    }
     // SAFETY: a named event with no inherited handles or custom security attributes.
     let Ok(handle) = (unsafe { CreateEventW(None, true, false, STOP) }) else {
-        return ExitCode::FAILURE;
+        return false;
     };
-    let stop = EventHandle(handle);
     // SAFETY: reads CreateEventW's documented thread-local last-error value.
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return ExitCode::SUCCESS;
+    let running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let stop = Arc::new(EventHandle(handle.0 as isize));
+    if running {
+        return false;
     }
-    init_log("file-dialogs.log");
-    native::restore_leftovers();
     let (events_tx, events_rx) = flume::unbounded();
     let (commands_tx, commands_rx) = flume::unbounded();
-    let handle = stop.0.0 as isize;
-    let Ok(watcher) = std::thread::Builder::new()
+    let worker_stop = Arc::clone(&stop);
+    let (done_tx, done_rx) = flume::bounded(1);
+    if std::thread::Builder::new()
         .name("file-dialogs".into())
         .spawn(move || {
-            native::watch(handle, events_tx, commands_rx);
+            native::restore_leftovers();
+            native::watch(worker_stop.0, events_tx, commands_rx);
+            let _ = done_tx.send(());
         })
-    else {
-        return ExitCode::FAILURE;
+        .is_err()
+    {
+        return false;
     };
-
-    run_workspace(move |cx, services, start| {
-        cx.spawn(async move |cx| {
-            while let Ok(event) = events_rx.recv_async().await {
-                cx.update(|cx| match event {
-                    native::Event::Open(dialog, caller, open) => {
-                        let request = Request {
-                            dialog,
-                            caller,
-                            commands: commands_tx.clone(),
-                        };
-                        open_native(open, request, &start, &services, cx);
-                    }
-                    native::Event::Activate(dialog) => activate_picker(dialog, cx),
-                    native::Event::Gone(dialog, return_focus) => close_if(dialog, return_focus, cx),
-                    native::Event::Stop => cx.quit(),
-                });
-            }
-            cx.update(|cx| cx.quit());
-        })
-        .detach();
+    let quit_stop = Arc::clone(&stop);
+    let quit = cx.on_app_quit(move |_| {
+        quit_stop.signal();
+        let done = done_rx.clone();
+        async move {
+            let _ = done.recv_async().await;
+        }
     });
-
-    // SAFETY: the worker is joined before the stop handle is closed. It restores any pending modal.
-    let _ = unsafe { SetEvent(stop.0) };
-    crate::crashlog::flush(std::time::Duration::from_millis(150));
-    if watcher.join().is_err() {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
-}
-
-fn init_log(name: &str) {
-    crate::crashlog::init_at(
-        std::env::current_exe()
-            .ok()
-            .map(|exe| exe.with_file_name(name)),
-    );
-}
-
-fn run_workspace(setup: impl FnOnce(&mut App, Services, std::path::PathBuf) + 'static) {
-    sys::refresh_ui_settings();
-    rust_i18n::set_locale(&sys::ui_locale());
-    // Keep this helper's first frame opaque, including during cold initialization.
-    crate::theme::set_mica_available(false);
-    let settings = crate::settings::file_dialog_settings();
-    let start = settings
-        .recent
-        .first()
-        .filter(|path| super::local_path(path))
-        .cloned()
-        .unwrap_or_else(crate::app_windows::home_folder);
-    arke_core::fs::mark_ui_thread();
-    arke_core::archive::set_free_space(sys::free_space);
-    gpui_platform::application()
-        .with_assets(crate::assets::Assets)
-        .with_quit_mode(QuitMode::Explicit)
-        .run(move |cx| {
-            let store = crate::settings::SettingsStore::init(None, cx);
-            store.update(cx, |store, cx| {
-                store.update(|current| *current = settings, cx)
+    cx.set_global(Watcher {
+        stop,
+        _quit: quit,
+        _closed: observe_picker_close(cx),
+    });
+    log::info!("file dialogs: watcher started in the resident Arke");
+    let services = services.clone();
+    cx.spawn(async move |cx| {
+        while let Ok(event) = events_rx.recv_async().await {
+            cx.update(|cx| match event {
+                native::Event::Open(dialog, caller, open) => {
+                    let request = Request {
+                        dialog,
+                        caller,
+                        commands: commands_tx.clone(),
+                    };
+                    open_native(open, request, &services, cx);
+                }
+                native::Event::Activate(dialog) => activate_picker(dialog, cx),
+                native::Event::Gone(dialog, return_focus) => close_if(dialog, return_focus, cx),
             });
-            crate::commands::init(&store, cx);
-            sys::sync_ui_settings(cx);
-            crate::follow_settings::follow_language_setting(&store, cx);
-            crate::follow_settings::follow_native_caption(&store, cx);
-            crate::follow_settings::start_type_names(cx);
-            crate::folder_views::FolderViewStore::init(None, cx);
-            crate::search_history::SearchHistory::init(None, cx);
-            crate::saved_workspaces::WorkspaceStore::init(None, cx);
-            crate::shelf::ShelfStore::init(None, cx);
-            let remotes = crate::remote_shell::start(&store, cx);
-            let services = Services {
-                fs: Arc::new(arke_remote::RoutingFs::new(
-                    Arc::new(arke_core::RealFs),
-                    Arc::clone(&remotes),
-                )),
-                shell: Arc::new(crate::remote_shell::RemoteShell::new(
-                    Arc::new(SystemShell),
-                    Arc::clone(&remotes),
-                )),
-                remotes,
-            };
-            GlobalSearch::init_for_picker(
-                Arc::clone(&services.fs),
-                Arc::clone(&services.shell),
-                cx,
-            );
-            crate::finish_first::init(services.clone(), cx);
-            observe_picker_close(cx);
-            setup(cx, services, start);
+        }
+        cx.update(|cx| {
+            cx.remove_global::<Watcher>();
+            if cx.has_global::<Picker>() {
+                let picker = cx.remove_global::<Picker>();
+                remove_picker_window(picker.window, cx);
+            }
+            log::info!("file dialogs: watcher stopped");
         });
+    })
+    .detach();
+    true
 }
 
-pub(super) fn observe_picker_close(cx: &App) {
+pub(super) fn observe_picker_close(cx: &App) -> Subscription {
     cx.on_window_closed(|cx, window| {
         if cx
             .try_global::<Picker>()
@@ -174,13 +147,11 @@ pub(super) fn observe_picker_close(cx: &App) {
             cx.defer(move |_| request.picker_closed());
         }
     })
-    .detach();
 }
 
 fn open_picker(
     open: OpenDialog,
     request: Request,
-    fallback: &std::path::Path,
     services: &Services,
     cx: &mut App,
 ) -> Option<gpui::WindowHandle<crate::workspace::Workspace>> {
@@ -188,10 +159,16 @@ fn open_picker(
         request.give_back();
         return None;
     }
-    let start = open
-        .initial_folder
-        .clone()
-        .unwrap_or_else(|| fallback.to_path_buf());
+    let start = open.initial_folder.clone().unwrap_or_else(|| {
+        crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .recent
+            .first()
+            .filter(|path| super::local_path(path))
+            .cloned()
+            .unwrap_or_else(crate::app_windows::home_folder)
+    });
     let picker = Picker::new(&open, request, cx);
     cx.set_global(picker);
     let placement = open
@@ -202,41 +179,15 @@ fn open_picker(
         cx.remove_global::<Picker>().request.give_back();
         return None;
     };
-    cx.update_global::<Picker, _>(|picker, _| picker.window = Some(window.window_id()));
     Some(window)
 }
 
-fn open_native(
-    open: OpenDialog,
-    request: Request,
-    fallback: &std::path::Path,
-    services: &Services,
-    cx: &mut App,
-) {
+fn open_native(open: OpenDialog, request: Request, services: &Services, cx: &mut App) {
     let dialog = request.dialog;
     let commands = request.commands.clone();
-    let Some(window) = open_picker(open, request, fallback, services, cx) else {
+    let Some(window) = open_picker(open, request, services, cx) else {
         return;
     };
-    let id = window.window_id();
-    cx.spawn(async move |cx| {
-        let settings = cx
-            .background_executor()
-            .spawn(async { crate::settings::file_dialog_settings() })
-            .await;
-        cx.update(|cx| {
-            if cx
-                .try_global::<Picker>()
-                .is_some_and(|picker| picker.window == Some(id))
-            {
-                let store = crate::settings::SettingsStore::global(cx);
-                store.update(cx, |store, cx| {
-                    store.update(|current| *current = settings, cx)
-                });
-            }
-        });
-    })
-    .detach();
     if window.update(cx, bind_name).is_err() {
         return;
     }

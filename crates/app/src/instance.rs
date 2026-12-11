@@ -76,6 +76,7 @@ pub(crate) enum Request {
         items: Vec<PathBuf>,
     },
     Quit,
+    WatchFileDialogs,
     /// `arke.exe --search <text>`: a window searching the whole computer for the text.
     Search(String),
     /// An integration API request (`api.rs`, `arke.exe --api <json>`): the JSON text. Its reply
@@ -119,6 +120,7 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
     let mut w = Vec::new();
     match req {
         Request::Quit => push_field(&mut w, &utf16("quit")),
+        Request::WatchFileDialogs => push_field(&mut w, &utf16("watch-file-dialogs")),
         Request::Search(text) => {
             push_field(&mut w, &utf16("search"));
             push_field(&mut w, &utf16(text));
@@ -185,6 +187,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
     };
     match as_string(fields.next()?)?.as_str() {
         "quit" => Some(Request::Quit),
+        "watch-file-dialogs" => Some(Request::WatchFileDialogs),
         "api" => Some(Request::Api(as_string(fields.next()?)?)),
         "search" => Some(Request::Search(as_string(fields.next()?)?)),
         "open" => {
@@ -310,6 +313,7 @@ mod tests {
     fn protocol_round_trip() {
         let reqs = [
             Request::Quit,
+            Request::WatchFileDialogs,
             Request::Open(OpenRequest {
                 // Non-ASCII and a space, to cover the encoding.
                 path: Some(PathBuf::from(r"C:\Users\測試\報告 2026")),

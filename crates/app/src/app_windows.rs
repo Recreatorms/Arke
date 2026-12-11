@@ -92,6 +92,7 @@ pub(crate) fn last_window(cx: &App) -> Option<gpui::WindowHandle<Workspace>> {
     let windows: Vec<_> = cx
         .windows()
         .into_iter()
+        .filter(|w| !crate::file_dialogs::is_picker_window(w.window_id(), cx))
         .filter_map(|w| w.downcast::<Workspace>())
         .collect();
     let last = cx
@@ -424,6 +425,10 @@ fn open_workspace_window(
             ..Default::default()
         },
         move |window, cx| {
+            #[cfg(windows)]
+            if !start.show {
+                crate::file_dialogs::register_window(window.window_handle().window_id(), cx);
+            }
             if let Some(hwnd) = crate::shell::window_ref(window) {
                 platform::sys::label_app_window(hwnd);
             }

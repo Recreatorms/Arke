@@ -140,7 +140,6 @@ pub(crate) struct GlobalSearch {
     shell: Arc<dyn Shell>,
     roots: Roots,
     cache: Option<PathBuf>,
-    picker: bool,
     enabled: bool,
     service: Option<Arc<IndexService>>,
     pub(crate) status: IndexStatus,
@@ -154,7 +153,7 @@ pub(crate) struct GlobalSearch {
     pub(crate) service_busy: bool,
     _settings: Subscription,
     /// Saves what the index services recorded when Arke quits ([`Self::save_before_quit`]).
-    _quit: Option<Subscription>,
+    _quit: Subscription,
     worker: Option<Task<()>>,
 }
 
@@ -169,29 +168,6 @@ impl GlobalSearch {
         shell: Arc<dyn Shell>,
         roots: Roots,
         cache: Option<PathBuf>,
-        cx: &mut App,
-    ) -> Entity<Self> {
-        Self::init_inner(fs, shell, roots, cache, false, cx)
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn init_for_picker(fs: Arc<dyn Fs>, shell: Arc<dyn Shell>, cx: &mut App) {
-        Self::init_inner(
-            fs,
-            shell,
-            Roots::LocalDrives,
-            default_cache_path(),
-            true,
-            cx,
-        );
-    }
-
-    fn init_inner(
-        fs: Arc<dyn Fs>,
-        shell: Arc<dyn Shell>,
-        roots: Roots,
-        cache: Option<PathBuf>,
-        picker: bool,
         cx: &mut App,
     ) -> Entity<Self> {
         if let Some(handle) = cx.try_global::<GlobalSearchHandle>() {
@@ -220,7 +196,6 @@ impl GlobalSearch {
                 shell,
                 roots,
                 cache,
-                picker,
                 enabled: false,
                 service: None,
                 status: IndexStatus::default(),
@@ -229,7 +204,7 @@ impl GlobalSearch {
                 service_outdated: None,
                 service_busy: false,
                 _settings: sub,
-                _quit: (!picker).then(|| cx.on_app_quit(Self::save_before_quit)),
+                _quit: cx.on_app_quit(Self::save_before_quit),
                 worker: None,
             };
             this.sync(cx);
@@ -271,10 +246,6 @@ impl GlobalSearch {
 
     pub(crate) const fn enabled(&self) -> bool {
         self.enabled
-    }
-
-    pub(crate) const fn picker(&self) -> bool {
-        self.picker
     }
 
     /// Turn on global search (writes the setting; `sync` then starts it).
@@ -355,7 +326,6 @@ impl GlobalSearch {
         let skipped_drives = self.skipped_drives.clone();
         let excluded = self.excluded.clone();
         let cache = self.cache.clone();
-        let picker = self.picker;
         let (changed_tx, changed_rx) = flume::unbounded::<()>();
         let (service_tx, service_rx) =
             flume::bounded::<(Arc<IndexService>, bool, Option<String>)>(1);
@@ -372,7 +342,7 @@ impl GlobalSearch {
             };
             let roots = without_skipped(roots, &skipped_drives);
             log::info!("global search index roots: {roots:?}");
-            let mut options = local_index_options(
+            let options = local_index_options(
                 roots,
                 cache,
                 installed.then(|| {
@@ -385,12 +355,7 @@ impl GlobalSearch {
             let on_change = move || {
                 let _ = changed_tx.send(());
             };
-            let service = if picker {
-                options.incremental = true;
-                IndexService::start_with_shared_cache(fs, options, on_change)
-            } else {
-                IndexService::start(fs, options, on_change)
-            };
+            let service = IndexService::start(fs, options, on_change);
             // Receiver already gone (turned off again): the service drops here and stops.
             let _ = service_tx.send((Arc::new(service), installed, outdated));
         });
@@ -457,7 +422,6 @@ impl GlobalSearch {
     fn start_net(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let fs = Arc::clone(&self.fs);
         let real = matches!(self.roots, Roots::LocalDrives);
-        let picker = self.picker;
         let awake = self.net.iter().any(|n| n.root == root && n.awake);
         let skip_build_dirs = self.skip_build_dirs;
         let cache_dir = self
@@ -509,11 +473,7 @@ impl GlobalSearch {
             let on_change = move || {
                 let _ = changed_tx.send(());
             };
-            let service = if picker {
-                IndexService::start_with_shared_cache(fs, options, on_change)
-            } else {
-                IndexService::start(fs, options, on_change)
-            };
+            let service = IndexService::start(fs, options, on_change);
             let _ = service_tx.send((Arc::new(service), awake && !online));
         });
         let slot = key.clone();
@@ -635,16 +595,14 @@ impl GlobalSearch {
             self.status = status;
             cx.notify();
         }
-        if self.picker {
-            let revision = self
-                .service
-                .iter()
-                .chain(self.net.iter().filter_map(|n| n.service.as_ref()))
-                .fold(0_u64, |sum, s| sum.wrapping_add(s.changes_revision()));
-            if self.changes_revision != revision {
-                self.changes_revision = revision;
-                cx.notify();
-            }
+        let revision = self
+            .service
+            .iter()
+            .chain(self.net.iter().filter_map(|n| n.service.as_ref()))
+            .fold(0_u64, |sum, s| sum.wrapping_add(s.changes_revision()));
+        if self.changes_revision != revision {
+            self.changes_revision = revision;
+            cx.notify();
         }
     }
 
@@ -700,7 +658,7 @@ impl GlobalSearch {
     pub(crate) fn set_service(&mut self, install: bool, cx: &mut Context<Self>) {
         // It installs into Program Files and the service list; a portable copy writes nothing
         // outside its folder (#345).
-        if self.picker || self.service_busy || crate::paths::is_portable() {
+        if self.service_busy || crate::paths::is_portable() {
             return;
         }
         // Single binary: the service is `arke.exe --indexd …` (copied to Program Files on install).
