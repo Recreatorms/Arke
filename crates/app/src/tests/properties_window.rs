@@ -261,6 +261,207 @@ fn the_attribute_check_boxes_work_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(node.json()["aria"]["toggled"], "True");
 }
 
+#[cfg(windows)]
+#[gpui::test]
+fn folder_advanced_attributes_cancel_then_apply(cx: &mut TestAppContext) {
+    use std::os::windows::fs::MetadataExt;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().to_str().unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(path, vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(path, true)]);
+    ready(cx, &view);
+    let original = std::fs::metadata(path).unwrap().file_attributes();
+    let open = |cx: &mut VisualTestContext| super::press_as(cx, "Button", &t!("attrs.other"));
+    open(cx);
+    for key in [
+        "attrs.archive",
+        "attrs.index",
+        "attrs.compress",
+        "attrs.encrypt",
+    ] {
+        assert!(read(cx).with_role("CheckBox").any(|n| n.label() == t!(key)));
+    }
+    super::press_as(cx, "CheckBox", &t!("attrs.index"));
+    super::press_as(cx, "Button", &t!("props.cancel"));
+    assert_eq!(std::fs::metadata(path).unwrap().file_attributes(), original);
+    open(cx);
+    super::press_as(cx, "CheckBox", &t!("attrs.index"));
+    super::press_as(cx, "Button", &t!("props.apply"));
+    wait_for(cx, &view, "folder contents excluded from indexing", |v| {
+        v.attribute(0x2000) == Tri::On
+    });
+    assert_ne!(
+        std::fs::metadata(path).unwrap().file_attributes() & 0x2000,
+        0
+    );
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn file_advanced_attributes_apply_to_selected_file(cx: &mut TestAppContext) {
+    use std::os::windows::fs::MetadataExt;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("probe.txt");
+    std::fs::write(&path, b"attributes").unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(temp.path().to_str().unwrap(), vec![file("probe.txt", 10)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(path.to_str().unwrap(), false)]);
+    ready(cx, &view);
+    super::press_as(cx, "Button", &t!("attrs.other"));
+    for key in [
+        "attrs.file_archive",
+        "attrs.file_index",
+        "attrs.compress",
+        "attrs.encrypt",
+    ] {
+        assert!(read(cx).with_role("CheckBox").any(|n| n.label() == t!(key)));
+    }
+    super::press_as(cx, "CheckBox", &t!("attrs.file_index"));
+    super::press_as(cx, "Button", &t!("props.apply"));
+    wait_for(cx, &view, "file excluded from indexing", |v| {
+        v.attribute(0x2000) == Tri::On
+    });
+    assert_ne!(
+        std::fs::metadata(path).unwrap().file_attributes() & 0x2000,
+        0
+    );
+}
+
+#[cfg(windows)]
+#[gpui::test]
+#[ignore = "requires an NTFS volume and EFS enabled for the current Windows user"]
+fn efs_properties_roundtrip(cx: &mut TestAppContext) {
+    use std::os::windows::fs::MetadataExt;
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path();
+    let probe = folder.join("probe.txt");
+    std::fs::write(&probe, b"EFS probe").unwrap();
+    let encrypted = |path: &Path| std::fs::metadata(path).unwrap().file_attributes() & 0x4000 != 0;
+    let path = folder.to_str().unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(path, vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(path, true)]);
+    ready(cx, &view);
+    super::press_as(cx, "CheckBox", &t!("props.apply_inside"));
+    for enabled in [true, false] {
+        super::press_as(cx, "Button", &t!("attrs.other"));
+        super::press_as(cx, "CheckBox", &t!("attrs.encrypt"));
+        super::press_as(cx, "Button", &t!("props.apply"));
+        wait_for(cx, &view, "EFS attribute applied", |v| {
+            assert!(
+                v.attr_error_for_test().is_none(),
+                "{:?}",
+                v.attr_error_for_test()
+            );
+            v.attribute(0x4000) == if enabled { Tri::On } else { Tri::Off }
+        });
+        assert_eq!(encrypted(folder), enabled);
+        assert_eq!(encrypted(&probe), enabled);
+        assert_eq!(std::fs::read(&probe).unwrap(), b"EFS probe");
+        let inherited = folder.join("inherited.txt");
+        if enabled {
+            std::fs::write(&inherited, b"inherited").unwrap();
+        }
+        assert_eq!(encrypted(&inherited), enabled);
+    }
+}
+
+#[cfg(windows)]
+#[gpui::test]
+#[ignore = "creates and removes one user-restricted local SMB share; requires elevation"]
+fn smb_properties_roundtrip(cx: &mut TestAppContext) {
+    use crate::platform::windows::access::{self, Change, Edit, Target};
+    assert!(
+        arke_platform::windows::elevation::is_elevated() || std::env::var_os("ARKE_PROPERTIES_TEST_BINARY").is_some_and(|p| Path::new(&p).is_file()),
+        "set ARKE_PROPERTIES_TEST_BINARY to the built Arke to test Windows elevation"
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path();
+    std::fs::write(folder.join("probe.txt"), b"SMB probe").unwrap();
+    let name = format!(
+        "ArkeTest-{}",
+        folder
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .trim_start_matches('.')
+    );
+    let target = Target::Share {
+        folder: folder.into(),
+        name: name.clone(),
+    };
+    struct Cleanup(Target);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Ok(data) = access::read(&self.0) {
+                let _ = access::apply(&Change {
+                    target: self.0.clone(),
+                    version: data.version,
+                    edit: Edit::Unpublish,
+                });
+            }
+        }
+    }
+    let _guard = Cleanup(target.clone());
+    let fs = FakeFs::new();
+    let path = folder.to_str().unwrap();
+    fs.insert_dir(path, vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(path, true)]);
+    ready(cx, &view);
+    super::press_as(cx, "Tab", &t!("props.sharing"));
+    wait_for(cx, &view, "unshared test folder", |v| {
+        v.share_state_for_test() == Some(None)
+    });
+    let button = |cx: &mut VisualTestContext, key: &str| super::press_as(cx, "Button", &t!(key));
+    button(cx, "props.advanced_share");
+    let user = format!(
+        r"{}\{}",
+        std::env::var("USERDOMAIN").unwrap(),
+        std::env::var("USERNAME").unwrap()
+    );
+    view.update(cx, |v, cx| v.fill_test_share(&name, &user, cx));
+    button(cx, "share.cache");
+    button(cx, "share.offline_auto");
+    button(cx, "props.apply");
+    wait_for(cx, &view, "published share read back", |v| {
+        v.share_state_for_test().flatten().as_ref() == Some(&name)
+    });
+    let data = access::read(&target).unwrap();
+    assert_eq!(
+        data.share.unwrap(),
+        (
+            "Arke test".into(),
+            2,
+            ::windows::Win32::Storage::FileSystem::CSC_CACHE_AUTO_REINT
+        )
+    );
+    assert_eq!(data.rules.len(), 1);
+    assert_eq!(access::specific(data.rules[0].mask), access::READ);
+    let unc = PathBuf::from(format!(r"\\localhost\{}\probe.txt", name));
+    assert_eq!(std::fs::read(&unc).unwrap(), b"SMB probe");
+    button(cx, "props.advanced_share");
+    button(cx, "rights.stop");
+    button(cx, "props.apply");
+    wait_for(cx, &view, "unpublished folder", |v| {
+        v.share_state_for_test() == Some(None)
+    });
+    std::thread::scope(|s| {
+        s.spawn(|| assert!(access::share_names(folder).unwrap().is_empty()))
+            .join()
+            .unwrap()
+    });
+    assert!(std::fs::read(unc).is_err());
+    assert_eq!(
+        std::fs::read(folder.join("probe.txt")).unwrap(),
+        b"SMB probe"
+    );
+}
+
 /// Several items: the total of their sizes, check boxes that say "some" when the items differ, and
 /// a click that sets the attribute on all of them (and only that attribute).
 #[gpui::test]
@@ -638,19 +839,59 @@ fn a_plain_file_has_no_link_target(cx: &mut TestAppContext) {
 /// A drive: capacity bar with used and free space and the file system, no attributes.
 #[gpui::test]
 fn a_drive_shows_its_capacity(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+    use crate::shell::{DriveDetails, Place, PlaceKind};
+
     let fs = FakeFs::new();
     let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        drive_details: Some(DriveDetails {
+            kind: "Local Disk".to_owned(),
+            file_system: Some("NTFS".to_owned()),
+            system: true,
+            shared: true,
+        }),
+        label: "Data (C:)".to_owned(),
+        path: PathBuf::from(r"c:\"),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: None,
+        },
+    });
     shell
         .disk_free
         .lock()
         .push((PathBuf::from(r"C:\"), (250_000_000_000, 1_000_000_000_000)));
+    cx.update(|cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.sidebar_drive_badges = false, cx);
+        });
+    });
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\", true)]);
     ready(cx, &view);
     assert_eq!(
-        read(cx).labels("Heading"),
-        [r"Data (C:\)"],
-        "named by its label"
+        read(cx).labels("Tab"),
+        [
+            "General",
+            "Hardware",
+            "Previous Versions",
+            "Quota",
+            "Security",
+            "Sharing",
+            "Tools"
+        ]
     );
+    assert_eq!(
+        read(cx).labels("Heading"),
+        [r"Data (C:\), Windows system drive, Shared over the network"],
+    );
+    let hero = cx.debug_bounds("props-hero").unwrap();
+    let icon = cx.debug_bounds("props-drive-icon").unwrap();
+    let system = cx.debug_bounds("props-system-drive-badge").unwrap();
+    let shared = cx.debug_bounds("props-shared-drive-badge").unwrap();
+    assert!(hero.left() <= system.left() && shared.right() <= hero.right());
+    assert!(system.left() <= icon.left() && system.right() > icon.left());
+    assert!(shared.left() < icon.right() && shared.right() >= icon.right());
     let size = |bytes: u64, count: &str| format!("{} ({count} bytes)", format_size(bytes));
     assert_eq!(info(cx, "File system").as_deref(), Some("NTFS"));
     assert_eq!(
@@ -679,6 +920,178 @@ fn a_drive_shows_its_capacity(cx: &mut TestAppContext) {
         cx.debug_bounds("props-name").is_none(),
         "nor a name to edit"
     );
+}
+
+#[gpui::test]
+fn folder_pages_stay_put_and_load_the_selected_folder(cx: &mut TestAppContext) {
+    let path = r"C:\folder $1 [work]";
+    let fs = FakeFs::new();
+    fs.insert_dir(path, vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(path, true)]);
+    ready(cx, &view);
+    assert_eq!(
+        read(cx).labels("Tab"),
+        [
+            "Customize",
+            "General",
+            "Previous Versions",
+            "Security",
+            "Sharing"
+        ]
+    );
+    assert!(cx.debug_bounds("props-page-refresh").is_none());
+    let bounds = |cx: &mut VisualTestContext| {
+        [
+            "props.general",
+            "props.sharing",
+            "props.security",
+            "props.versions",
+            "props.customize",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let before = bounds(cx);
+    assert!(
+        before
+            .windows(2)
+            .all(|pair| pair[0].right() <= pair[1].left())
+    );
+    click(cx, "props.sharing");
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert!(
+        read(cx)
+            .with_role("Tab")
+            .any(|n| n.label() == "Security" && n.selected() == Some(true))
+    );
+    assert_eq!(bounds(cx), before);
+    assert!(cx.debug_bounds("props-access-editor").is_some());
+    assert!(cx.debug_bounds("props-page-open").is_none());
+    assert!(shell.property_dialogs.lock().is_empty());
+    click(cx, "props.general");
+    assert!(cx.debug_bounds("props-page-open").is_none());
+}
+
+#[gpui::test]
+fn wsl_directories_keep_tabs_and_show_the_linux_and_windows_paths(cx: &mut TestAppContext) {
+    for path in [
+        r"\\wsl.localhost\Ubuntu-26.04",
+        r"\\wsl$\Ubuntu-26.04\home",
+        r"\\?\UNC\WSL.LOCALHOST\Ubuntu-26.04\src",
+    ] {
+        let fs = FakeFs::new();
+        fs.insert_dir(path, vec![]);
+        let shell = Arc::new(FakeShell::default());
+        let (view, window) = props(cx, &fs, &shell, &[(path, true)]);
+        ready(window, &view);
+        let tabs = read(window).labels("Tab");
+        for expected in ["General", "Details", "Sharing"] {
+            assert!(tabs.iter().any(|label| label == expected), "{tabs:?}");
+        }
+        assert!(!tabs.iter().any(|label| label == "Security"));
+        assert!(
+            window.debug_bounds("props-name").is_some()
+                || window.debug_bounds("props-hero").is_some()
+        );
+        click(window, "props.sharing");
+        read(window).named("WSL · Ubuntu-26.04");
+        let linux = if path.ends_with("home") {
+            "/home"
+        } else if path.ends_with("src") {
+            "/src"
+        } else {
+            "/"
+        };
+        assert!(read(window).find(linux).is_some());
+        assert!(window.debug_bounds("props-access-editor").is_none());
+    }
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn permissions_apply_from_the_table_and_keep_the_selected_group(cx: &mut TestAppContext) {
+    use crate::platform::windows::access::{self, Change, Edit, Target};
+    let temp = tempfile::tempdir().unwrap();
+    let parent = Target::File(temp.path().to_owned());
+    let guests = "S-1-5-32-546";
+    access::apply(&Change {
+        version: access::read(&parent).unwrap().version,
+        target: parent.clone(),
+        edit: Edit::Rule {
+            index: None,
+            account: guests.into(),
+            deny: false,
+            mask: access::READ,
+            flags: 3,
+        },
+    })
+    .unwrap();
+    let path = temp.path().join("child");
+    std::fs::create_dir(&path).unwrap();
+    let target = Target::File(path.clone());
+    let principal = access::read(&target)
+        .unwrap()
+        .rules
+        .into_iter()
+        .find(|r| r.sid == guests && r.flags & 16 != 0)
+        .unwrap()
+        .name;
+    let fs = FakeFs::new();
+    fs.insert_dir(path.to_str().unwrap(), vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, window) = props(cx, &fs, &shell, &[(path.to_str().unwrap(), true)]);
+    ready(window, &view);
+    window.simulate_resize(gpui::size(gpui::px(920.), gpui::px(740.)));
+    click(window, "props.security");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while read(window).find(&principal).is_none() {
+        window.run_until_parked();
+        assert!(
+            Instant::now() < deadline,
+            "the permission list never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    screen::click(window, &principal);
+    window.run_until_parked();
+    click(window, "rule-edit-inherited");
+    assert!(read(window).find(&principal).is_some());
+    click(window, "permission-deny-278");
+    click(window, "permission-allow-1179926");
+    assert_eq!(read(window).named("Write · Deny").toggled(), Some("False"));
+    assert_eq!(read(window).named("Write · Allow").toggled(), Some("True"));
+    click(window, "permission-deny-278");
+    assert_eq!(read(window).named("Write · Allow").toggled(), Some("False"));
+    assert_eq!(read(window).named("Write · Deny").toggled(), Some("True"));
+    click(window, "permissions-apply");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while window.debug_bounds("permissions-apply").is_some() {
+        window.run_until_parked();
+        assert!(Instant::now() < deadline, "Apply did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let updated = access::read(&target).unwrap();
+    assert!(!updated.protected);
+    assert!(
+        updated
+            .rules
+            .iter()
+            .any(|r| r.sid == guests && r.kind == 1 && r.mask == 278)
+    );
+    assert!(
+        updated
+            .rules
+            .iter()
+            .any(|r| r.sid == guests && r.kind == 0 && r.mask == access::READ)
+    );
+    // The same subject is still selected; cancelling its next edit leaves the window open.
+    assert_eq!(read(window).named(&principal).selected(), Some(true));
+    click(window, "rule-edit");
+    click(window, "permission-deny-278");
+    click(window, "permissions-cancel");
+    assert!(window.debug_bounds("props-access-editor").is_some());
+    assert_eq!(access::read(&target).unwrap().version, updated.version);
 }
 
 /// Esc closes the window.

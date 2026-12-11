@@ -32,6 +32,7 @@ pub(super) struct ClosedTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClosedPage {
     ThisPc,
+    Wsl,
     Favorites,
     Home,
     Settings,
@@ -324,6 +325,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tabs.get(ix).is_some_and(Tab::is_split) && !Self::close_both_panes(cx) {
+            self.close_side(ix, window, cx);
+            return;
+        }
         if Self::horizontal_tabs(cx) && self.tabs.len() > 1 {
             self.hold_tab_widths(ix);
         }
@@ -343,8 +348,18 @@ impl Workspace {
             if action != crate::settings::LastTabAction::CloseWindow {
                 let computer =
                     action == crate::settings::LastTabAction::ThisPc || Self::home_disabled(cx);
-                if !self.home_open() || self.favorites_open() || self.computer_open() != computer {
+                let split = self.tabs[ix].is_split();
+                if split || !self.home_open()
+                    || self.favorites_open()
+                    || self.wsl_open()
+                    || self.computer_open() != computer
+                {
                     self.remember_closed(ix, cx);
+                    if split {
+                        // Both old panes close together. The fallback page gets its own tab.
+                        let pane = self.make_pane(home(), None, Instant::now(), window, cx);
+                        self.tabs[ix] = Tab::new(pane);
+                    }
                     self.open_browser_page(computer, false, true, window, cx);
                 }
                 return;
@@ -377,6 +392,7 @@ impl Workspace {
         }
         let page = match self.tab_page(ix) {
             Some(crate::settings::SessionPage::ThisPc) => Some(ClosedPage::ThisPc),
+            Some(crate::settings::SessionPage::Wsl) => Some(ClosedPage::Wsl),
             Some(crate::settings::SessionPage::Favorites) => Some(ClosedPage::Favorites),
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
             Some(crate::settings::SessionPage::Recycle) => Some(ClosedPage::Recycle),
@@ -441,6 +457,7 @@ impl Workspace {
         self.active = at;
         match closed.page {
             Some(ClosedPage::ThisPc) => self.open_browser_page(true, false, false, window, cx),
+            Some(ClosedPage::Wsl) => self.open_wsl(false, window, cx),
             Some(ClosedPage::Favorites) => self.open_favorites(false, window, cx),
             Some(ClosedPage::Home) => self.open_home_fresh(false, false, window, cx),
             Some(ClosedPage::Settings) => self.show_settings(window, cx),
@@ -702,15 +719,22 @@ impl Workspace {
             .map_or_else(home, Path::to_path_buf)
     }
 
-    /// Ctrl+W: in split view closes only the active side, the other staying on as the tab's
-    /// one pane; otherwise closes the tab.
+    pub(super) fn close_both_panes(cx: &App) -> bool {
+        SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).settings.close_both_panes)
+    }
+
+    /// Ctrl+W follows the split-tab close preference.
     pub(super) fn close_active(
         &mut self,
         _: &CloseTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_side(self.active, window, cx);
+        if Self::close_both_panes(cx) {
+            self.close_tab(self.active, window, cx);
+        } else {
+            self.close_side(self.active, window, cx);
+        }
     }
 
     /// Closes the active side of a split tab (Ctrl+Shift+T brings it back as a tab of its own),
@@ -777,8 +801,9 @@ impl Workspace {
             }
         }
         drop(closed);
-        self.active = tab_ix;
-        self.focus_active(window, cx);
+        if self.active == tab_ix {
+            self.focus_active(window, cx);
+        }
         cx.notify();
     }
 

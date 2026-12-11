@@ -41,6 +41,7 @@ impl Workspace {
             .find(|p| here(&p.owner))
             .and_then(|p| match p.location {
                 arke_core::NavPage::ThisPc => Some(SessionPage::ThisPc),
+                arke_core::NavPage::Wsl => Some(SessionPage::Wsl),
                 arke_core::NavPage::Favorites => Some(SessionPage::Favorites),
                 _ => None,
             })

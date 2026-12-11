@@ -255,7 +255,7 @@ pub(super) fn close_picker(cx: &mut App) {
     remove_picker_window(id, cx);
 }
 
-fn remove_picker_window(id: Option<gpui::WindowId>, cx: &mut App) {
+pub(super) fn remove_picker_window(id: Option<gpui::WindowId>, cx: &mut App) {
     if let Some(handle) = cx
         .windows()
         .into_iter()

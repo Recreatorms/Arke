@@ -219,8 +219,7 @@ impl Sidebar {
 
     /// The rows of `sections`, in their order, for one of the places' lists. A heading has a
     /// rule above it when something is drawn above it: a row of this list, the tabs above the
-    /// list (`below_tabs`), or, for Favorites, the Home row standing above the list
-    /// (`home_above`), as before sections could move.
+    /// list (`below_tabs`), or the Home row standing above the list (`home_above`).
     #[expect(
         clippy::too_many_lines,
         reason = "each section in turn, with its rules, its rows and its faded place when hidden"
@@ -234,8 +233,14 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let settings = &SettingsStore::global(cx).read(cx).settings;
-        let this_pc_collapsed = settings.is_collapsed(SidebarSection::ThisPc);
-        let this_pc_hidden = settings.is_hidden(SidebarSection::ThisPc);
+        let this_pc = (
+            settings.is_hidden(SidebarSection::ThisPc),
+            settings.is_collapsed(SidebarSection::ThisPc),
+        );
+        let wsl = (
+            settings.is_hidden(SidebarSection::Wsl),
+            settings.is_collapsed(SidebarSection::Wsl),
+        );
         let network_collapsed = settings.is_collapsed(SidebarSection::Network);
         let network_hidden = settings.is_hidden(SidebarSection::Network);
         let shelf_hidden = settings.is_hidden(SidebarSection::Shelf);
@@ -248,7 +253,7 @@ impl Sidebar {
         let mut starts: Vec<(Item, usize)> = Vec::new();
         for section in sections {
             starts.push((*section, items.len()));
-            let rule = !items.is_empty() || below_tabs;
+            let rule = !items.is_empty() || below_tabs || home_above;
             match section {
                 Item::Home => {
                     if let Some(row) = self.render_home_button(true, cx) {
@@ -268,16 +273,18 @@ impl Sidebar {
                         }
                     }
                     let offset = items.len();
-                    let (pins, start) = self.render_pins(current, rule || home_above, offset, cx);
+                    let (pins, start) = self.render_pins(current, rule, offset, cx);
                     items.extend(pins);
                     // The Shelf's rows, under the favorites unless they are folded (#648) or it
                     // is hidden (#323).
                     if let Some(start) = start {
                         if !shelf_hidden {
                             let shelf_rows = self.render_shelf(cx);
-                            items.extend(shelf_rows.into_iter().enumerate().map(|(ix, row)| {
-                                self.favorite_drag.rows.item(PlaceRow::Shelf(ix), row)
-                            }));
+                            let shelf_rule = (!shelf_rows.is_empty() && (rule || start > 0))
+                                .then(|| section_rule(section_id(SidebarSection::Shelf).0));
+                            items.extend(shelf_rule.into_iter().chain(shelf_rows).enumerate().map(
+                                |(ix, row)| self.favorite_drag.rows.item(PlaceRow::Shelf(ix), row),
+                            ));
                         } else if editing && !favorites_hidden {
                             items.push(hidden_section_row(Item::Shelf));
                         }
@@ -285,30 +292,37 @@ impl Sidebar {
                     }
                     pins_end = Some(items.len());
                 }
-                Item::ThisPc => {
+                Item::ThisPc | Item::Wsl => {
+                    let (section, (hidden, collapsed)) = if *section == Item::Wsl {
+                        (SidebarSection::Wsl, wsl)
+                    } else {
+                        (SidebarSection::ThisPc, this_pc)
+                    };
                     // Hidden (#323): no row of the current folder to scroll to.
-                    if this_pc_hidden {
+                    if hidden {
                         if editing {
-                            items.push(hidden_section_row(Item::ThisPc));
+                            items.push(hidden_section_row(Item::of_section(section)));
                         }
                         continue;
                     }
                     if rule {
-                        items.push(section_rule(section_id(SidebarSection::ThisPc).0));
+                        items.push(section_rule(section_id(section).0));
                     }
                     items.push(
-                        self.section_header(
-                            SidebarSection::ThisPc,
-                            this_pc_collapsed,
-                            Vec::new(),
-                            cx,
-                        )
-                        .into_any_element(),
+                        self.section_header(section, collapsed, Vec::new(), cx)
+                            .into_any_element(),
                     );
-                    if !this_pc_collapsed {
+                    if !collapsed {
                         let start = items.len();
-                        self.render_this_pc(places, current, network_hidden, &mut items, cx);
-                        self.drop_in(SidebarSection::ThisPc, &mut items, start);
+                        self.render_devices(
+                            places,
+                            current,
+                            network_hidden,
+                            section,
+                            &mut items,
+                            cx,
+                        );
+                        self.drop_in(section, &mut items, start);
                     }
                 }
                 Item::Network => {
@@ -499,6 +513,8 @@ impl Sidebar {
         // The active location's highlight travels to its row or tile when it changes (#605).
         let highlight = if self.props.computer_open {
             Some(PlaceHighlight::ThisPc)
+        } else if self.props.wsl_open {
+            Some(PlaceHighlight::Wsl)
         } else if self.props.favorites_open {
             Some(PlaceHighlight::Favorites)
         } else if self.props.recycle_open {
@@ -508,11 +524,16 @@ impl Sidebar {
         };
         self.places_glide.target(highlight.as_ref());
         self.places_below_glide.target(highlight.as_ref());
+        let device_section = if current.as_deref().is_some_and(arke_core::net::is_wsl) {
+            Item::Wsl
+        } else {
+            Item::ThisPc
+        };
         self.placed_below.set((
             runs.below.contains(&Item::Favorites),
-            runs.below.contains(&Item::ThisPc),
+            runs.below.contains(&device_section),
         ));
-        // This PC sets it again where it is drawn.
+        // The current folder's device section sets it again where it is drawn.
         self.here_row.set(None);
         let items = self.place_rows(
             &runs.above,
@@ -526,12 +547,13 @@ impl Sidebar {
             self.place_rows(&runs.below, (true, false), current.as_deref(), &places, cx);
         self.keys.below.set(false);
         // After the favorites are drawn: whether the current folder is one of them is known.
-        let this_pc_open = {
+        let device_section_open = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
-            !settings.is_collapsed(SidebarSection::ThisPc)
-                && !settings.is_hidden(SidebarSection::ThisPc)
+            device_section.section().is_some_and(|section| {
+                !settings.is_collapsed(section) && !settings.is_hidden(section)
+            })
         };
-        if this_pc_open {
+        if device_section_open {
             self.schedule_follow(current.as_ref(), &places, cx);
         }
         // The tiles and rows went under the Home row: a shadow there says so.
@@ -631,6 +653,9 @@ impl Sidebar {
         }
         let sidebar = sidebar
             .when(runs.above_drawn, |d| d.child(self.render_places_split(cx)))
+            .when(runs.sticky_home && !runs.above_drawn, |d| {
+                d.child(section_rule("tabs-header"))
+            })
             .child(self.tabs_heading());
         let sidebar = {
             let tabs = &self.props.tabs;

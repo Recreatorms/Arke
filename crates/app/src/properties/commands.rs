@@ -150,7 +150,8 @@ impl Properties {
 
     /// "Change...": Windows' chooser for the default app of this file type, which opens nothing;
     /// afterwards the name is read again.
-    pub(super) fn change_default_app(&mut self, window: &Window) {
+    pub(super) fn change_default_app(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.choosing_default { return; }
         let Some(row) = self.single() else {
             return;
         };
@@ -158,24 +159,35 @@ impl Properties {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.tx.clone();
         let owner = Explorer::owner_from(window);
+        let dialog = match shell.clone().default_app_dialog(&path, owner) {
+            Ok(dialog) => dialog,
+            Err(error) => { self.app_error = Some(error.to_string()); cx.notify(); return; }
+        };
+        self.choosing_default = true;
+        self.app_error = None;
+        cx.notify();
         spawn_thread("properties-default-app", move || {
-            let result = shell
-                .set_default_app(&path, owner)
+            let result = dialog()
                 .map(|()| shell.default_app(&path))
                 .map_err(|e| e.to_string());
-            let _ = tx.send(Msg::App(result));
+            let _ = tx.send(Msg::DefaultApp(result));
         });
     }
 
     pub(super) fn windows_properties(&self, window: &Window) {
+        let page = self.page;
         let paths: Vec<PathBuf> = self.targets.iter().map(|(p, _)| p.clone()).collect();
         let shell = Arc::clone(&self.services.shell);
         let tx = self.tx.clone();
         let owner = Explorer::owner_from(window);
         spawn_thread("properties-native", move || {
-            let result = shell
-                .show_properties(&paths, owner)
-                .map_err(|e| e.to_string());
+            let result = match paths.as_slice() {
+                [path] if page != super::PropertyPage::General => {
+                    shell.open_property_page(path, page, owner)
+                }
+                _ => shell.show_properties(&paths, owner),
+            }
+            .map_err(|e| e.to_string());
             let _ = tx.send(Msg::Native(result));
         });
     }
@@ -206,6 +218,15 @@ impl Properties {
         let tx = self.tx.clone();
         spawn_thread("properties-open", move || {
             let result = shell.open(&path, None).map_err(|e| e.to_string());
+            let _ = tx.send(Msg::Action(result));
+        });
+    }
+
+    pub(super) fn disk_cleanup(&self, path: PathBuf) {
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.tx.clone();
+        spawn_thread("properties-cleanup", move || {
+            let result = shell.disk_cleanup(&path).map_err(|e| e.to_string());
             let _ = tx.send(Msg::Action(result));
         });
     }
@@ -326,15 +347,25 @@ impl Properties {
         &mut self,
         _: &CloseProperties,
         window: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if self.template_cursor.take().is_some() { cx.notify(); return; }
+        #[cfg(windows)]
+        if self.device.take().is_some() || (!self.attributes_busy && self.advanced_draft.take().is_some()) { window.focus(&self.focus, cx); cx.notify(); return; }
+        #[cfg(windows)]
+        if self.gallery.take().is_some() { window.focus(&self.focus,cx); cx.notify(); return; }
+        #[cfg(windows)]
+        if self.cancel_access_edit(window, cx) { return; }
         self.close_window(window);
     }
 
     /// Closes the window; a folder still being counted stops with it.
-    pub(super) fn close_window(&self, window: &mut Window) {
+    pub(super) fn close_window(&mut self, window: &mut Window) {
         self.cancel.store(true, Ordering::Relaxed);
         self.hash_cancel.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        { self.sheet = None; }
         window.remove_window();
     }
 }

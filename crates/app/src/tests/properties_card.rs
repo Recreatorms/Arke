@@ -400,13 +400,14 @@ fn quick_actions_for_a_folder_and_a_drive(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_drive_has_only_open_and_copy(cx: &mut TestAppContext) {
+fn a_local_drive_offers_open_copy_and_cleanup(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\", true)]);
     ready(cx, &view);
     assert!(cx.debug_bounds("props-act-open").is_some());
     assert!(cx.debug_bounds("props-act-copy").is_some());
+    assert!(cx.debug_bounds("props-act-cleanup").is_some());
     for id in [
         "props-act-tab",
         "props-act-fav",
@@ -735,6 +736,23 @@ fn wide_windows_use_two_columns_and_narrow_ones_one(cx: &mut TestAppContext) {
     let open = cx.debug_bounds("props-act-open").expect("open action");
     assert!(open.left() >= hero.right(), "next to the picture");
     assert!(open.top() < hero.bottom() + px(40.));
+}
+
+#[gpui::test]
+fn folder_attributes_stay_in_the_general_column(cx: &mut TestAppContext) {
+    for entries in [vec![], vec![file("item.txt", 1024)]] {
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\layout", entries);
+        let shell = Arc::new(FakeShell::default());
+        let (view, window) = props(cx, &fs, &shell, &[(r"C:\layout", true)]);
+        ready(window, &view);
+        wait_for(window, &view, "the count", |v| !v.is_counting_for_test());
+        window.simulate_resize(size(px(760.), px(520.)));
+        window.run_until_parked();
+        let left = window.debug_bounds("props-col-left").unwrap();
+        let attrs = window.debug_bounds("props-readonly").unwrap();
+        assert!(attrs.left() >= left.left() && attrs.right() <= left.right());
+    }
 }
 
 /// Without a space card (a file) the attributes sit under the times, so the columns stay level.

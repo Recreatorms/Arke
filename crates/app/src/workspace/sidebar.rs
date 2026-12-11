@@ -65,6 +65,12 @@ pub(super) use tree::place_default_name;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
     OpenInNewTab(PathBuf),
+    ComputerManage,
+    ComputerProperties,
+    ComputerNewTab,
+    ComputerNewWindow,
+    ComputerMap,
+    ComputerDisconnect,
     TogglePin(PathBuf),
     /// Move a tile down to the pinned list.
     MoveToList(PathBuf),
@@ -235,6 +241,7 @@ pub(super) struct SidebarProps {
     /// Home is showing: a place being renamed is renamed there, not in the sidebar.
     pub(super) home_open: bool,
     pub(super) computer_open: bool,
+    pub(super) wsl_open: bool,
     pub(super) favorites_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
     pub(super) recycle_open: bool,
@@ -258,6 +265,7 @@ pub(super) struct SidebarProps {
 enum PlaceHighlight {
     Folder(PathBuf),
     ThisPc,
+    Wsl,
     Favorites,
     Recycle,
 }
@@ -269,6 +277,7 @@ impl SidebarProps {
         self.home_open
             || self.settings_open
             || self.computer_open
+            || self.wsl_open
             || self.favorites_open
             || self.recycle_open
             || self.whats_new_open
@@ -568,8 +577,8 @@ impl Sidebar {
         }
     }
 
-    /// The list This PC's rows scroll in.
-    pub(super) fn this_pc_scroll(&self) -> &ScrollHandle {
+    /// The list the current folder's device section scrolls in.
+    pub(super) fn device_scroll(&self) -> &ScrollHandle {
         if self.placed_below.get().1 {
             &self.places_below_scroll
         } else {
@@ -786,6 +795,9 @@ pub(super) fn location_name(loc: &arke_core::Location) -> String {
         arke_core::Location::Page(arke_core::NavPage::ThisPc) => {
             rust_i18n::t!("sidebar.this_pc").into_owned()
         }
+        arke_core::Location::Page(arke_core::NavPage::Wsl) => {
+            rust_i18n::t!("sidebar.wsl").into_owned()
+        }
         arke_core::Location::Page(arke_core::NavPage::Favorites) => {
             rust_i18n::t!("sidebar.favorites").into_owned()
         }
@@ -961,8 +973,12 @@ impl Workspace {
         };
         SidebarProps {
             reserved_width: self.sidebar_drawn_width,
-            home_open: self.home_open() && !self.computer_open() && !self.favorites_open(),
+            home_open: self.home_open()
+                && !self.computer_open()
+                && !self.favorites_open()
+                && !self.wsl_open(),
             computer_open: self.computer_open(),
+            wsl_open: self.wsl_open(),
             favorites_open: self.favorites_open(),
             recycle_open: self.recycle_open(),
             settings_open: self.settings_open(),

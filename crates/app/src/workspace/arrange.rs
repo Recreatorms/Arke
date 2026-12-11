@@ -115,6 +115,9 @@ pub(super) fn item_rows(item: Item, shown: &[Item]) -> Vec<SidebarRow> {
             LayoutAction::Hide(item),
         )
     });
+    if item.region() == Region::Sidebar {
+        return hide.into_iter().collect();
+    }
     let mut moves = Vec::new();
     if item.orderable()
         && let Some(at) = shown.iter().position(|i| *i == item)
@@ -142,11 +145,7 @@ pub(super) fn item_rows(item: Item, shown: &[Item]) -> Vec<SidebarRow> {
             moves.push(row(label, step(KeyMove::Later)));
         }
     }
-    if item.region() == Region::Sidebar {
-        hide.into_iter().chain(moves).collect()
-    } else {
-        moves.into_iter().chain(hide).collect()
-    }
+    moves.into_iter().chain(hide).collect()
 }
 
 /// The rows every menu of `area` has: "Show hidden items ›" while something is hidden there, and
@@ -373,21 +372,12 @@ mod tests {
         );
         let middle = item_rows(Item::Cut, &shown);
         assert_eq!(middle.len(), 3);
-        // The sections list Hide first, and move up and down; the tabs can't be hidden.
+        // Sidebar items offer Hide when available. Tabs cannot be hidden.
         let sections = [Item::Home, Item::Tabs, Item::ThisPc];
-        assert_eq!(
-            labels(&item_rows(Item::Tabs, &sections)),
-            [
-                t!("layout.move_up").into_owned(),
-                t!("layout.move_down").into_owned()
-            ]
-        );
+        assert!(item_rows(Item::Tabs, &sections).is_empty());
         assert_eq!(
             labels(&item_rows(Item::ThisPc, &sections)),
-            [
-                t!("layout.hide_item", name = t!("sidebar.this_pc")).into_owned(),
-                t!("layout.move_up").into_owned()
-            ]
+            [t!("layout.hide_item", name = t!("sidebar.this_pc")).into_owned()]
         );
         // Back moves among the buttons beside it, and can't be hidden.
         assert_eq!(

@@ -797,7 +797,9 @@ impl Explorer {
         let Some(here) = self.display_path().map(Path::to_path_buf) else {
             return;
         };
-        if let Some(parent) = crate::archive_browser::parent(&here) {
+        if is_wsl_root(&here) {
+            cx.emit(ExplorerEvent::UpToHome(here));
+        } else if let Some(parent) = crate::archive_browser::parent(&here) {
             // From a share root (`\\server\docs`) up to the server: select the share.
             let came_from = crate::archive_browser::Location::parse(&here)
                 .map(|location| Arc::from(location.title()))
@@ -809,15 +811,17 @@ impl Explorer {
         }
     }
 
-    /// Whether Up has somewhere to go: a parent folder, or Home from a drive's root.
+    /// Whether Up can go to a parent folder or a device overview.
     pub(super) fn can_go_up(&self) -> bool {
-        self.display_path()
-            .is_some_and(|p| crate::archive_browser::parent(p).is_some() || is_drive_root(p))
+        self.display_path().is_some_and(|p| {
+            is_wsl_root(p) || crate::archive_browser::parent(p).is_some() || is_drive_root(p)
+        })
     }
 
-    /// Whether the folder shown (or opening) is a drive's root, which Up leaves for Home.
+    /// Whether Up leaves the folder shown (or opening) for a device overview.
     pub(crate) fn at_drive_root(&self) -> bool {
-        self.display_path().is_some_and(is_drive_root)
+        self.display_path()
+            .is_some_and(|p| is_drive_root(p) || is_wsl_root(p))
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
@@ -924,6 +928,18 @@ fn is_drive_root(path: &Path) -> bool {
         path.components().next(),
         Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
     ) && path.parent().is_none()
+}
+
+fn is_wsl_root(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let mut components = path.components();
+    arke_core::net::is_wsl(path)
+        && matches!(
+            components.next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _))
+        )
+        && components.all(|component| component == Component::RootDir)
 }
 
 /// `path` after the folder `from` became `to`: `Some` when `path` is `from` or under it. Local

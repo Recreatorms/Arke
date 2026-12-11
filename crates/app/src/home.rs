@@ -443,20 +443,58 @@ impl Render for CardPreview {
 /// The name on a drive or network card: text, or the box it is being renamed in.
 enum CardName {
     Text(String),
+    Drive(String, [Option<crate::drive_badges::DriveBadge>; 2]),
     Editing(Entity<TextInput>),
 }
 
-fn card_label(label: CardName) -> AnyElement {
-    match label {
-        CardName::Text(text) => div()
-            .debug_selector({
-                let text = text.clone();
-                move || format!("home-card {text}")
-            })
+fn card_label(label: CardName, icon_grid: bool) -> AnyElement {
+    let mut text = match label {
+        CardName::Text(text) | CardName::Drive(text, _) => text,
+        CardName::Editing(input) => return crate::place_names::rename_box(input),
+    };
+    let name = div()
+        .min_w_0()
+        .debug_selector(|| format!("home-card {text}"));
+    if !icon_grid {
+        return name
             .child(crate::place_names::drive_name(text))
-            .into_any_element(),
-        CardName::Editing(input) => crate::place_names::rename_box(input),
+            .into_any_element();
     }
+    // Let the drive letter move onto its own line on a narrow tile. Reserve both lines so
+    // a longer name never shifts its icon relative to the other drives in the row.
+    let letter = crate::place_names::letter_suffix(&text)
+        .map(|at| text.split_off(at).trim_start().to_owned());
+    let line = theme::scaled_px(16.);
+    name.w_full()
+        .h(line * 2.)
+        .flex_none()
+        .px(theme::s_4())
+        .text_size(theme::fs_12())
+        .line_height(line)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap_x(theme::s_4())
+                .text_center()
+                .child(
+                    div()
+                        .debug_selector(|| format!("pc-drive-name {text}"))
+                        .min_w_0()
+                        .max_w_full()
+                        .truncate()
+                        .child(text),
+                )
+                .children(letter.map(|letter| {
+                    div()
+                        .debug_selector(|| format!("pc-drive-letter {letter}"))
+                        .flex_none()
+                        .child(letter)
+                })),
+        )
+        .into_any_element()
 }
 
 #[expect(
@@ -467,6 +505,7 @@ pub(crate) struct HomePage {
     window_id: gpui::WindowId,
     pub(crate) computer: bool,
     favorites_only: bool,
+    wsl_only: bool,
     preview_motion: crate::motion::PanelMotion,
     pub(crate) preview_open: bool,
     pub(crate) computer_view: crate::settings::BrowseLayout,
@@ -534,7 +573,7 @@ impl EventEmitter<HomeEvent> for HomePage {}
 /// Home has nothing to filter: its search box searches this PC, the scope of what it lists.
 impl FilterPage for HomePage {
     fn filter_target(&self) -> Option<FilterTarget> {
-        (!self.favorites_only).then_some(FilterTarget::Search(Scope::Computer))
+        (!self.favorites_only && !self.wsl_only).then_some(FilterTarget::Search(Scope::Computer))
     }
 
     fn search_scope(&self) -> (Icon, SharedString) {
@@ -549,7 +588,7 @@ impl FilterPage for HomePage {
     }
 
     fn search_box(&self) -> Option<Entity<SearchBox>> {
-        (!self.favorites_only).then(|| self.search.clone())
+        (!self.favorites_only && !self.wsl_only).then(|| self.search.clone())
     }
 }
 
@@ -660,6 +699,7 @@ impl HomePage {
             window_id: window.window_handle().window_id(),
             computer: location == arke_core::NavPage::ThisPc,
             favorites_only: location == arke_core::NavPage::Favorites,
+            wsl_only: location == arke_core::NavPage::Wsl,
             preview_motion: crate::motion::PanelMotion::default(),
             preview_open: SettingsStore::global(cx).read(cx).settings.preview_pane,
             computer_view: SettingsStore::global(cx).read(cx).settings.computer_view,
@@ -742,7 +782,7 @@ impl HomePage {
 
     /// Reload recent files (when the home page opens or Arke regains focus).
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.favorites_only {
+        if self.favorites_only || self.wsl_only {
             return;
         }
         let shell = Arc::clone(&self.shell);
@@ -1166,27 +1206,13 @@ impl HomePage {
         self.selected_card.as_deref() == Some(card_key(id).as_str())
     }
 
-    fn quick_card(
-        &self,
-        ix: usize,
-        path: &Path,
+    fn quick_tile(
+        card: Stateful<Div>,
         label: &str,
-        icon: Icon,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let dragged = self.cards.is_lifted(path) && cx.has_active_drag();
-        let drag = DraggedCard {
-            path: path.to_path_buf(),
-            label: label.to_owned(),
-            icon,
-        };
-        let card_id = format!("home-quick-{}", path.display());
-        let selected = self.selected_card.as_deref() == Some(card_id.as_str());
-        // Known by its folder, not its place: after a reorder the card under the pointer is
-        // another one, and its hover and tooltip must not carry over.
-        let card = div()
-            .id(SharedString::from(card_id.clone()))
-            .relative()
+        icon: AnyElement,
+        selected: bool,
+    ) -> Stateful<Div> {
+        card.relative()
             .a11y_lazy(gpui::Role::Button, || label.to_owned())
             .w(quick_w())
             .h(quick_h())
@@ -1201,15 +1227,7 @@ impl HomePage {
             .border_color(theme::line())
             .cursor_pointer()
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
-            .child(match self.favorite_images.get(path) {
-                // The folder's own icon from its desktop.ini, in its own colors.
-                Some(image) => gpui::img(Arc::clone(image))
-                    .size(card_icon())
-                    .flex_none()
-                    .object_fit(gpui::ObjectFit::Contain)
-                    .into_any_element(),
-                None => crate::assets::tinted(icon, card_icon(), theme::text_muted()),
-            })
+            .child(icon)
             .child(
                 div()
                     .max_w_full()
@@ -1222,7 +1240,39 @@ impl HomePage {
                     })
                     .child(label.to_owned()),
             )
-            .tooltip(crate::workspace::tooltip(label.to_owned()));
+            .tooltip(crate::workspace::tooltip(label.to_owned()))
+    }
+
+    fn quick_card(
+        &self,
+        ix: usize,
+        path: &Path,
+        label: &str,
+        icon: Icon,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let dragged = self.cards.is_lifted(path) && cx.has_active_drag();
+        let drag = DraggedCard {
+            path: path.to_path_buf(),
+            label: label.to_owned(),
+            icon,
+        };
+        // The folder keeps its own hover and tooltip when the order changes.
+        let card_id = format!("home-quick-{}", path.display());
+        let image = match self.favorite_images.get(path) {
+            Some(image) => gpui::img(Arc::clone(image))
+                .size(card_icon())
+                .flex_none()
+                .object_fit(gpui::ObjectFit::Contain)
+                .into_any_element(),
+            None => crate::assets::tinted(icon, card_icon(), theme::text_muted()),
+        };
+        let card = Self::quick_tile(
+            div().id(SharedString::from(card_id.clone())),
+            label,
+            image,
+            self.selected_card.as_deref() == Some(card_id.as_str()),
+        );
         // Files dropped on a card go into its folder, as on any folder (the drop policy).
         let card = match &self.drop_tab {
             Some(tab) => {
@@ -1435,9 +1485,10 @@ impl HomePage {
     ) -> Stateful<Div> {
         use crate::settings::BrowseLayout;
 
-        let text = match &label {
-            CardName::Text(text) => text.clone(),
-            CardName::Editing(_) => String::new(),
+        let (text, badges) = match &label {
+            CardName::Text(text) => (text.clone(), [None; 2]),
+            CardName::Drive(text, badges) => (text.clone(), *badges),
+            CardName::Editing(_) => (String::new(), [None; 2]),
         };
         let menu_path = match &event {
             HomeEvent::OpenFolder(path) => Some(path.clone()),
@@ -1476,11 +1527,24 @@ impl HomePage {
                 view,
                 BrowseLayout::Details | BrowseLayout::Content | BrowseLayout::List
             );
+        let icon_size = if let Some(tile) = icons {
+            tile.icon
+        } else if row && view != BrowseLayout::Content {
+            theme::icon()
+        } else {
+            card_icon()
+        };
         let card = div()
             .id(id)
             .debug_selector(move || format!("{}-{}", id.0, id.1))
             .a11y_lazy(gpui::Role::Button, || {
-                crate::a11y::item_label(&text, &[detail.as_deref().unwrap_or_default()])
+                let statuses = badges.map(|badge| badge.map(|badge| badge.label()));
+                let details = [
+                    detail.as_deref().unwrap_or_default(),
+                    statuses[0].as_deref().unwrap_or_default(),
+                    statuses[1].as_deref().unwrap_or_default(),
+                ];
+                crate::a11y::item_label(&text, &details)
             })
             .when(row, |d| {
                 d.when(view == BrowseLayout::List, |d| d.w(theme::scaled_px(210.)))
@@ -1497,7 +1561,7 @@ impl HomePage {
                     .h(tile.h)
                     .flex_col()
                     .justify_center()
-                    .text_center()
+                    .tooltip(crate::workspace::tooltip(text))
             })
             .when(!row && icons.is_none(), |d| {
                 d.w(place_w())
@@ -1514,25 +1578,15 @@ impl HomePage {
             .gap(theme::s_12())
             .cursor_pointer()
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
-            .child(crate::assets::tinted(
-                icon,
-                if let Some(tile) = icons {
-                    tile.icon
-                } else if row && view != BrowseLayout::Content {
-                    theme::icon()
-                } else {
-                    card_icon()
-                },
-                theme::text_muted(),
+            .child(crate::drive_badges::with_drive_badges(
+                crate::assets::tinted(icon, icon_size, theme::text_muted()),
+                icon_size,
+                badges,
+                crate::drive_badges::DriveIconLocation::ThisPc,
             ));
+        let label = card_label(label, icons.is_some());
         let card = if icons.is_some() {
-            card.child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .line_clamp(2)
-                    .child(card_label(label)),
-            )
+            card.child(label)
         } else if drive && view == BrowseLayout::Content {
             let capacity = space.map(|(free, total)| capacity_line(free, total));
             card.child(
@@ -1547,7 +1601,7 @@ impl HomePage {
                             .flex()
                             .items_center()
                             .gap(theme::s_12())
-                            .child(card_label(label))
+                            .child(label)
                             .children(drive_description.map(|s| {
                                 div()
                                     .min_w_0()
@@ -1564,10 +1618,10 @@ impl HomePage {
                     ),
             )
         } else if drive && view == BrowseLayout::List {
-            card.child(div().flex_1().min_w_0().truncate().child(card_label(label)))
+            card.child(div().flex_1().min_w_0().truncate().child(label))
         } else if drive && view == BrowseLayout::Details {
             let bytes = |n: Option<u64>| n.map_or_else(|| "—".to_owned(), format_size);
-            card.child(div().flex_1().min_w_0().truncate().child(card_label(label)))
+            card.child(div().flex_1().min_w_0().truncate().child(label))
                 .child(
                     div()
                         .w(theme::scaled_px(108.))
@@ -1586,7 +1640,7 @@ impl HomePage {
                     .flex()
                     .flex_col()
                     .gap(theme::s_4())
-                    .child(card_label(label))
+                    .child(label)
                     .children(used.map(usage_bar))
                     .children(detail.map(|d| {
                         div()
@@ -1611,6 +1665,45 @@ impl HomePage {
                 )
             },
         )
+    }
+
+    fn recycle_card(&self, section: Section, cx: &mut Context<Self>) -> AnyElement {
+        let id = ("home-recycle", 0);
+        let selected = self.card_picked(id);
+        let label = t!("recycle.title");
+        let card = if section == Section::Favorites {
+            let tile = Self::quick_tile(
+                div().id(id).debug_selector(|| "home-recycle-0".to_owned()),
+                &label,
+                crate::assets::tinted(Icon::Trash, card_icon(), theme::text_muted()),
+                selected,
+            );
+            Self::card_actions(tile, card_key(id), HomeEvent::OpenRecycle, None, cx)
+        } else {
+            self.place_card(
+                id,
+                selected,
+                Icon::Trash,
+                CardName::Text(label.into_owned()),
+                None,
+                None,
+                HomeEvent::OpenRecycle,
+                cx,
+            )
+        };
+        self.key_spot(
+            card,
+            || {
+                KeySpot::new(
+                    Spot::Card(card_key(id)),
+                    section,
+                    Open::Event(HomeEvent::OpenRecycle),
+                    None,
+                )
+            },
+            cx,
+        )
+        .into_any_element()
     }
 }
 
@@ -1877,12 +1970,25 @@ impl HomePage {
         let Some(ix) = self
             .places
             .iter()
-            .filter(|p| drive_card_space(p, network_hidden).is_some())
+            .filter(|p| {
+                if self.wsl_only {
+                    p.kind == PlaceKind::Wsl
+                } else {
+                    drive_card_space(p, network_hidden).is_some()
+                }
+            })
             .position(|p| arke_core::path::same(&p.path, root))
         else {
             return;
         };
-        self.selected_card = Some(card_key(("home-drive", ix)));
+        self.selected_card = Some(card_key((
+            if self.wsl_only {
+                "home-wsl"
+            } else {
+                "home-drive"
+            },
+            ix,
+        )));
         self.selected_recent = None;
         self.reveal.set(true);
         cx.notify();
@@ -2005,47 +2111,72 @@ impl Render for HomePage {
         }
         self.spots.borrow_mut().clear();
         // Favorites hidden in the sidebar (#323) are hidden here too (#539); collapsed is not.
-        let favorites_hidden = SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .is_hidden(SidebarSection::Favorites);
-        let quick: Vec<AnyElement> = if self.computer || (favorites_hidden && !self.favorites_only)
-        {
-            Vec::new()
-        } else {
-            self.favorites
-                .iter()
-                .enumerate()
-                .map(|(ix, (path, label, icon))| self.quick_card(ix, path, label, *icon, cx))
-                .collect()
-        };
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        let favorites_hidden = settings.is_hidden(SidebarSection::Favorites);
+        let recycle_pinned = settings.recycle_pinned;
+        let network_hidden = settings.is_hidden(SidebarSection::Network);
+        let mut quick: Vec<AnyElement> =
+            if self.computer || self.wsl_only || (favorites_hidden && !self.favorites_only) {
+                Vec::new()
+            } else {
+                self.favorites
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, (path, label, icon))| self.quick_card(ix, path, label, *icon, cx))
+                    .collect()
+            };
+        if self.favorites_only && recycle_pinned {
+            quick.push(self.recycle_card(Section::Favorites, cx));
+        }
         // Network hidden in the sidebar (#584) hides the block here too, as for Favorites (#539);
         // the mapped drives then stay in reach among the drives, as the sidebar keeps them under
         // This PC (#387). Collapsed is not hidden.
-        let network_hidden = SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .is_hidden(SidebarSection::Network);
         let places = Arc::clone(&self.places);
         let drive_view = self.computer_view;
+        let plain_home = !self.computer && !self.favorites_only && !self.wsl_only;
         let mut drives: Vec<AnyElement> = places
             .iter()
-            .filter(|_| self.computer)
-            .filter_map(|p| drive_card_space(p, true).map(|space| (p, space)))
+            .filter_map(|p| {
+                if self.wsl_only {
+                    (p.kind == PlaceKind::Wsl).then_some((p, None))
+                } else if self.computer {
+                    drive_card_space(p, true).map(|space| (p, space))
+                } else {
+                    None
+                }
+            })
             .enumerate()
             .map(|(ix, (p, space))| {
-                let id = ("home-drive", ix);
+                let id = (
+                    if self.wsl_only {
+                        "home-wsl"
+                    } else {
+                        "home-drive"
+                    },
+                    ix,
+                );
                 let path = p.path.clone();
                 let card = self.place_card(
                     id,
                     self.card_picked(id),
-                    if matches!(p.kind, PlaceKind::Drive { remote: true, .. }) {
-                        Icon::NetDrive
-                    } else {
-                        Icon::Drive
+                    match p.kind {
+                        PlaceKind::Wsl => Icon::Terminal,
+                        PlaceKind::Drive { remote: true, .. } => Icon::NetDrive,
+                        _ => Icon::Drive,
                     },
-                    CardName::Text(p.label.clone()),
-                    drive_description(p),
+                    if self.wsl_only {
+                        CardName::Text(p.label.clone())
+                    } else {
+                        CardName::Drive(
+                            p.label.clone(),
+                            crate::drive_badges::DriveBadge::for_place(p),
+                        )
+                    },
+                    if self.wsl_only {
+                        Some(p.path.display().to_string())
+                    } else {
+                        drive_description(p)
+                    },
                     space,
                     HomeEvent::OpenFolder(p.path.clone()),
                     cx,
@@ -2065,42 +2196,15 @@ impl Render for HomePage {
                 .into_any_element()
             })
             .collect();
-        if !self.computer
-            && !self.favorites_only
-            && !SettingsStore::global(cx).read(cx).settings.recycle_pinned
-        {
-            let id = ("home-recycle", 0);
-            let card = self.place_card(
-                id,
-                self.card_picked(id),
-                Icon::Trash,
-                CardName::Text(t!("recycle.title").into_owned()),
-                None,
-                None,
-                HomeEvent::OpenRecycle,
-                cx,
-            );
-            let card = self.key_spot(
-                card,
-                || {
-                    KeySpot::new(
-                        Spot::Card(card_key(id)),
-                        Section::Drives,
-                        Open::Event(HomeEvent::OpenRecycle),
-                        None,
-                    )
-                },
-                cx,
-            );
-            drives.push(card.into_any_element());
+        if plain_home && !recycle_pinned {
+            drives.push(self.recycle_card(Section::Drives, cx));
         }
         // Network: mapped drives and recently opened shares
         let mut net: Vec<(String, PathBuf)> = self
             .places
             .iter()
             .filter(|p| {
-                !self.computer
-                    && !self.favorites_only
+                plain_home
                     && !network_hidden
                     && matches!(p.kind, PlaceKind::Drive { remote: true, .. })
             })
@@ -2111,11 +2215,7 @@ impl Render for HomePage {
                 )
             })
             .collect();
-        for share in self
-            .shares
-            .iter()
-            .filter(|_| !self.computer && !self.favorites_only && !network_hidden)
-        {
+        for share in self.shares.iter().filter(|_| plain_home && !network_hidden) {
             if !net.iter().any(|(_, p)| arke_core::path::same(p, share)) {
                 let label = crate::place_names::shown_name(&self.names, share)
                     .unwrap_or_else(|| share.display().to_string());
@@ -2161,12 +2261,13 @@ impl Render for HomePage {
             |items: Vec<AnyElement>| div().flex().flex_wrap().gap(theme::s_12()).children(items);
         let has_quick = !quick.is_empty();
         let has_net = !net.is_empty();
+        let no_wsl = self.wsl_only && drives.is_empty();
         let page = div()
             .id("home-scroll")
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             // The focused node the cards are reported under (see `key_spot`).
-            .a11y(gpui::Role::Group, if self.computer { t!("sidebar.this_pc") } else if self.favorites_only { t!("sidebar.favorites") } else { t!("home.title") })
+            .a11y(gpui::Role::Group, if self.wsl_only { t!("sidebar.wsl") } else if self.computer { t!("sidebar.this_pc") } else if self.favorites_only { t!("sidebar.favorites") } else { t!("home.title") })
             .on_action(cx.listener(Self::home_left))
             .on_action(cx.listener(Self::home_right))
             .on_action(cx.listener(Self::home_up))
@@ -2221,6 +2322,9 @@ impl Render for HomePage {
                             .when(self.favorites_only && !has_quick, |d| {
                                 d.child(div().py(theme::s_12()).text_color(theme::text_muted()).child(t!("home.no_favorites").into_owned()))
                             })
+                            .when(no_wsl, |d| {
+                                d.child(div().py(theme::s_12()).text_color(theme::text_muted()).child(t!("home.no_wsl").into_owned()))
+                            })
                             .when(self.computer || !drives.is_empty(), |d| d
                                 .when(self.computer && drive_view == crate::settings::BrowseLayout::Tiles, |d| d.child(Self::section(t!("home.drives"))))
                                 .when(self.computer && drive_view == crate::settings::BrowseLayout::Details, |d| d.child(Self::drive_header()))
@@ -2228,7 +2332,7 @@ impl Render for HomePage {
                             .when(has_net, |d| {
                                 d.child(Self::section(t!("home.network"))).child(cards(net))
                             })
-                            .when(!self.computer && !self.favorites_only && self.show_recent, |d| {
+                            .when(plain_home && self.show_recent, |d| {
                                 d.child(Self::section(t!("home.recent")))
                                     .child(self.render_recent(cx))
                             }),

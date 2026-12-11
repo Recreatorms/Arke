@@ -10,6 +10,30 @@ pub(crate) mod folder_com;
 pub(crate) mod folder_handler;
 pub(crate) mod machine_class;
 pub(crate) mod pipe;
+mod property_pages;
+mod property_model;
+mod property_sheet;
+pub(crate) mod property_host;
+
+fn system_directory() -> std::io::Result<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buffer = [0u16; 32768];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    if len == 0 || len >= buffer.len() { return Err(std::io::Error::last_os_error()); }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..len])))
+}
+
+pub(crate) fn system_powershell() -> std::io::Result<std::process::Command> {
+    use std::os::windows::process::CommandExt;
+    let dir = system_directory()?;
+    let mut command = std::process::Command::new(dir.join(r"WindowsPowerShell\v1.0\powershell.exe"));
+    command.creation_flags(0x08000000).args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+    Ok(command)
+}
+pub(crate) mod access;
+mod file_details;
+mod default_picker;
 mod remote_clip;
 
 use rust_i18n::t;
@@ -76,7 +100,7 @@ pub(crate) struct WinShell;
 const NOT_ON_DEVICE: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
 /// The attribute bits SetFileAttributes accepts; the rest (folder, reparse point, ...) are not
 /// ours to set.
-const SETTABLE: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000;
+pub(crate) const SETTABLE: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000;
 /// `FILE_ATTRIBUTE_NORMAL`: what a file with no attribute set is given.
 const NORMAL: u32 = 0x80;
 
@@ -670,21 +694,23 @@ fn handler_exe(path: &Path) -> Option<PathBuf> {
 
 /// What Windows' association for `path`'s extension says about its default program (`what`).
 fn handler_string(path: &Path, what: windows::Win32::UI::Shell::ASSOCSTR) -> Option<String> {
-    use windows::Win32::UI::Shell::{ASSOCF_NONE, AssocQueryStringW};
+    let ext = path.extension()?;
+    let mut assoc = std::ffi::OsString::from(".");
+    assoc.push(ext);
+    association_string(&wide(assoc), windows::Win32::UI::Shell::ASSOCF_NONE, what)
+}
+
+fn association_string(assoc: &[u16], flags: windows::Win32::UI::Shell::ASSOCF, what: windows::Win32::UI::Shell::ASSOCSTR) -> Option<String> {
+    use windows::Win32::UI::Shell::AssocQueryStringW;
     use windows::core::PWSTR;
     debug_assert!(!arke_core::fs::is_ui_thread());
-    let ext = path.extension()?;
-    let assoc = wide(std::ffi::OsString::from(format!(
-        ".{}",
-        ext.to_string_lossy()
-    )));
     // A program's full path may be long.
     let mut buffer = [0u16; 1024];
     let mut len = 1024u32;
     // SAFETY: `assoc` is NUL-terminated; the buffer holds `len` characters.
     let asked = unsafe {
         AssocQueryStringW(
-            ASSOCF_NONE,
+            flags,
             what,
             PCWSTR(assoc.as_ptr()),
             PCWSTR::null(),
@@ -799,6 +825,14 @@ fn open_document_as_admin(path: &Path) -> Result<(), ShellError> {
 }
 
 impl Shell for WinShell {
+    fn open_property_page(
+        &self,
+        path: &Path,
+        page: crate::properties::PropertyPage,
+        owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        property_pages::open(path, page, owner)
+    }
     fn quick_access_pinned(&self) -> Option<Vec<PathBuf>> {
         quick_access::read_pins()
     }
@@ -857,6 +891,8 @@ impl Shell for WinShell {
         }));
 
         let mask = listed_drives();
+        let system_drive = std::env::var("SystemDrive").ok();
+        let shared_drives = crate::platform::windows::net::shared_drive_roots().unwrap_or_default();
         // Removable drives left out for having no disk, logged when that set changes.
         let mut hidden = 0u32;
         for i in 0..26u8 {
@@ -913,7 +949,17 @@ impl Shell for WinShell {
             .or(removable_space);
             places.push(Place {
                 label: format!("{label} ({letter}:)"),
-                drive_details: Some(crate::shell::DriveDetails { kind, file_system }),
+                drive_details: Some(crate::shell::DriveDetails {
+                    kind,
+                    file_system,
+                    system: !remote
+                        && system_drive.as_ref().is_some_and(|drive| {
+                            drive
+                                .trim_end_matches('\\')
+                                .eq_ignore_ascii_case(root.trim_end_matches('\\'))
+                        }),
+                    shared: !remote && shared_drives & (1 << i) != 0,
+                }),
                 path: PathBuf::from(root),
                 kind: PlaceKind::Drive { remote, space },
             });
@@ -1891,21 +1937,8 @@ impl Shell for WinShell {
         crate::shell_host::open_with_invoke(path, id)
     }
 
-    fn set_default_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
-        debug_assert!(
-            !arke_core::fs::is_ui_thread(),
-            "set_default_app must not run on the UI thread"
-        );
-        let owner = owner.map(|h| windows::Win32::Foundation::HWND(h.raw() as *mut _));
-        // SAFETY: initializes STA on this dedicated background thread, as `choose_app` does.
-        let com =
-            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-        let result = set_default_app_dialog(path, owner);
-        if com.is_ok() {
-            // SAFETY: pairs with the successful CoInitializeEx above.
-            unsafe { CoUninitialize() };
-        }
-        Ok(result?)
+    fn default_app_dialog(self: Arc<Self>, path: &Path, owner: Option<WindowRef>) -> Result<crate::shell::DefaultAppDialog, ShellError> {
+        default_picker::prepare(path, owner)
     }
 
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
@@ -2071,33 +2104,8 @@ impl Shell for WinShell {
     }
 
     fn default_app(&self, path: &Path) -> Option<String> {
-        use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW};
-        use windows::core::PWSTR;
-        debug_assert!(!arke_core::fs::is_ui_thread());
-        let ext = path.extension()?;
-        let assoc = wide(std::ffi::OsString::from(format!(
-            ".{}",
-            ext.to_string_lossy()
-        )));
-        let mut buffer = [0u16; 260];
-        let mut len = 260u32;
-        // SAFETY: `assoc` is NUL-terminated; the buffer holds `len` characters.
-        let asked = unsafe {
-            AssocQueryStringW(
-                ASSOCF_NONE,
-                ASSOCSTR_FRIENDLYAPPNAME,
-                PCWSTR(assoc.as_ptr()),
-                PCWSTR::null(),
-                Some(PWSTR(buffer.as_mut_ptr())),
-                &raw mut len,
-            )
-        };
-        if asked.is_err() {
-            return None;
-        }
-        let end = (len as usize).saturating_sub(1).min(buffer.len());
-        let name = String::from_utf16_lossy(&buffer[..end]);
-        (!name.is_empty()).then_some(name)
+        use windows::Win32::UI::Shell::ASSOCSTR_FRIENDLYAPPNAME;
+        default_picker::effective_name(path).or_else(|| handler_string(path, ASSOCSTR_FRIENDLYAPPNAME))
     }
 
     fn volume_info(&self, root: &Path) -> Option<crate::shell::VolumeInfo> {
@@ -2334,6 +2342,14 @@ impl Shell for WinShell {
     fn net_disconnect(&self, drive: &Path) -> Result<(), ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         Ok(crate::platform::windows::net::disconnect(drive)?)
+    }
+
+    fn open_computer_management(&self) -> Result<(), ShellError> {
+        let directory = system_directory()?;
+        std::process::Command::new(directory.join("CompMgmtLauncher.exe"))
+            .current_dir(directory)
+            .spawn()?;
+        Ok(())
     }
 
     fn map_drive_dialog(&self, owner: Option<WindowRef>) -> Result<bool, ShellError> {
@@ -3012,32 +3028,6 @@ fn open_with_dialog(
         pcszFile: PCWSTR(file.as_ptr()),
         pcszClass: PCWSTR::null(),
         oaifInFlags: OAIF_EXEC,
-    };
-    // SAFETY: info and file are valid for the call; owner is Arke's own window or none.
-    // The dialog is shown by OpenWith.exe, so no third-party extensions load into Arke.
-    match unsafe { SHOpenWithDialog(owner, &raw const info) } {
-        Err(e) if e.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() => Ok(()),
-        other => other,
-    }
-}
-
-/// `SHOpenWithDialog` as File Explorer's Properties "Change..." calls it (#830): the "from now
-/// on" chooser, registering the pick as the default app of the file's extension. No `OAIF_EXEC`,
-/// so nothing is opened. Blocks until the dialog closes; Cancel is not an error.
-fn set_default_app_dialog(
-    path: &Path,
-    owner: Option<windows::Win32::Foundation::HWND>,
-) -> windows::core::Result<()> {
-    use windows::Win32::UI::Shell::{
-        OAIF_ALLOW_REGISTRATION, OAIF_FORCE_REGISTRATION, OAIF_REGISTER_EXT, OPENASINFO,
-        SHOpenWithDialog,
-    };
-    // Past `MAX_PATH`, by a form short enough (#645).
-    let file = wide(long_path::shell_form(path).as_os_str());
-    let info = OPENASINFO {
-        pcszFile: PCWSTR(file.as_ptr()),
-        pcszClass: PCWSTR::null(),
-        oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_FORCE_REGISTRATION,
     };
     // SAFETY: info and file are valid for the call; owner is Arke's own window or none.
     // The dialog is shown by OpenWith.exe, so no third-party extensions load into Arke.

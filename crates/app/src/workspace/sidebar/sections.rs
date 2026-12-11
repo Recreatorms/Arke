@@ -75,11 +75,13 @@ impl Sidebar {
         let page = match section {
             SidebarSection::Favorites => Some(PageKind::Favorites),
             SidebarSection::ThisPc => Some(PageKind::ThisPc),
+            SidebarSection::Wsl => Some(PageKind::Wsl),
             _ => None,
         };
         let selected = match section {
             SidebarSection::Favorites => self.props.favorites_open,
             SidebarSection::ThisPc => self.props.computer_open,
+            SidebarSection::Wsl => self.props.wsl_open,
             _ => false,
         };
         let compact = self.compact();
@@ -181,7 +183,7 @@ impl Sidebar {
                 cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                     // Taken here, as opening the menu took it: the press is this heading's.
                     cx.stop_propagation();
-                    let items = section_menu(section, cx);
+                    let items = section_menu(section, compact, cx);
                     cx.emit(SidebarEvent::OpenMenu {
                         position: e.position,
                         items,
@@ -192,7 +194,7 @@ impl Sidebar {
             header,
             SharedString::from(format!("section-{id}")),
             false,
-            move || heading_row(section, collapsed),
+            move || heading_row(section, collapsed, compact),
             self.workspace.clone(),
         )
     }
@@ -272,6 +274,7 @@ pub(super) fn section_id(section: SidebarSection) -> (&'static str, SharedString
         SidebarSection::Favorites => ("pin-list-label", t!("sidebar.favorites")),
         SidebarSection::ThisPc => ("this-pc-header", t!("sidebar.this_pc")),
         SidebarSection::Network => ("network-header", t!("sidebar.network")),
+        SidebarSection::Wsl => ("wsl-header", t!("sidebar.wsl")),
         // The Shelf's row, not a heading; the name is what the menu of the empty space lists.
         SidebarSection::Shelf => ("shelf-row", t!("shelf.title")),
     };
@@ -286,13 +289,14 @@ const fn section_icon(section: SidebarSection) -> Icon {
         SidebarSection::Favorites => Icon::Pin,
         SidebarSection::ThisPc => Icon::Drive,
         SidebarSection::Network => Icon::Globe,
+        SidebarSection::Wsl => Icon::Terminal,
         SidebarSection::Shelf => Icon::Shelf,
     }
 }
 
 /// What a heading does for the keyboard: Enter opens its page or toggles the group,
 /// Shift+F10 opens its menu and Shift+Alt with Up or Down moves its section (R-2).
-fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
+fn heading_row(section: SidebarSection, collapsed: bool, compact: bool) -> NavRow {
     NavRow {
         depth: 0,
         expanded: Some(!collapsed),
@@ -302,26 +306,44 @@ fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
                 this.toggle_section(section, cx);
             }
         })),
-        menu: Some(Rc::new(move |_, cx| section_menu(section, cx))),
+        menu: Some(Rc::new(move |_, cx| section_menu(section, compact, cx))),
         pin: None,
         section: Some(Item::of_section(section)),
     }
 }
 
-/// The menu of a section's heading (or Home's row, or the Shelf's): Hide, Move up and Move down
-/// where it can (R-2), then the menu of the sidebar's empty space, so a hidden section can be
-/// brought back from any heading (#465).
-pub(in crate::workspace) fn section_menu(section: SidebarSection, cx: &App) -> Vec<SidebarRow> {
+/// Section-specific actions for a heading, Home or the Shelf.
+pub(in crate::workspace) fn section_menu(
+    section: SidebarSection,
+    compact: bool,
+    cx: &App,
+) -> Vec<SidebarRow> {
     let mut items = item_menu(Item::of_section(section), cx);
-    if theme::sidebar_collapsed()
+    if compact
         && matches!(
             section,
-            SidebarSection::Favorites | SidebarSection::Network | SidebarSection::ThisPc
+            SidebarSection::Favorites
+                | SidebarSection::Network
+                | SidebarSection::ThisPc
+                | SidebarSection::Wsl
         )
     {
         let collapsed = SettingsStore::try_global(cx)
             .is_some_and(|s| s.read(cx).settings.is_collapsed(section));
         items.insert(0, fold_row(section, collapsed));
+    }
+    if section == SidebarSection::ThisPc {
+        use SidebarAction as A;
+        let commands = [
+            row(t!("pc.manage"), A::ComputerManage),
+            row(t!("menu.open_in_new_tab"), A::ComputerNewTab),
+            row(t!("menu.open_new_window"), A::ComputerNewWindow),
+            row(t!("sidebar.add_location"), A::MapDrive),
+            row(t!("sidebar.map_drive"), A::ComputerMap),
+            row(t!("sidebar.disconnect_drive"), A::ComputerDisconnect),
+            row(t!("menu.properties"), A::ComputerProperties),
+        ];
+        items.splice(0..0, commands);
     }
     if section == SidebarSection::Network {
         items.insert(0, row(t!("sidebar.add_location"), SidebarAction::MapDrive));
@@ -340,9 +362,8 @@ pub(in crate::workspace) fn fold_row(section: SidebarSection, collapsed: bool) -
 
 /// [`section_menu`] for any of the sidebar's sections, the tabs too.
 pub(in crate::workspace) fn item_menu(item: Item, cx: &App) -> Vec<SidebarRow> {
-    let shown = arrange::sidebar_shown(cx);
-    let mut items = arrange::item_rows(item, &shown);
-    items.extend(Workspace::sidebar_space_menu(cx));
+    let mut items = arrange::item_rows(item, &[]);
+    items.extend(Workspace::sidebar_navigation_rows(cx));
     items
 }
 
@@ -361,6 +382,7 @@ impl Workspace {
         match section {
             SidebarSection::Favorites => self.open_favorites(false, window, cx),
             SidebarSection::ThisPc => self.open_browser_page(true, false, false, window, cx),
+            SidebarSection::Wsl => self.open_wsl(false, window, cx),
             _ => self.toggle_section(section, cx),
         }
     }
@@ -378,6 +400,12 @@ impl Workspace {
     /// way back there but its page's pin button (#308).
     pub(super) fn sidebar_space_menu(cx: &App) -> Vec<SidebarRow> {
         let mut items = arrange::area_rows(crate::layout::Area::Sidebar, cx);
+        items.extend(Self::sidebar_navigation_rows(cx));
+        items
+    }
+
+    fn sidebar_navigation_rows(cx: &App) -> Vec<SidebarRow> {
+        let mut items = Vec::new();
         let follow =
             SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).settings.sidebar_follow);
         items.push(row(

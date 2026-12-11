@@ -277,7 +277,7 @@ impl Sidebar {
                     cx.stop_propagation();
                     let mut items = this.shelf_menu(cx);
                     if compact { items.insert(0, super::sidebar::fold_row(SidebarSection::Shelf, !open)); }
-                    items.extend(section_menu(SidebarSection::Shelf, cx));
+                    items.extend(section_menu(SidebarSection::Shelf, compact, cx));
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             )

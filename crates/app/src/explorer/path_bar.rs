@@ -1770,6 +1770,7 @@ fn home_crumb(page: Option<arke_core::NavPage>) -> AnyElement {
                 .child(
                     match page {
                         Some(arke_core::NavPage::ThisPc) => t!("sidebar.this_pc"),
+                        Some(arke_core::NavPage::Wsl) => t!("sidebar.wsl"),
                         Some(arke_core::NavPage::Favorites) => t!("sidebar.favorites"),
                         _ => t!("home.title"),
                     }

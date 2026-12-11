@@ -1,9 +1,15 @@
 //! A standard Arke workspace in the role of a file or folder chooser.
 
 #[cfg(windows)]
+mod internal;
+#[cfg(windows)]
 mod native;
 #[cfg(windows)]
 mod service;
+#[cfg(windows)]
+pub(crate) use internal::choose_file;
+#[cfg(windows)]
+use internal::{form, form_mut};
 
 #[cfg(windows)]
 pub(crate) use service::{start, stop, watching};
@@ -20,7 +26,7 @@ pub(crate) fn watching(_: &gpui::App) -> bool {
 
 pub(crate) fn is_picker_window(_window: gpui::WindowId, _cx: &gpui::App) -> bool {
     #[cfg(windows)]
-    if let Some(picker) = _cx.try_global::<Picker>() {
+    if let Some(picker) = form(_window, _cx) {
         return picker.window == Some(_window);
     }
     false
@@ -28,7 +34,9 @@ pub(crate) fn is_picker_window(_window: gpui::WindowId, _cx: &gpui::App) -> bool
 
 #[cfg(windows)]
 pub(crate) fn register_window(window: gpui::WindowId, cx: &mut App) {
-    cx.update_global::<Picker, _>(|picker, _| picker.window = Some(window));
+    if !internal::register(window, cx) {
+        cx.update_global::<Picker, _>(|picker, _| picker.window = Some(window));
+    }
 }
 
 #[cfg(windows)]
@@ -262,7 +270,7 @@ pub(crate) fn active_filter(window: gpui::WindowId, cx: &App) -> Option<TypeFilt
     if !is_picker_window(window, cx) {
         return None;
     }
-    let picker = cx.try_global::<Picker>()?;
+    let picker = form(window, cx)?;
     let rule = if picker.mode == Mode::Folder {
         FilterRule::Folders
     } else {
@@ -280,7 +288,7 @@ pub(crate) fn active_filter(window: gpui::WindowId, cx: &App) -> Option<TypeFilt
 
 pub(crate) fn folders_only(_window: gpui::WindowId, _cx: &gpui::App) -> bool {
     #[cfg(windows)]
-    if let Some(picker) = _cx.try_global::<Picker>() {
+    if let Some(picker) = form(_window, _cx) {
         return picker.window == Some(_window) && picker.mode == Mode::Folder;
     }
     false
@@ -288,8 +296,26 @@ pub(crate) fn folders_only(_window: gpui::WindowId, _cx: &gpui::App) -> bool {
 
 #[cfg(windows)]
 struct Picker {
-    mode: Mode,
     request: Request,
+    form: Form,
+}
+
+#[cfg(windows)]
+impl std::ops::Deref for Picker {
+    type Target = Form;
+    fn deref(&self) -> &Form {
+        &self.form
+    }
+}
+#[cfg(windows)]
+impl std::ops::DerefMut for Picker {
+    fn deref_mut(&mut self) -> &mut Form {
+        &mut self.form
+    }
+}
+#[cfg(windows)]
+struct Form {
+    mode: Mode,
     name: Entity<TextInput>,
     types: Vec<FileType>,
     selected: usize,
@@ -344,6 +370,15 @@ impl Global for Picker {}
 #[cfg(windows)]
 impl Picker {
     fn new(open: &OpenDialog, request: Request, cx: &mut App) -> Self {
+        Self {
+            request,
+            form: Form::new(open, cx),
+        }
+    }
+}
+#[cfg(windows)]
+impl Form {
+    fn new(open: &OpenDialog, cx: &mut App) -> Self {
         let name = cx.new(|cx| {
             let mut field = TextInput::new("", cx).key_stop();
             field.set_text(open.initial_name.clone(), cx);
@@ -355,7 +390,6 @@ impl Picker {
         };
         Self {
             mode: open.mode,
-            request,
             name,
             types,
             selected: open.selected,
@@ -380,6 +414,9 @@ fn local_path(path: &Path) -> bool {
 /// Handles Open in a picker. The regular file manager keeps its usual Open actions.
 #[cfg(windows)]
 pub(crate) fn submit(window: gpui::WindowId, cx: &mut App, paths: &[PathBuf]) -> bool {
+    if internal::submit(window, cx, paths) {
+        return true;
+    }
     let Some(picker) = cx
         .try_global::<Picker>()
         .filter(|picker| picker.window == Some(window))
@@ -468,8 +505,8 @@ fn single_selection(explorer: &Explorer, mode: Mode) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn form_path(workspace: &Workspace, cx: &App) -> Option<PathBuf> {
-    let picker = cx.try_global::<Picker>()?;
+fn form_path(workspace: &Workspace, id: gpui::WindowId, cx: &App) -> Option<PathBuf> {
+    let picker = form(id, cx)?;
     let input = picker.name.read(cx).text().trim();
     if let Some(path) = &picker.selected_path
         && selection_name(path) == input
@@ -507,20 +544,23 @@ fn selection_name(path: &Path) -> std::borrow::Cow<'_, str> {
 }
 
 #[cfg(windows)]
-fn confirm(workspace: &Workspace, cx: &mut App) {
-    if let Some(path) = form_path(workspace, cx) {
-        if let Some(window) = cx.global::<Picker>().window {
-            submit(window, cx, &[path]);
-        }
+fn confirm(workspace: &Workspace, id: gpui::WindowId, cx: &mut App) {
+    if let Some(path) = form_path(workspace, id, cx) {
+        submit(id, cx, &[path]);
     }
 }
 
 #[cfg(windows)]
-fn choose_type(index: usize, workspace: &Workspace, cx: &mut Context<Workspace>) {
-    cx.update_global::<Picker, _>(|picker, _| {
+fn choose_type(
+    index: usize,
+    id: gpui::WindowId,
+    workspace: &Workspace,
+    cx: &mut Context<Workspace>,
+) {
+    if let Some(picker) = form_mut(id, cx) {
         picker.selected = index;
         picker.drop_open = false;
-    });
+    }
     workspace
         .active_view()
         .clone()
@@ -534,10 +574,8 @@ pub(crate) fn bar(
     window: &Window,
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
-    let picker = cx.try_global::<Picker>()?;
-    if picker.window != Some(window.window_handle().window_id()) {
-        return None;
-    }
+    let id = window.window_handle().window_id();
+    let picker = form(id, cx)?;
     let mode = picker.mode;
     let selected_path = single_selection(workspace.active_view().read(cx), mode);
     if selected_path != picker.selected_path {
@@ -545,16 +583,16 @@ pub(crate) fn bar(
         if let Some(path) = &selected_path {
             let display = selection_name(path).into_owned();
             name.update(cx, |input, cx| input.set_text(display, cx));
-        } else if let Some(path) = &cx.global::<Picker>().selected_path
+        } else if let Some(path) = &form(id, cx)?.selected_path
             && selection_name(path) == name.read(cx).text()
         {
             name.update(cx, |input, cx| input.set_text("", cx));
         }
-        cx.update_global::<Picker, _>(|picker, _| picker.selected_path = selected_path);
+        form_mut(id, cx)?.selected_path = selected_path;
     }
-    let picker = cx.global::<Picker>();
+    let picker = form(id, cx)?;
     let name = picker.name.clone();
-    let ready = picker.ready && !picker.sending && form_path(workspace, cx).is_some();
+    let ready = picker.ready && !picker.sending && form_path(workspace, id, cx).is_some();
     let error = picker.error;
     let type_name = t!("file_dialog.file_type");
     let filter_open = picker.drop_open;
@@ -579,69 +617,70 @@ pub(crate) fn bar(
         }
     });
     let filter_options = filter_open.then(|| {
-        let panel =
-            Dropdown::new("file-dialog-types", captions.len())
-                .label(type_name.into_owned())
-                .absolute()
-                .bottom_full()
-                .right_0()
-                .w(theme::scaled_px(280.))
-                .bg(gpui::Rgba {
-                    a: 1.0,
-                    ..theme::overlay()
-                })
-                .max_h(theme::scaled_px(260.))
-                .scrolls(true)
-                .children(captions.into_iter().zip(&picker.types).enumerate().map(
-                    |(index, (caption, kind))| {
-                        let workspace = cx.weak_entity();
-                        let masks: Vec<_> = kind.masks().collect();
-                        let description = if masks.is_empty() {
-                            caption.clone()
-                        } else {
-                            format!("{caption} ({})", masks.join("; "))
-                        };
-                        DropdownOption::new(("file-type", index), description)
-                            .selector(format!("file-dialog-type-option-{index}"))
-                            .h(gpui::Length::Auto)
-                            .min_h(theme::h_ctl_md())
-                            .py(theme::s_6())
-                            .items_start()
-                            .content(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(theme::s_2())
-                                    .child(div().whitespace_normal().child(caption))
-                                    .when(!masks.is_empty(), |row| {
-                                        row.child(
-                                            div()
-                                                .id(("file-dialog-type-masks", index))
-                                                .debug_selector(move || {
-                                                    format!("file-dialog-type-masks-{index}")
-                                                })
-                                                .w_full()
-                                                .flex()
-                                                .flex_wrap()
-                                                .gap_x(theme::s_6())
-                                                .text_size(theme::fs_12())
-                                                .text_color(theme::text_muted())
-                                                .children(masks.into_iter().map(|mask| {
+        let panel = Dropdown::new("file-dialog-types", captions.len())
+            .label(type_name.into_owned())
+            .absolute()
+            .bottom_full()
+            .right_0()
+            .w(theme::scaled_px(280.))
+            .bg(gpui::Rgba {
+                a: 1.0,
+                ..theme::overlay()
+            })
+            .max_h(theme::scaled_px(260.))
+            .scrolls(true)
+            .children(captions.into_iter().zip(&picker.types).enumerate().map(
+                |(index, (caption, kind))| {
+                    let workspace = cx.weak_entity();
+                    let masks: Vec<_> = kind.masks().collect();
+                    let description = if masks.is_empty() {
+                        caption.clone()
+                    } else {
+                        format!("{caption} ({})", masks.join("; "))
+                    };
+                    DropdownOption::new(("file-type", index), description)
+                        .selector(format!("file-dialog-type-option-{index}"))
+                        .h(gpui::Length::Auto)
+                        .min_h(theme::h_ctl_md())
+                        .py(theme::s_6())
+                        .items_start()
+                        .content(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(theme::s_2())
+                                .child(div().whitespace_normal().child(caption))
+                                .when(!masks.is_empty(), |row| {
+                                    row.child(
+                                        div()
+                                            .id(("file-dialog-type-masks", index))
+                                            .debug_selector(move || {
+                                                format!("file-dialog-type-masks-{index}")
+                                            })
+                                            .w_full()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap_x(theme::s_6())
+                                            .text_size(theme::fs_12())
+                                            .text_color(theme::text_muted())
+                                            .children(
+                                                masks.into_iter().map(|mask| {
                                                     div().whitespace_normal().child(mask)
-                                                })),
-                                        )
-                                    }),
-                            )
-                            .selected(index == type_index)
-                            .on_click(move |_, _, cx| {
-                                let _ = workspace
-                                    .update(cx, |workspace, cx| choose_type(index, workspace, cx));
-                            })
-                    },
-                ))
-                .into_div();
+                                                }),
+                                            ),
+                                    )
+                                }),
+                        )
+                        .selected(index == type_index)
+                        .on_click(move |_, _, cx| {
+                            let _ = workspace
+                                .update(cx, |workspace, cx| choose_type(index, id, workspace, cx));
+                        })
+                },
+            ))
+            .into_div();
         // The footer paints its border after its children. The popup must cover that border.
         gpui::deferred(panel).with_priority(1)
     });
@@ -688,10 +727,10 @@ pub(crate) fn bar(
                                             .size(ButtonSize::Regular)
                                             .key_stop()
                                             .disabled(sending)
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                cx.update_global::<Picker, _>(|picker, _| {
-                                                    picker.drop_open = !picker.drop_open
-                                                });
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                if let Some(picker) = form_mut(id, cx) {
+                                                    picker.drop_open = !picker.drop_open;
+                                                }
                                                 cx.notify();
                                             }));
                                     if let Some(tip) = type_tip.filter(|_| !filter_open) {
@@ -716,7 +755,9 @@ pub(crate) fn bar(
                             .key_stop()
                             .variant(ButtonVariant::Primary)
                             .disabled(!ready)
-                            .on_click(cx.listener(|workspace, _, _, cx| confirm(workspace, cx))),
+                            .on_click(
+                                cx.listener(move |workspace, _, _, cx| confirm(workspace, id, cx)),
+                            ),
                     )
                     .child(
                         Button::new("file-dialog-cancel", t!("confirm.cancel").into_owned())
@@ -742,18 +783,24 @@ pub(crate) fn bar(
 #[cfg(windows)]
 fn bind_name(_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     use gpui::Focusable as _;
-    let name = cx.global::<Picker>().name.clone();
-    let subscription = cx.subscribe_in(
-        &name,
-        window,
-        |workspace, _, event, window, cx| match event {
-            InputEvent::Confirm => confirm(workspace, cx),
-            InputEvent::Cancel => window.remove_window(),
-            InputEvent::Changed => cx.notify(),
-        },
-    );
+    let id = window.window_handle().window_id();
+    let Some(name) = form(id, cx).map(|p| p.name.clone()) else {
+        return;
+    };
+    let subscription =
+        cx.subscribe_in(
+            &name,
+            window,
+            move |workspace, _, event, window, cx| match event {
+                InputEvent::Confirm => confirm(workspace, id, cx),
+                InputEvent::Cancel => window.remove_window(),
+                InputEvent::Changed => cx.notify(),
+            },
+        );
     window.focus(&name.focus_handle(cx), cx);
-    cx.update_global::<Picker, _>(|picker, _| picker.input = Some(subscription));
+    if let Some(picker) = form_mut(id, cx) {
+        picker.input = Some(subscription);
+    }
 }
 
 #[cfg(all(test, windows))]

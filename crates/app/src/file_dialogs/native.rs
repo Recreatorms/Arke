@@ -186,7 +186,7 @@ pub(super) struct Placement {
 }
 
 impl Placement {
-    fn read(hwnd: HWND) -> Option<Self> {
+    pub(super) fn read(hwnd: HWND) -> Option<Self> {
         let mut rect = RECT::default();
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,

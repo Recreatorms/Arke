@@ -16,6 +16,7 @@ use super::{
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::drive_badges::{DriveBadge, DriveIconLocation, with_drive_badges};
 use crate::explorer::{caption_buttons, kind_icon};
 use crate::theme::{self, UiFont as _};
 
@@ -23,48 +24,12 @@ use crate::theme::{self, UiFont as _};
 const TWO_COLUMNS_FROM: f32 = 680.;
 /// Picture or icon of the item at the top.
 const HERO: gpui::Pixels = px(96.);
+const HERO_ICON: gpui::Pixels = px(56.);
 
 impl Focusable for Properties {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
-}
-
-/// How much shorter the sides' difference must get before a card leaves its usual side, so a
-/// near tie doesn't move the cards around from one item to the next.
-const MIN_GAIN: f32 = 40.;
-
-/// In two columns the General card stands on the left and the Times card on the right; this says
-/// where the attributes and the space card go, as `(attributes on the left, space on the left)`.
-/// The usual place (the space card on the right, the attributes on the left with it, else on the
-/// right under the times) stays unless another gets the sides' heights at least [`MIN_GAIN`]
-/// closer, so the shorter side doesn't leave a blank below it. A card that isn't there doesn't
-/// count.
-fn balanced_sides(
-    general: f32,
-    time: f32,
-    security: Option<f32>,
-    space: Option<f32>,
-) -> (bool, bool) {
-    let apart = |(security_left, space_left): (bool, bool)| {
-        let (mut left, mut right) = (general, time);
-        for (height, on_left) in [(security, security_left), (space, space_left)] {
-            let height = height.unwrap_or(0.);
-            if on_left {
-                left += height;
-            } else {
-                right += height;
-            }
-        }
-        (left - right).abs()
-    };
-    let mut best = (space.is_some(), false);
-    for candidate in [(true, false), (false, false), (true, true), (false, true)] {
-        if apart(candidate) + MIN_GAIN <= apart(best) {
-            best = candidate;
-        }
-    }
-    best
 }
 
 fn action(
@@ -91,6 +56,16 @@ impl Properties {
         let loaded = self.loaded.as_ref();
         let single = self.single();
         let drive = self.is_drive();
+        let badges = loaded
+            .zip(single)
+            .filter(|_| drive)
+            .and_then(|(loaded, row)| {
+                loaded
+                    .places
+                    .iter()
+                    .find(|place| arke_core::path::same(&place.path, &row.path))
+            })
+            .map_or([None; 2], DriveBadge::for_place);
         let picture = loaded.is_some_and(|l| l.picture);
         let inner: AnyElement = match (loaded.and_then(|l| l.icon.clone()), single) {
             (Some(image), _) if picture => img(image)
@@ -100,11 +75,11 @@ impl Properties {
                 .into_any_element(),
             (Some(image), _) => img(image)
                 .debug_selector(|| "props-icon".to_owned())
-                .size(px(56.))
+                .size(HERO_ICON)
                 .into_any_element(),
             (None, Some(_)) if drive => svg()
                 .path(Icon::Drive.path())
-                .size(px(56.))
+                .size(HERO_ICON)
                 .text_color(theme::text_muted())
                 .into_any_element(),
             (None, Some(row)) => kind_icon(file_kind(&row.entry), px(60.)),
@@ -131,8 +106,24 @@ impl Properties {
             .border_1()
             .border_color(theme::line())
             .when(picture, |d| d.shadow(theme::elev_1()))
-            .child(inner);
-        let editable = single.is_some_and(|r| !is_drive_root(&r.path));
+            .child(with_drive_badges(
+                inner,
+                HERO_ICON,
+                badges,
+                DriveIconLocation::Properties,
+            ));
+        #[cfg(windows)]
+        let thumb = if !self.is_drive() && self.pages().contains(&super::PropertyPage::Customize) {
+            use crate::keynav::KeyStop as _;
+            thumb.relative().group("folder-icon").cursor_pointer().key_stop()
+                .a11y(gpui::Role::Button,t!("props.choose_icon"))
+                .on_click(cx.listener(|this,_,window,cx|this.open_icons(window,cx)))
+                .child(div().absolute().bottom_0().left_0().right_0().text_center()
+                    .bg(theme::frame_solid()).text_size(theme::fs_12()).invisible()
+                    .group_hover("folder-icon",gpui::Styled::visible)
+                    .child(t!("props.choose_icon").into_owned()))
+        } else { thumb };
+        let editable = !self.sheet_dirty && single.is_some_and(|r| !is_drive_root(&r.path));
         let title: AnyElement = if editable {
             div()
                 .id("props-name")
@@ -170,7 +161,14 @@ impl Properties {
             // Read out as the window's heading: the name has no field to be read from here.
             div()
                 .id("props-title")
-                .a11y(gpui::Role::Heading, text.clone())
+                .a11y_lazy(gpui::Role::Heading, || {
+                    let statuses: Vec<_> = badges
+                        .into_iter()
+                        .flatten()
+                        .map(DriveBadge::label)
+                        .collect();
+                    crate::a11y::item_label(&text, &statuses)
+                })
                 .w_full()
                 .min_w_0()
                 .text_size(theme::fs_20())
@@ -260,7 +258,15 @@ impl Properties {
             cx.listener(|this, _: &ClickEvent, _, _| this.copy_path()),
         ));
         if let Some(item) = single {
-            if item.entry.is_dir_like() && !self.is_drive() {
+            if self.is_local_volume(&item.path) {
+                let path = item.path.clone();
+                row = row.child(action(
+                    "props-act-cleanup",
+                    Icon::Trash,
+                    t!("menu.disk_cleanup"),
+                    cx.listener(move |this, _: &ClickEvent, _, _| this.disk_cleanup(path.clone())),
+                ));
+            } else if item.entry.is_dir_like() && !self.is_drive() {
                 let pinned = self.is_favorite(cx);
                 row = row.child(action(
                     "props-act-fav",
@@ -304,7 +310,7 @@ impl Properties {
         ))
     }
 
-    fn title_bar(&self, window: &Window) -> AnyElement {
+    pub(super) fn title_bar(&self, window: &Window, _cx: &App) -> AnyElement {
         let title = window_title(&self.targets);
         div()
             .flex_none()
@@ -342,6 +348,10 @@ impl Properties {
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(windows)]
+        if let Some(actions) = self.permissions_footer(cx) {
+            return div().flex_none().px(theme::s_16()).py(theme::s_12()).child(actions).into_any_element();
+        }
         div()
             .flex_none()
             .px(theme::s_16())
@@ -365,16 +375,37 @@ impl Properties {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(button(
-                        "props-native",
-                        t!("props.windows_properties"),
-                        cx.listener(|this, _: &ClickEvent, window, _| {
-                            this.windows_properties(window);
-                        }),
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(theme::s_8())
+                            .when(self.page == super::PropertyPage::General, |d| {
+                                d.child(button(
+                                    "props-native",
+                                    t!("props.windows_properties"),
+                                    cx.listener(|this, _: &ClickEvent, window, _| {
+                                        this.windows_properties(window);
+                                    }),
+                                ))
+                            })
+                            .when(self.sheet_dirty, |d| {
+                                d.child(button(
+                                    "props-apply",
+                                    t!("props.apply"),
+                                    cx.listener(|this, _, window, cx| {
+                                        window.focus(&this.page_focus, cx);
+                                        this.apply_sheet();
+                                    }),
+                                ))
+                            }),
+                    )
                     .child(button(
                         "props-close",
-                        t!("props.close"),
+                        if self.sheet_dirty {
+                            t!("props.cancel")
+                        } else {
+                            t!("props.close")
+                        },
                         cx.listener(|this, _: &ClickEvent, window, _| this.close_window(window)),
                     )),
             )
@@ -399,10 +430,29 @@ impl Render for Properties {
             window.set_window_title(&title);
             self.shown_title = title;
         }
+        #[cfg(windows)]
+        if self.gallery.is_some() {
+            return self.icon_gallery(window,cx).into_any_element();
+        }
         let columns = f32::from(window.bounds().size.width) >= sc(TWO_COLUMNS_FROM);
         self.columns.set(if columns { 2 } else { 1 });
         let mut estimate = EST_TITLE + EST_FOOTER + 8. + 32.;
-        let body = if self.loaded.is_some() {
+        let show_tabs = !self.pages().is_empty();
+        #[cfg(windows)]
+        if show_tabs {
+            self.prepare_sheet(window);
+        }
+        if show_tabs {
+            estimate += 48.;
+        }
+        let general = self.page == super::PropertyPage::General;
+        let body = if self.page == super::PropertyPage::Sharing && arke_core::net::is_wsl(&self.targets[0].0) {
+            self.wsl_access(cx)
+        } else if matches!(self.page,super::PropertyPage::Security|super::PropertyPage::Sharing) {
+            self.access_page(window,cx)
+        } else if !general {
+            self.detail_page(cx)
+        } else if self.loaded.is_some() {
             let (hero, hero_h) = self.hero(cx);
             estimate += hero_h + EST_GAP;
             let general = self.general_card(cx);
@@ -410,28 +460,21 @@ impl Render for Properties {
             // A drive has no attributes to set here.
             let security = (!self.is_drive()).then(|| self.security_card(cx));
             let space = self.space_card();
-            // Where the attributes and the space card go: in two columns, wherever the sides end
-            // up closest in height, so the shorter one doesn't leave a blank below it.
-            let (security_left, space_left) = if columns {
-                balanced_sides(
-                    general.1,
-                    time.as_ref().map_or(0., |t| t.1),
-                    security.as_ref().map(|s| s.1),
-                    space.as_ref().map(|s| s.1),
-                )
-            } else {
-                (true, false)
-            };
-            let mut left: Vec<(AnyElement, f32)> = vec![general];
-            let mut right: Vec<(AnyElement, f32)> = Vec::new();
-            right.extend(time);
-            for (card, to_left) in [(space, space_left), (security, security_left)] {
-                if to_left {
-                    left.extend(card);
-                } else {
-                    right.extend(card);
+            let mut left = vec![general];
+            #[cfg(windows)]
+            if self.is_drive() && let Some(data) = self.page_data.get(&super::PropertyPage::General) {
+                for (i, section) in data.iter().enumerate() {
+                    left.push((self.section(i, section, cx), EST_GAP + 48. + section.rows.len() as f32 * 40.));
                 }
             }
+            let mut right: Vec<_> = time.into_iter().collect();
+            // Folder contents arrive asynchronously. Anchor cards by object type, not height.
+            if self.targets.iter().any(|(_, directory)| *directory) {
+                left.extend(security);
+            } else {
+                right.extend(security);
+            }
+            right.extend(space);
             let stack = |cards: Vec<(AnyElement, f32)>| {
                 let height = cards.iter().map(|(_, h)| h).sum::<f32>();
                 let element = div()
@@ -492,8 +535,10 @@ impl Render for Properties {
                 .into_any_element()
         };
         // Worked out in sizes at 100%.
-        self.estimate.set(sc(estimate));
-        self.fit_window(window, cx);
+        if general {
+            self.estimate.set(sc(estimate));
+            self.fit_window(window, cx);
+        }
         div()
             .id("properties")
             // The window's keys are here from the start: a screen reader is told it is in the
@@ -515,7 +560,7 @@ impl Render for Properties {
             .ui_font()
             .text_size(theme::fs_13())
             .text_color(theme::text())
-            .child(self.title_bar(window))
+            .child(self.title_bar(window, cx))
             .child(
                 div()
                     .flex_1()
@@ -524,48 +569,17 @@ impl Render for Properties {
                     .rounded(theme::r_12())
                     .bg(theme::paper())
                     .overflow_hidden()
+                    .flex().flex_col()
+                    .when(show_tabs, |d| d.child(self.page_tabs(window, cx)))
                     .child(
                         div()
-                            .id("props-scroll")
-                            .size_full()
+                            .id(("props-scroll", self.page as usize))
+                            .flex_1().min_h_0()
                             .overflow_y_scroll()
                             .p(theme::s_16())
                             .child(body),
                     ),
             )
-            .child(self.footer(cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::balanced_sides;
-
-    #[test]
-    fn the_usual_sides_stay_when_they_are_level_enough() {
-        // A file: no space card, the attributes under the times.
-        assert_eq!(balanced_sides(250., 180., Some(180.), None), (false, false));
-        // A folder: the space card on the right, the attributes under General.
-        assert_eq!(
-            balanced_sides(250., 180., Some(180.), Some(300.)),
-            (true, false)
-        );
-    }
-
-    #[test]
-    fn a_much_taller_side_gives_a_card_to_the_other() {
-        // Tall attributes under General leave the right side short: the attributes go under the
-        // times and the space card to the left, which brings the sides within 40 of each other.
-        assert_eq!(
-            balanced_sides(200., 180., Some(400.), Some(100.)),
-            (false, true)
-        );
-        // A space card too tall for either side to match stays where it is.
-        assert_eq!(
-            balanced_sides(250., 180., Some(180.), Some(900.)),
-            (true, false)
-        );
-        // No cards to place: nothing moves.
-        assert_eq!(balanced_sides(200., 180., None, None), (false, false));
+            .child(self.footer(cx)).into_any_element()
     }
 }

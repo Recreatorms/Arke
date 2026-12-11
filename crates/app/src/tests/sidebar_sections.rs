@@ -177,6 +177,23 @@ fn TestOpenFavorites(cx: &mut TestAppContext) {
     assert!(drawn(cx, "home-favorite a"));
     assert!(drawn(cx, "home-favorite c"));
     assert!(collapsed(cx, SidebarSection::Favorites));
+
+    assert!(
+        drawn(cx, "home-recycle-0"),
+        "the pinned Recycle Bin is a tile"
+    );
+    change(cx, |st| st.recycle_pinned = false);
+    refresh(cx);
+    assert!(!drawn(cx, "home-recycle-0"), "unpinning removes the tile");
+    change(cx, |st| st.recycle_pinned = true);
+    refresh(cx);
+    let recycle = bounds(cx, "home-recycle-0").center();
+    click(cx, recycle);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        view.update(cx, |explorer, _| explorer.page()),
+        Some(arke_core::NavPage::RecycleBin),
+    );
 }
 
 /// #648: the Favorites heading comes before what it owns: Home's row, then a rule, the heading,
@@ -230,6 +247,211 @@ fn the_favorites_heading_sits_above_its_tiles(cx: &mut TestAppContext) {
         "nothing above to set apart"
     );
     assert!(bounds(cx, "pin-list-label").bottom() <= bounds(cx, "pin-tiles").top());
+}
+
+fn drive_with_badges() -> crate::shell::Place {
+    use crate::shell::{DriveDetails, Place, PlaceKind};
+    Place {
+        drive_details: Some(DriveDetails {
+            kind: "Local Disk".to_owned(),
+            file_system: None,
+            system: true,
+            shared: true,
+        }),
+        label: "Local Disk (C:)".into(),
+        path: PathBuf::from(r"C:\"),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: Some((40, 100)),
+        },
+    }
+}
+
+fn assert_badges_on_icon(cx: &mut VisualTestContext, surface: &str) -> Bounds<Pixels> {
+    let icon = bounds(cx, &format!("{surface}-drive-icon"));
+    let system = bounds(cx, &format!("{surface}-system-drive-badge"));
+    let shared = bounds(cx, &format!("{surface}-shared-drive-badge"));
+    assert!(system.left() <= icon.left() && system.right() > icon.left());
+    assert!(shared.right() >= icon.right() && shared.left() < icon.right());
+    assert!(system.right() <= shared.left() + px(1.));
+    for badge in [system, shared] {
+        assert!(badge.top() >= icon.top() && badge.bottom() <= icon.bottom());
+    }
+    icon
+}
+
+#[gpui::test]
+fn wsl_section_opens_its_own_page(cx: &mut TestAppContext) {
+    use crate::shell::{Place, PlaceKind};
+
+    let distro = r"\\wsl.localhost\Ubuntu-26.04";
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", Vec::new());
+    fs.insert_dir(distro, Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().extend([
+        drive_with_badges(),
+        Place {
+            drive_details: None,
+            label: "Ubuntu-26.04".into(),
+            path: PathBuf::from(distro),
+            kind: PlaceKind::Wsl,
+        },
+    ]);
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "WSL places", |v| {
+        loaded(r"C:\w")(v) && v.places.iter().any(|place| place.kind == PlaceKind::Wsl)
+    });
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+
+    let disk_row = bounds(cx, "sidebar Local Disk (C:)");
+    let network = bounds(cx, "network-header").top();
+    let wsl = bounds(cx, "wsl-header").top();
+    let distro_row = bounds(cx, "sidebar Ubuntu-26.04");
+    assert!(disk_row.top() < network && network < wsl && wsl < distro_row.top());
+    let text_inset = crate::theme::s_8() * 2. + crate::theme::icon();
+    let drive_bar = bounds(cx, "drive usage bar");
+    let distro_label = bounds(cx, "sidebar label Ubuntu-26.04");
+    assert!((drive_bar.left() - disk_row.left() - text_inset).abs() < px(1.));
+    assert!((distro_label.left() - distro_row.left() - text_inset).abs() < px(1.));
+    let icon = assert_badges_on_icon(cx, "sidebar");
+    assert!(icon.right() < drive_bar.left());
+    let badge = bounds(cx, "sidebar-system-drive-badge");
+    assert!((badge.size.width - icon.size.width * 0.56).abs() < px(1.));
+
+    let heading = bounds(cx, "wsl-header-icon").center();
+    click(cx, heading);
+    assert_eq!(
+        view.update(cx, |v, _| v.page()),
+        Some(arke_core::NavPage::Wsl)
+    );
+    assert!(!drawn(cx, "home-drive-0"));
+
+    let card = bounds(cx, "home-wsl-0").center();
+    click(cx, card);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "the WSL distribution", loaded(distro));
+
+    cx.dispatch_action(crate::explorer::GoUp);
+    wait_until(cx, &view, "back to WSL", |v| {
+        v.page() == Some(arke_core::NavPage::Wsl)
+    });
+    refresh(cx);
+    assert!(drawn(cx, "home-wsl-0"));
+}
+
+#[gpui::test]
+fn hiding_drive_badges_in_settings_only_affects_the_sidebar(cx: &mut TestAppContext) {
+    use crate::settings::BrowseLayout;
+    use crate::shell::{Place, PlaceKind};
+
+    const LONG_NAME: &str = "Programming and archived content from a longer disk name";
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().extend([
+        Place {
+            label: format!("{LONG_NAME} (C:)"),
+            ..drive_with_badges()
+        },
+        Place {
+            drive_details: None,
+            label: "Space (S:)".to_owned(),
+            path: PathBuf::from(r"S:\"),
+            kind: PlaceKind::Drive {
+                remote: false,
+                space: None,
+            },
+        },
+    ]);
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "system drive", |v| {
+        loaded(r"C:\w")(v)
+            && v.places
+                .iter()
+                .any(|place| place.drive_details.as_ref().is_some_and(|d| d.system))
+    });
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+    assert!(drawn(cx, "sidebar-system-drive-badge") && drawn(cx, "sidebar-shared-drive-badge"));
+
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.page_sidebar_home"));
+    refresh(cx);
+    let toggle = bounds(cx, "sidebar-drive-badges").center();
+    click(cx, toggle);
+    assert!(!current(cx).sidebar_drive_badges);
+    assert!(!drawn(cx, "sidebar-system-drive-badge") && !drawn(cx, "sidebar-shared-drive-badge"));
+
+    let heading = bounds(cx, "this-pc-header-icon").center();
+    click(cx, heading);
+    for scale in [80, 100, 150] {
+        for layout in BrowseLayout::ALL {
+            change(cx, move |st| {
+                st.computer_view = layout;
+                st.ui_scale = scale;
+            });
+            refresh(cx);
+            assert_eq!(crate::theme::scale_pct(), u32::from(scale));
+            let icon = assert_badges_on_icon(cx, "pc");
+            let badge = bounds(cx, "pc-system-drive-badge");
+            if icon.size.width >= crate::theme::scaled_px(100.) {
+                assert!((badge.size.width - crate::theme::scaled_px(34.)).abs() < px(1.));
+            } else if icon.size.width >= crate::theme::scaled_px(32.) {
+                assert!(
+                    badge.size.width < icon.size.width * 0.5,
+                    "{scale}% {layout:?}"
+                );
+            }
+            let label = bounds(cx, &format!("home-card {LONG_NAME} (C:)"));
+            if matches!(layout, BrowseLayout::Icons(_)) {
+                assert!(icon.bottom() <= label.top(), "{scale}% {layout:?}");
+                assert!(
+                    (icon.center().x - label.center().x).abs() < px(1.),
+                    "{scale}% {layout:?}"
+                );
+                assert_centered_drive_caption(cx, LONG_NAME, "(C:)", label);
+                let plain = bounds(cx, "home-card Space (S:)");
+                assert_centered_drive_caption(cx, "Space", "(S:)", plain);
+            } else {
+                assert!(icon.right() < label.left(), "{scale}% {layout:?}");
+            }
+            assert!(
+                !drawn(cx, "sidebar-system-drive-badge")
+                    && !drawn(cx, "sidebar-shared-drive-badge")
+            );
+        }
+    }
+}
+
+fn assert_centered_drive_caption(
+    cx: &mut VisualTestContext,
+    name: &str,
+    letter: &str,
+    caption: Bounds<Pixels>,
+) {
+    let name = bounds(cx, &format!("pc-drive-name {name}"));
+    let letter = bounds(cx, &format!("pc-drive-letter {letter}"));
+    for part in [name, letter] {
+        assert!(
+            part.left() >= caption.left()
+                && part.right() <= caption.right()
+                && part.top() >= caption.top()
+                && part.bottom() <= caption.bottom() + px(1.),
+            "{part:?} outside {caption:?}"
+        );
+    }
+    let center = caption.center().x;
+    if name.bottom() <= letter.top() {
+        assert!((name.center().x - center).abs() < px(1.));
+        assert!((letter.center().x - center).abs() < px(1.));
+    } else {
+        assert!(((name.left() + letter.right()) / 2. - center).abs() < px(1.));
+    }
 }
 
 /// Network collapses to its heading and expands again; its add button stays.
@@ -472,21 +694,14 @@ fn hide_label(name: &str) -> String {
     t!("layout.hide_item", name = t!(name)).into_owned()
 }
 
-/// A section heading's menu, as drawn, with nothing hidden: Hide (`hide`), Move up and Move down
-/// where it can go (R-2), a line, then the rest of the menu of the sidebar's empty space (#465).
-fn heading_menu(hide: &str, up: bool, down: bool) -> Vec<String> {
+/// The commands shown by an expanded sidebar heading.
+fn heading_menu(hide: &str) -> Vec<String> {
     let mut rows = Vec::new();
     if hide == hide_label("sidebar.network") {
         rows.push(t!("sidebar.add_location").into_owned());
         rows.push("-".to_owned());
     }
     rows.push(hide.to_owned());
-    if up {
-        rows.push(format!("{} [Shift+Alt+↑]", t!("layout.move_up")));
-    }
-    if down {
-        rows.push(format!("{} [Shift+Alt+↓]", t!("layout.move_down")));
-    }
     rows.push("-".to_owned());
     rows.push(t!("sidebar.follow_folder").into_owned());
     rows
@@ -513,6 +728,21 @@ fn pick(_ws: &Entity<Workspace>, cx: &mut VisualTestContext, label: &str) {
     refresh(cx);
 }
 
+#[gpui::test]
+fn manage_from_this_pc_opens_computer_management(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, shell.clone(), r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    side_menus::right_click(cx, "this-pc-header");
+    pick(&ws, cx, &t!("pc.manage"));
+    wait_shell_in(cx, "Computer Management", || {
+        shell.computer_management_requests.load(Ordering::SeqCst) == 1
+    });
+}
+
 /// Favorites and This PC hide from their heading's menu, and a right click on the sidebar's empty
 /// space (below the tabs) shows them again from "Show hidden items ›" (#323); kept in the
 /// settings.
@@ -531,7 +761,20 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
     let at = bounds(cx, "this-pc-header").center();
     right_click(cx, at);
     let hide = hide_label("sidebar.this_pc");
-    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, true)));
+    let rows = labels(cx).unwrap();
+    assert!(rows.contains(&t!("pc.manage").into_owned()), "{rows:?}");
+    for key in [
+        "menu.more_options",
+        "sidebar.collapse_section",
+        "sidebar.expand_section",
+        "layout.move_up",
+        "layout.move_down",
+    ] {
+        assert!(
+            !rows.iter().any(|label| label.starts_with(&*t!(key))),
+            "{rows:?}"
+        );
+    }
     pick(&ws, cx, &hide);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::ThisPc]);
     assert!(
@@ -608,8 +851,7 @@ fn home_hides_only_its_row(cx: &mut TestAppContext) {
 
     let at = bounds(cx, "open-home").center();
     right_click(cx, at);
-    // The first section: it only moves down.
-    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, false, true)));
+    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide)));
     pick(&ws, cx, &hide);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Home]);
     assert!(!drawn(cx, "open-home"), "the Home row is gone");
@@ -701,7 +943,7 @@ fn network_hides_and_comes_back(cx: &mut TestAppContext) {
 
     let at = bounds(cx, "network-header").center();
     right_click(cx, at);
-    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, true)));
+    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide)));
     pick(&ws, cx, &hide);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Network]);
     assert!(!drawn(cx, "network-header"), "gone, heading and all");
@@ -712,8 +954,7 @@ fn network_hides_and_comes_back(cx: &mut TestAppContext) {
     assert!(drawn(cx, "network-header"), "back");
 }
 
-/// A right click on a section's heading opens the sections' menu, even with no empty space to
-/// click (#465): a section hidden from its own heading comes back from any other's.
+/// Only the sidebar background provides the controls for restoring hidden sections.
 fn heading_opens_the_sections_menu(cx: &mut TestAppContext, heading: &'static str) {
     let (ws, cx) = window(cx);
     let this_pc = t!("sidebar.this_pc").into_owned();
@@ -721,7 +962,20 @@ fn heading_opens_the_sections_menu(cx: &mut TestAppContext, heading: &'static st
     right_click(cx, at);
     pick(&ws, cx, &hide_label("sidebar.this_pc"));
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::ThisPc]);
-    show_again(&ws, cx, heading, &this_pc);
+    let point = bounds(cx, heading).center();
+    right_click(cx, point);
+    let rows = labels(cx).unwrap();
+    assert!(
+        !rows.contains(&t!("layout.show_hidden").into_owned()),
+        "{rows:?}"
+    );
+    assert!(
+        !rows.contains(&t!("layout.reset_sidebar").into_owned()),
+        "{rows:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    show_again(&ws, cx, "tab-list-end", &this_pc);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "this-pc-header"), "back");
 }
@@ -804,8 +1058,8 @@ fn the_headings_open_the_sections_menu_with_the_tabs_on_top(cx: &mut TestAppCont
     let hide = hide_label("sidebar.network");
     let at = bounds(cx, "network-header").center();
     right_click(cx, at);
-    // The last of the sections without the tabs: it only moves up.
-    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide, true, false)));
+    // WSL follows Network when the tabs are on top.
+    assert_eq!(menu(&ws, cx), Some(heading_menu(&hide)));
     pick(&ws, cx, &hide);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Network]);
     assert!(!drawn(cx, "network-header"));
@@ -880,6 +1134,7 @@ fn section_headings_have_an_icon_and_follow_the_density(cx: &mut TestAppContext)
         "pin-list-label",
         "this-pc-header",
         "network-header",
+        "wsl-header",
         "tabs-header",
     ];
     for density in [Density::Compact, Density::Standard, Density::Comfortable] {
@@ -900,7 +1155,7 @@ fn section_headings_have_an_icon_and_follow_the_density(cx: &mut TestAppContext)
                 "{density:?}: {id}'s icon comes first"
             );
         }
-        for id in &headings[..3] {
+        for id in &headings[..4] {
             let rule = bounds(cx, &format!("{id}-rule"));
             let heading = bounds(cx, id);
             let fold = bounds(cx, &format!("{id}-fold"));
@@ -930,6 +1185,21 @@ fn section_headings_have_an_icon_and_follow_the_density(cx: &mut TestAppContext)
     assert!(drawn(cx, "this-pc-header-rule"));
 }
 
+#[gpui::test]
+fn home_is_set_apart_from_the_next_section(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    change(cx, |st| {
+        st.sidebar_order = ["home", "this_pc", "favorites", "network", "wsl", "tabs"]
+            .map(str::to_owned)
+            .to_vec();
+    });
+    refresh(cx);
+    let home = bounds(cx, "open-home");
+    let rule = bounds(cx, "this-pc-header-rule");
+    assert!(home.bottom() <= rule.top());
+    assert!(rule.bottom() <= bounds(cx, "this-pc-header").top());
+}
+
 /// The Shelf hides from its row's menu, and only the section: what it holds stays, and the empty
 /// space's menu shows it again.
 #[gpui::test]
@@ -947,6 +1217,9 @@ fn the_shelf_hides_and_comes_back(cx: &mut TestAppContext) {
     };
     assert!(drawn(cx, "shelf-row"), "shown by default");
     assert_eq!(held_count(cx), 2);
+    let rule = bounds(cx, "shelf-row-rule");
+    assert!(bounds(cx, "recycle-drop").bottom() <= rule.top());
+    assert!(rule.bottom() <= bounds(cx, "shelf-row").top());
 
     let at = bounds(cx, "shelf-row").center();
     right_click(cx, at);
@@ -960,12 +1233,14 @@ fn the_shelf_hides_and_comes_back(cx: &mut TestAppContext) {
     pick(&ws, cx, &hide);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Shelf]);
     assert!(!drawn(cx, "shelf-row"), "gone");
+    assert!(!drawn(cx, "shelf-row-rule"));
     assert!(drawn(cx, "this-pc-header"), "the other sections stay");
     assert_eq!(held_count(cx), 2, "what it holds stays");
 
     show_again(&ws, cx, "tab-list-end", &shelf);
     assert!(current(cx).hidden_sections.is_empty());
     assert!(drawn(cx, "shelf-row"), "back");
+    assert!(drawn(cx, "shelf-row-rule"));
     assert_eq!(held_count(cx), 2);
 }
 

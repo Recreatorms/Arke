@@ -1,12 +1,12 @@
 //! Arke's own Properties window (Alt+Enter, "Properties" in the menus).
 //!
-//! One scrolling page in a window of its own (several can be open), built like the main window:
+//! A separate window per selection, built like the main window:
 //! the same material and title bar, cards like the settings page. From the top: what the item is
 //! (a picture or icon, the name, a line or two about it), quick actions, then cards for the
 //! general facts, the times, attributes and security, and, for folders, drives and several items,
 //! where the space goes. Everything applies the moment it is changed, nothing is written that the
-//! user did not change, and a failure shows under the thing that failed. The pages only Windows
-//! has (security, sharing, previous versions, ...) are one button away.
+//! user did not change, and a failure shows under the thing that failed. Folder and volume tabs
+//! host the native Windows controls for the selected item inside Arke.
 //!
 //! Nothing here reads file contents unasked: sizes, times and attributes come from listings and
 //! `GetCompressedFileSize`, so a cloud file that is not on this device is never downloaded. The
@@ -35,6 +35,20 @@ use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
 mod cards;
+#[cfg(windows)]
+mod advanced_attributes;
+#[cfg(windows)]
+mod disk_device;
+#[cfg(windows)]
+mod customize;
+#[cfg(windows)]
+mod access_editor;
+#[cfg(windows)]
+pub(crate) mod page_content;
+#[cfg(windows)]
+mod page_view;
+mod pages;
+pub(crate) use pages::PropertyPage;
 mod commands;
 mod count;
 mod facts;
@@ -127,6 +141,8 @@ struct Loaded {
     photo: Option<PhotoMeta>,
     /// The file came from the internet (`Zone.Identifier`).
     blocked: bool,
+    #[cfg(windows)]
+    advanced_supported: u32,
     places: Vec<Place>,
 }
 
@@ -171,7 +187,14 @@ enum Msg {
         result: Result<Option<crate::shell::Undo>, String>,
     },
     App(Result<Option<String>, String>),
+    #[cfg(windows)]
+    Device(u64, &'static str, Result<disk_device::Response, String>),
+    #[cfg(windows)]
+    AdvancedAttributes(PathBuf, Option<u32>, Result<(), String>),
+    DefaultApp(Result<Option<String>, String>),
     Native(Result<(), String>),
+    #[cfg(windows)]
+    Sheet(PathBuf, crate::platform::windows::property_host::Event),
     Hash(HashState),
     Unblocked(Result<(), String>),
     /// Reading this drive's file table took this long (ms): remembered for the next count.
@@ -191,6 +214,26 @@ pub(crate) struct Properties {
     /// The items asked about, with whether each is a folder.
     targets: Vec<(PathBuf, bool)>,
     loaded: Option<Loaded>,
+    page: PropertyPage,
+    page_focus: FocusHandle,
+    template_cursor: Option<usize>,
+    #[cfg(windows)]
+    sheet: Option<crate::platform::windows::property_host::Host>,
+    #[cfg(windows)]
+    gallery: Option<customize::Gallery>,
+    #[cfg(windows)]
+    saving_appearance: bool,
+    #[cfg(windows)]
+    access_editor: Option<access_editor::Editor>,
+    #[cfg(windows)]
+    access_epoch: u64,
+    #[cfg(windows)]
+    opened_advanced_security: bool,
+    sheet_dirty: bool,
+    shell_pages: Vec<PropertyPage>,
+    #[cfg(windows)]
+    page_data: std::collections::BTreeMap<PropertyPage, Vec<page_content::Section>>,
+    sheet_errors: std::collections::BTreeMap<Option<PropertyPage>, String>,
     name_input: Entity<TextInput>,
     /// The name as it is on disk (what the box goes back to on Esc).
     name: String,
@@ -204,10 +247,17 @@ pub(crate) struct Properties {
     hash_focus: FocusHandle,
     /// Attribute changes on a folder reach what is inside too.
     recursive: bool,
+    #[cfg(windows)]
+    advanced_draft: Option<u32>,
+    #[cfg(windows)]
+    attributes_busy: bool,
+    #[cfg(windows)]
+    device: Option<disk_device::Device>,
     tx: flume::Sender<Msg>,
     name_error: Option<String>,
     attr_error: Option<String>,
     app_error: Option<String>,
+    choosing_default: bool,
     native_error: Option<String>,
     action_error: Option<String>,
     unblock_error: Option<String>,
@@ -319,7 +369,11 @@ impl Properties {
             }),
         ];
         // Whether the folder is a favorite (its action's label), and the size units.
-        subscriptions.extend(crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx));
+        let store = SettingsStore::global(cx);
+        subscriptions.push(cx.observe_in(&store, window, |_, _, window, cx| {
+            crate::workspace::apply_theme(window, cx);
+            cx.notify();
+        }));
         let this = Self {
             services,
             index: crate::global_search::GlobalSearch::local_service(cx),
@@ -331,6 +385,26 @@ impl Properties {
             focus,
             targets,
             loaded: None,
+            page: PropertyPage::General,
+            page_focus: cx.focus_handle(),
+            #[cfg(windows)]
+            sheet: None,
+            #[cfg(windows)]
+            gallery: None,
+            #[cfg(windows)]
+            saving_appearance: false,
+            #[cfg(windows)]
+            access_editor: None,
+            #[cfg(windows)]
+            access_epoch: 0,
+            #[cfg(windows)]
+            opened_advanced_security: false,
+            template_cursor: None,
+            sheet_dirty: false,
+            shell_pages: Vec::new(),
+            #[cfg(windows)]
+            page_data: Default::default(),
+            sheet_errors: Default::default(),
             name_input,
             name,
             space: None,
@@ -340,10 +414,17 @@ impl Properties {
             hash_cancel: Arc::new(AtomicBool::new(false)),
             hash_focus: cx.focus_handle(),
             recursive: false,
+            #[cfg(windows)]
+            advanced_draft: None,
+            #[cfg(windows)]
+            attributes_busy: false,
+            #[cfg(windows)]
+            device: None,
             tx,
             name_error: None,
             attr_error: None,
             app_error: None,
+            choosing_default: false,
             native_error: None,
             action_error: None,
             unblock_error: None,
@@ -440,6 +521,17 @@ impl Properties {
                 self.space = Some(space);
                 self.counting = counting;
             }
+            #[cfg(windows)]
+            Msg::Device(epoch, page, result) => self.device_result(epoch, page, result, cx),
+            #[cfg(windows)]
+            Msg::AdvancedAttributes(path, actual, result) => {
+                self.attributes_busy = false;
+                self.advanced_draft = None;
+                if let Some(attrs) = actual && let Some(row) = self.loaded.as_mut().and_then(|l| l.rows.iter_mut().find(|r| r.path == path)) {
+                    row.entry.attributes = attrs;
+                }
+                self.attr_error = result.err().map(|error| t!("props.attr_failed", error = error).into_owned());
+            }
             Msg::Attribute { before, result } => match result {
                 Ok(()) => self.attr_error = None,
                 Err(error) => {
@@ -459,6 +551,7 @@ impl Properties {
                         // Tabs showing the folder (or one under it) follow it (#690).
                         crate::workspace::follow_rename_everywhere(path, &to, cx);
                         self.renamed(to, new_name);
+                        self.reset_sheet();
                     }
                     if let Some(undo) = undo {
                         let redo = crate::shell::redo_of(&op, &undo);
@@ -469,6 +562,10 @@ impl Properties {
                     self.name_error = Some(t!("props.rename_failed", error = error).into_owned());
                 }
             },
+            Msg::DefaultApp(result) => {
+                self.choosing_default = false;
+                self.handle(Msg::App(result), cx);
+            }
             Msg::App(result) => match result {
                 Ok(app) => {
                     self.app_error = None;
@@ -479,6 +576,12 @@ impl Properties {
                 Err(error) => self.app_error = Some(error),
             },
             Msg::Native(result) => self.native_error = result.err(),
+            #[cfg(windows)]
+            Msg::Sheet(path, event) => {
+                if matches!(self.targets.as_slice(), [(target,_)] if *target == path) {
+                    self.sheet_event(event, cx);
+                }
+            }
             Msg::Hash(state) => {
                 // Cancelled meanwhile: what arrives late is dropped.
                 if matches!(self.hash, HashState::Running(_)) {
@@ -522,6 +625,10 @@ impl Properties {
         matches!(self.counting, Counting::Stopped)
     }
 
+    #[cfg(test)]
+    pub(crate) fn attr_error_for_test(&self) -> Option<&str> {
+        self.attr_error.as_deref()
+    }
     #[cfg(test)]
     pub(crate) const fn is_loaded_for_test(&self) -> bool {
         self.loaded.is_some()

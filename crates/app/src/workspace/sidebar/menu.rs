@@ -60,7 +60,12 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::FormatDrive(_) => Icon::Drive,
         A::DiskCleanup(_) | A::EmptyRecycleBin => Icon::Trash,
         A::DisconnectDrive(_) => Icon::Power,
-        A::MapDrive => Icon::NetDrive,
+        A::ComputerManage => Icon::Settings,
+        A::ComputerProperties => Icon::Info,
+        A::ComputerNewTab => Icon::TabOpen,
+        A::ComputerNewWindow => Icon::External,
+        A::ComputerDisconnect => Icon::Power,
+        A::ComputerMap | A::MapDrive => Icon::NetDrive,
         A::ToggleSection(_) | A::ToggleTreeFolder { .. } => Icon::ChevronRight,
         A::ToggleSearchNetwork(_) => Icon::Search,
         A::RequireSecure(_) => Icon::Globe,
@@ -145,7 +150,8 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::WindowRestore => "win_restore",
         A::WindowClose => "win_close",
         A::OpenSettings => "settings",
-        A::MapDrive
+        A::ComputerManage | A::ComputerProperties | A::ComputerNewTab | A::ComputerNewWindow
+        | A::ComputerMap | A::ComputerDisconnect | A::MapDrive
         | A::ToggleSection(_)
         | A::ToggleTreeFolder { .. }
         | A::RemoveRecent(_)
@@ -232,6 +238,9 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::SetSidebarPeek(_) | A::ToggleSection(_) | A::ToggleTreeFolder { .. } => 12,
         A::ToggleFollow(_) => 14,
         // The "All tabs" list: the tabs, then what the title row had no room for.
+        A::ComputerManage | A::ComputerProperties => 3,
+        A::ComputerNewTab | A::ComputerNewWindow => 0,
+        A::ComputerMap | A::ComputerDisconnect => 2,
         A::SwitchToTab(_) => 16,
         A::NewTab | A::OpenWorkspaces => 17,
         // A tab's menu with the tabs in the title bar: what the strip's own row has buttons for.
@@ -928,14 +937,13 @@ impl Workspace {
             A::OpenInNewTab(_) | A::OpenRecycleInNewTab => {
                 Some(t!("menu.ctrl_click").into_owned().into())
             }
-            // The key works on the active tab: the whole tab unless it is split, else its active
-            // side.
+            // Show Ctrl+W on the command selected for this tab.
             A::CloseTab(ix)
-                if *ix == self.active && !self.tabs.get(*ix).is_some_and(Tab::is_split) =>
+                if *ix == self.active && (Self::close_both_panes(cx) || !self.tabs.get(*ix).is_some_and(Tab::is_split)) =>
             {
                 key("close_tab")
             }
-            A::CloseSide(ix) if *ix == self.active => key("close_tab"),
+            A::CloseSide(ix) if *ix == self.active && !Self::close_both_panes(cx) => key("close_tab"),
             A::ReopenClosedTab => key("reopen_closed_tab"),
             A::OpenSettings => key("open_settings"),
             A::OpenCommandPalette => key("command_palette"),
@@ -1201,6 +1209,7 @@ impl Workspace {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        cx.stop_propagation();
         let items = self.tabs_heading_menu(cx);
         self.open_sidebar_menu(event.position, items, cx);
     }
