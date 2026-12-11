@@ -241,9 +241,13 @@ impl Explorer {
             follow_shortcut: !self.shortcut_targets.iter().any(|t| same_folder(t, &path)),
         };
         #[cfg(windows)]
-        let tried_admin = listing.is_some();
+        let listing = if archive.is_none() {
+            listing.or_else(|| self.admin_listings.get(&path))
+        } else {
+            listing
+        };
         #[cfg(windows)]
-        let listing = listing.or_else(|| self.admin_listings.get(&path));
+        let tried_admin = listing.is_some();
         let generation = if let Some(listing) = listing {
             self.dir_service
                 .navigate_virtual(path.clone(), opts, listing)
@@ -410,12 +414,12 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let source = path.clone();
-        let cache = self.admin_listings.clone();
+        let sessions = self.admin_listings.clone();
         self.go_to_using(
             path,
             kind,
             select,
-            Some(Box::new(move |cancel| cache.request(&source, cancel))),
+            Some(Box::new(move |cancel| sessions.request(&source, cancel))),
             cx,
         );
     }
@@ -830,15 +834,6 @@ impl Explorer {
         }
         self.folder_sizes.invalidate();
         self.revisit_cloud_folder();
-        #[cfg(windows)]
-        if let Some(path) = self
-            .current_path()
-            .filter(|path| self.admin_listings.get(path).is_some())
-            .map(Path::to_owned)
-        {
-            self.request_admin_listing(path, NavKind::Refresh, Vec::new(), cx);
-            return;
-        }
         self.reload(cx);
         // Once the listing lands, the list shows it was refreshed (#612).
         self.await_refresh_flash();

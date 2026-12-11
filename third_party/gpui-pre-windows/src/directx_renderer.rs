@@ -441,13 +441,14 @@ impl DirectXRenderer {
         background_appearance: WindowBackgroundAppearance,
         // zed#63821
         top_border_height: u32,
+        caption: Option<RECT>,
     ) -> Result<()> {
         if self.skip_draws {
             // skip drawing this frame, we just recovered from a device lost event
             // and so likely do not have the textures anymore that are required for drawing
             return Ok(());
         }
-        self.render(scene, background_appearance)?;
+        self.render(scene, background_appearance, caption)?;
         // zed#63821
         self.draw_top_border(top_border_height).log_err();
         self.present()
@@ -481,17 +482,6 @@ impl DirectXRenderer {
         if height == 0 || self.direct_composition.is_none() {
             return Ok(());
         }
-        let resources = self.resources.as_ref().context("resources missing")?;
-        let render_target_view = resources
-            .render_target_view
-            .as_ref()
-            .context("missing render target view")?;
-        let device_context: ID3D11DeviceContext1 = self
-            .devices
-            .as_ref()
-            .context("devices missing")?
-            .device_context
-            .cast()?;
         let rect = RECT {
             left: 0,
             top: 0,
@@ -501,7 +491,16 @@ impl DirectXRenderer {
         // Cleared, never coloured: whatever occupies the row is composited
         // underneath by DWM (the active border) or over it by the border visual
         // (the inactive one), and both are independent of this frame.
-        unsafe { device_context.ClearView(render_target_view, &[0.0; 4], Some(&[rect])) };
+        self.clear_frame_rect(rect)
+    }
+
+    fn clear_frame_rect(&self, rect: RECT) -> Result<()> {
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let view = resources.render_target_view.as_ref().context("missing render target view")?;
+        let devices = self.devices.as_ref().context("devices missing")?;
+        if let Some(context) = &devices.device_context1 {
+            unsafe { context.ClearView(view, &[0.; 4], Some(&[rect])) };
+        }
         Ok(())
     }
 
@@ -514,6 +513,7 @@ impl DirectXRenderer {
         &mut self,
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
+        caption: Option<RECT>,
     ) -> Result<()> {
         // Arke: the depth buffer only matters when the opaque pass writes it, so a frame without
         // opaque rectangles goes without it (see `DirectXResources::depth_stencil_texture`).
@@ -610,6 +610,11 @@ impl DirectXRenderer {
         }
         self.shared_textures.end_frame();
         self.discard_depth_buffer();
+        // A layout spacer prevents controls underneath the native buttons, but the
+        // root background and wallpaper still paint here. Leave the DWM pixels clear.
+        if self.direct_composition.is_some() && let Some(rect) = caption {
+            self.clear_frame_rect(rect)?;
+        }
         Ok(())
     }
 
@@ -623,6 +628,7 @@ impl DirectXRenderer {
         &mut self,
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
+        caption: Option<RECT>,
     ) -> Result<image::RgbaImage> {
         // A pending device-lost recovery (`skip_draws`) leaves the atlas holding
         // tile references from the previous device; drawing before the forced
@@ -631,7 +637,7 @@ impl DirectXRenderer {
             !self.skip_draws,
             "render_to_image unavailable while recovering from a lost device"
         );
-        self.render(scene, background_appearance)?;
+        self.render(scene, background_appearance, caption)?;
 
         let devices = self.devices.as_ref().context("devices missing")?;
         let device = &devices.device;

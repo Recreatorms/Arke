@@ -47,7 +47,6 @@ pub(crate) fn open(
             .ok()
     });
     let bounds = start_bounds(source.as_ref(), cx);
-    let native_caption = crate::caption::native_caption(cx);
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -57,7 +56,6 @@ pub(crate) fn open(
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),
                 appears_transparent: true,
-                native_caption_buttons: native_caption,
                 ..Default::default()
             }),
             focus: true,

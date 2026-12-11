@@ -98,27 +98,30 @@ fn ghost_button_inked(
         .tooltip_below(tip)
 }
 
-/// Window buttons styled like the other icon buttons (rounded, same stroke), not imitating Windows.
+/// Both styles share the title row's layout and native hit testing.
 /// Clicks are still handled by the system (`WindowControlArea`), so maximize gets the Windows 11
 /// snap layouts menu. Maximized, they also take the screen edge above them and Close the corner
 /// (`caption.rs`).
-pub(crate) fn caption_buttons(window: &Window) -> impl IntoElement {
-    caption_group(window).when(!window.has_native_caption(), |buttons| {
-        buttons.pl(theme::s_8())
-    })
+pub(crate) fn caption_buttons(window: &Window, cx: &App) -> gpui::Div {
+    caption_group(window, cx, theme::h_bar()).pl(theme::s_8())
 }
 
 /// [`caption_buttons`] without the space before them (the title row makes that space a drag
 /// area).
-pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
-    if window.has_native_caption() {
-        return div().flex_none().w(window.native_caption_width());
-    }
+pub(crate) fn caption_group(window: &Window, cx: &App, row_height: gpui::Pixels) -> gpui::Div {
+    let windows_style = crate::caption::native_caption(cx);
     let maximized = window.is_maximized();
-    let gap = theme::s_2();
+    let gap = if windows_style { px(0.) } else { theme::s_2() };
     let button = |id: &'static str, icon: Icon, area: WindowControlArea, close: bool| {
+        let hover = match (close, windows_style) {
+            (true, true) => gpui::rgb(0xc42b1c),
+            (true, false) => theme::danger_wash(true),
+            (false, _) => theme::wash_strong(),
+        };
+        let radius = if windows_style { px(0.) } else { theme::r_8() };
         div()
             .id(id)
+            .debug_selector(move || id.to_owned())
             .a11y_button(match area {
                 WindowControlArea::Min => t!("window.minimize"),
                 WindowControlArea::Max if maximized => t!("window.restore"),
@@ -141,12 +144,35 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
             .flex_none()
             .items_center()
             .justify_center()
-            .rounded(theme::r_8())
+            .when(windows_style, |d| {
+                // Extend upwards while keeping the glyph level with the search field.
+                let top = ((row_height - theme::h_ctl()) / 2.).max(px(0.));
+                d.h(theme::h_ctl() + top).mt(-top).pt(top)
+                    .w(crate::caption::windows_button_width())
+            })
+            .rounded(radius)
             .window_control_area(area)
-            .when(!close, |d| d.hover(|s| s.bg(theme::wash_strong())))
-            .when(close, |d| d.hover(|s| s.bg(theme::danger_wash(true))))
-            .child(crate::caption::edge_hit(area, close, gap))
-            .child(
+            .hover(move |s| {
+                let s = s.bg(hover);
+                if close && windows_style { s.text_color(gpui::white()) } else { s }
+            })
+            .when(windows_style, |d| {
+                d.text_color(if window.is_window_active() { theme::text() } else { theme::text_muted() })
+            })
+            .when(!windows_style, |d| d.child(crate::caption::edge_hit(area, close, gap, hover, radius)))
+            .when(windows_style, |d| {
+                // Windows' caption glyphs are designed for a 10 px em.
+                let glyph = match area {
+                    WindowControlArea::Min => "\u{e921}",
+                    WindowControlArea::Max if maximized => "\u{e923}",
+                    WindowControlArea::Max => "\u{e922}",
+                    _ => "\u{e8bb}",
+                };
+                let em = theme::scaled_px(10.);
+                d.child(div().debug_selector(move || format!("{id}-glyph"))
+                    .font_family("Segoe MDL2 Assets").text_size(em).line_height(em).child(glyph))
+            })
+            .when(!windows_style, |d| d.child(
                 svg()
                     .path(icon.path())
                     .size(theme::icon())
@@ -155,13 +181,16 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
                     } else {
                         theme::text_muted()
                     }),
-            )
+            ))
     };
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(gap)
+        // Move the row's trailing inset before the group. All three hit targets
+        // then have the same width, with Close ending at the window edge.
+        .when(windows_style, |d| d.ml(theme::s_8()).mr(-theme::s_8()))
         .child(button(
             "win-min",
             Icon::WinMin,

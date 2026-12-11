@@ -510,6 +510,34 @@ struct WindowCreateContext {
 }
 
 impl WindowsWindow {
+    /// Bounds of DWM's buttons in client (swap-chain) pixels. DWM reports coordinates
+    /// relative to the outer window, including the invisible resize frame when maximized.
+    fn caption_button_rect(&self) -> Option<RECT> {
+        if !self.0.embedded_caption() {
+            return None;
+        }
+        let hwnd = self.0.hwnd;
+        let (mut buttons, mut outer, mut client) = (RECT::default(), RECT::default(), RECT::default());
+        let mut origin = POINT::default();
+        // SAFETY: this window owns the HWND and all outputs live through the synchronous calls.
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return None;
+            }
+            DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, (&raw mut buttons).cast(), size_of::<RECT>() as u32).ok()?;
+            GetWindowRect(hwnd, &mut outer).ok()?;
+            GetClientRect(hwnd, &mut client).ok()?;
+            ClientToScreen(hwnd, &mut origin).ok().ok()?;
+        }
+        let dx = outer.left - origin.x;
+        let dy = outer.top - origin.y;
+        let rect = RECT {
+            left: (buttons.left + dx).max(0), top: (buttons.top + dy).max(0),
+            right: (buttons.right + dx).min(client.right), bottom: (buttons.bottom + dy).min(client.bottom),
+        };
+        (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
+    }
+
     /// Arke: shows the window as it was opened to be shown, if it waits for that (see
     /// `pending_show`); once.
     fn show_pending(&self) {
@@ -840,31 +868,8 @@ impl PlatformWindow for WindowsWindow {
         if !self.0.embedded_caption() {
             return Pixels::ZERO;
         }
-        let mut buttons = RECT::default();
-        let mut outer = RECT::default();
-        let mut client = RECT::default();
-        let mut origin = POINT::default();
-        let hwnd = self.0.hwnd;
-        // SAFETY: the live HWND belongs to this window and the output buffers are local.
-        let measured = unsafe {
-            IsWindowVisible(hwnd).as_bool()
-                && !IsIconic(hwnd).as_bool()
-                && DwmGetWindowAttribute(
-                    hwnd,
-                    DWMWA_CAPTION_BUTTON_BOUNDS,
-                    (&raw mut buttons).cast(),
-                    size_of::<RECT>() as u32,
-                )
-                .is_ok()
-                && buttons.left >= 0
-                && buttons.right > buttons.left
-                && GetWindowRect(hwnd, &mut outer).is_ok()
-                && GetClientRect(hwnd, &mut client).is_ok()
-                && ClientToScreen(hwnd, &mut origin).as_bool()
-        };
-        let width = origin.x + client.right - outer.left - buttons.left;
-        if measured && width > 0 && width <= client.right {
-            px(width as f32 / self.0.state.scale_factor.get())
+        if let Some(rect) = self.caption_button_rect() {
+            (self.content_size().width - px(rect.left as f32 / self.0.state.scale_factor.get())).max(Pixels::ZERO)
         } else {
             // Before the window is visible DWM has no button rectangle to report.
             px(138.)
@@ -885,11 +890,9 @@ impl PlatformWindow for WindowsWindow {
                 {
                     return;
                 }
-                configure_dwm_dark_mode(
-                    this.hwnd,
-                    this.state.appearance.get(),
-                    this.needs_win10_top_border(),
-                );
+                if !native && this.needs_win10_top_border() {
+                    configure_dwm_dark_mode(this.hwnd, this.state.appearance.get(), true);
+                }
                 // The client area can keep exactly the same size, so a resize isn't
                 // required to schedule a new frame for the app's buttons.
                 this.state.force_render_pending.set(true);
@@ -1379,6 +1382,7 @@ impl PlatformWindow for WindowsWindow {
     fn draw(&self, scene: &Scene) {
         // zed#63821: the renderer keeps the Windows 10 top border row clear.
         let top_border_height = self.top_border_height();
+        let caption = self.caption_button_rect();
         self.state
             .renderer
             .borrow_mut()
@@ -1386,6 +1390,7 @@ impl PlatformWindow for WindowsWindow {
                 scene,
                 self.state.background_appearance.get(),
                 top_border_height,
+                caption,
             )
             .log_err();
         // Arke: a window that presented gets one more tick, which serves anything GPUI deferred
@@ -1395,10 +1400,11 @@ impl PlatformWindow for WindowsWindow {
 
     #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+        let caption = self.caption_button_rect();
         self.state
             .renderer
             .borrow_mut()
-            .render_to_image(scene, self.state.background_appearance.get())
+            .render_to_image(scene, self.state.background_appearance.get(), caption)
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

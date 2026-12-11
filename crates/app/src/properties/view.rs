@@ -17,7 +17,7 @@ use super::{
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::drive_badges::{DriveBadge, DriveIconLocation, with_drive_badges};
-use crate::explorer::{caption_buttons, kind_icon};
+use crate::explorer::{caption_group, kind_icon};
 use crate::theme::{self, UiFont as _};
 
 /// From this width on the cards sit in two columns, below it in one.
@@ -310,7 +310,7 @@ impl Properties {
         ))
     }
 
-    pub(super) fn title_bar(&self, window: &Window, _cx: &App) -> AnyElement {
+    pub(super) fn title_bar(&self, window: &Window, cx: &App) -> AnyElement {
         let title = window_title(&self.targets);
         div()
             .flex_none()
@@ -343,7 +343,7 @@ impl Properties {
                             .child(title),
                     ),
             )
-            .child(div().pr(theme::s_8()).child(caption_buttons(window)))
+            .child(div().px(theme::s_8()).child(caption_group(window, cx, px(EST_TITLE))))
             .into_any_element()
     }
 

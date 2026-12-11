@@ -30,7 +30,7 @@ pub(crate) fn follow_native_caption(store: &gpui::Entity<settings::SettingsStore
             if handle.downcast::<workspace::Workspace>().is_some()
                 || handle.downcast::<crate::properties::Properties>().is_some()
             {
-                let _ = handle.update(cx, |_, window, _| window.set_native_caption(wanted));
+                let _ = handle.update(cx, |_, window, _| window.refresh());
             }
         }
     })

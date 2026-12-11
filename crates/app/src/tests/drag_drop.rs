@@ -8,6 +8,31 @@ use crate::explorer::drop_policy::{Allowed, Choice, Offers, Role, Target, Transf
 const ROW: Target = Target::Folder(Role::ListRow);
 
 #[gpui::test]
+fn dropping_a_single_folder_on_the_right_edge_opens_it_in_a_second_pane(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\split", vec![dir("child"), file("stay.txt", 1)]);
+    fs.insert_dir(r"C:\split\child", vec![]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\split");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "left folder", loaded(r"C:\split"));
+    let (bounds, height) = left.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let start = point(bounds.left() + px(60.), bounds.top() + height * 0.5);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(start + point(px(30.), px(4.)), Some(MouseButton::Left), Modifiers::none());
+    cx.run_until_parked();
+    let edge = cx.debug_bounds("folder-split-zone").expect("single folder shows the split target").center();
+    cx.simulate_mouse_move(edge, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let right = ws.update(cx, |ws, _| ws.active_view().clone());
+    assert_ne!(left.entity_id(), right.entity_id());
+    wait_until(cx, &right, "right folder", loaded(r"C:\split\child"));
+    wait_until(cx, &left, "original folder", loaded(r"C:\split"));
+    assert!(cx.debug_bounds("folder-split-zone").is_none());
+}
+
+#[gpui::test]
 fn dragging_files_out_of_the_window_hands_them_to_windows(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
     let fs = FakeFs::new();

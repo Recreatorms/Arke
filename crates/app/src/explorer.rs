@@ -86,12 +86,12 @@ mod viewopts;
 
 pub(crate) use dnd::{
     Added, DragPreview, DraggedFiles, DraggingOutside, DropPlace, Edges, FileDrag, Look,
-    PendingDragOut, PendingDrop, RecycledDrag, RightDrag, ScrollAxis, ShelfDrag, TakesDrops,
+    ListDragStart, PendingDragOut, PendingDrop, RecycledDrag, RightDrag, ScrollAxis, ShelfDrag, TakesDrops,
     clear_drop_hover, decide_other, edge_scroller, end_list_drag, favorite_leaves_at, hovered_at,
     list_drag_ended, new_drop_folder, report_nothing, stop_drag, told_highlight,
 };
 #[cfg(test)]
-pub(crate) use dnd::{ListDragStart, decide_for_test, drop_for_test, drop_hover_for_test};
+pub(crate) use dnd::{decide_for_test, drop_for_test, drop_hover_for_test};
 pub(crate) use icons::IconSize;
 pub(crate) use layout::{SharedPreview, preview_width, shared_preview};
 pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
@@ -122,7 +122,7 @@ pub(crate) use ops::{
 };
 #[cfg(test)]
 pub(crate) use ops::{changes_share_list, typing_problem};
-pub(crate) use view::buttons::{caption_buttons, ghost_button, ghost_button_signal};
+pub(crate) use view::buttons::{caption_buttons, caption_group, ghost_button, ghost_button_signal};
 #[cfg(test)]
 pub(crate) use view::cells::{date_cell, location_box};
 pub(crate) use view::cells::{entry_visual, kind_icon};
@@ -1012,7 +1012,7 @@ pub(crate) struct Explorer {
     /// This tab's archive jobs and its place in the archive queue (`menu/archive.rs` keeps them).
     archive_cache: crate::archive_browser::Cache,
     #[cfg(windows)]
-    admin_listings: crate::platform::admin_listing::Cache,
+    admin_listings: crate::platform::admin_listing::Sessions,
     pub(crate) archives: menu::Archives,
     /// What file operations wait to see in the listing (`ops.rs` keeps it).
     awaited: ops::Awaited,
@@ -1389,7 +1389,7 @@ impl Explorer {
             context_menu: menu::Menus::default(),
             archive_cache: crate::archive_browser::Cache::default(),
             #[cfg(windows)]
-            admin_listings: crate::platform::admin_listing::Cache::default(),
+            admin_listings: crate::platform::admin_listing::Sessions::global(cx),
             archives: menu::Archives::new(),
             awaited: ops::Awaited::new(),
             vanished_selection: None,

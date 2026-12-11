@@ -1,22 +1,23 @@
-//! The elevated helper lists one local directory and returns its entries to the existing pane.
-use std::collections::VecDeque;
-use std::io::{self, Write};
+//! An approved read-only session for a local folder and its descendants.
+mod scope;
+
+use std::io::{self, Read, Write};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use arke_core::{Entry, EntryKind, Fs};
+use arke_core::{Entry, EntryKind};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_CANCELLED, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
-    ERROR_PIPE_NOT_CONNECTED, HANDLE, WAIT_OBJECT_0,
+    ERROR_CANCELLED, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, HANDLE,
+    WAIT_OBJECT_0,
 };
 use windows::Win32::Storage::FileSystem::{
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_INBOUND, ReadFile,
-    SECURITY_IDENTIFICATION,
+    FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, WriteFile,
 };
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
@@ -30,11 +31,12 @@ use windows::Win32::UI::Shell::{
     SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-use windows::core::{Owned, PCWSTR};
+use windows::core::PCWSTR;
 
 pub(crate) const ARG: &str = "--admin-folder-list";
 const MAX_ROWS: usize = 250_000;
 const MAX_PAYLOAD: usize = 64 << 20;
+const MAX_PATH_BYTES: usize = 64 * 1024 - 4;
 static NEXT_PIPE: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Serialize, Deserialize)]
@@ -60,22 +62,33 @@ fn pipe_name(owner: u32, request: u32) -> String {
     format!(r"\\.\pipe\Arke.FolderList.{owner}.{request}")
 }
 
-const MAX_CACHED_FOLDERS: usize = 16;
-
-type CachedFolders = VecDeque<(PathBuf, Arc<Vec<Entry>>)>;
-
 #[derive(Clone, Default)]
-pub(crate) struct Cache(Arc<parking_lot::Mutex<CachedFolders>>);
+pub(crate) struct Sessions(Arc<SessionList>);
 
-impl Cache {
+#[derive(Default)]
+struct SessionList {
+    active: parking_lot::Mutex<Vec<Arc<Session>>>,
+    approval: parking_lot::Mutex<()>,
+}
+
+impl gpui::Global for Sessions {}
+
+impl Sessions {
+    pub(crate) fn global(cx: &mut gpui::App) -> Self {
+        cx.default_global::<Self>().clone()
+    }
+
     pub(crate) fn get(&self, path: &Path) -> Option<arke_core::service::VirtualListing> {
-        let mut cache = self.0.lock();
-        let index = cache.iter().position(|(key, _)| key == path)?;
-        let cached = cache.remove(index)?;
-        let entries = Arc::clone(&cached.1);
-        cache.push_back(cached);
-        drop(cache);
-        Some(Box::new(move |_| Ok(iter(entries))))
+        let session = self
+            .0
+            .active
+            .lock()
+            .iter()
+            .filter(|s| s.live.load(Ordering::Acquire) && path.starts_with(&s.root))
+            .max_by_key(|s| s.root.components().count())
+            .cloned()?;
+        let relative = path.strip_prefix(&session.root).ok()?.to_path_buf();
+        Some(Box::new(move |cancel| session.list(&relative, cancel)))
     }
 
     pub(crate) fn request(
@@ -83,58 +96,92 @@ impl Cache {
         path: &Path,
         cancel: &AtomicBool,
     ) -> io::Result<arke_core::fs::DirIter> {
-        let entries = Arc::new(read(path, cancel)?);
-        if cancel.load(Ordering::Relaxed) {
-            return Err(io::ErrorKind::Interrupted.into());
+        let _approval = self.0.approval.lock();
+        check_cancel(cancel)?;
+        // Another tab can have obtained permission while this request was waiting to start.
+        if let Some(list) = self.get(path) {
+            match list(cancel) {
+                Ok(entries) => return Ok(entries),
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => (),
+                Err(error) => return Err(error),
+            }
         }
-        let mut cache = self.0.lock();
-        cache.retain(|(key, _)| key != path);
-        let mut rows: usize = cache.iter().map(|(_, rows)| rows.len()).sum();
-        while cache.len() >= MAX_CACHED_FOLDERS || rows + entries.len() > MAX_ROWS {
-            let Some((_, removed)) = cache.pop_front() else {
-                break;
-            };
-            rows -= removed.len();
-        }
-        cache.push_back((path.to_owned(), Arc::clone(&entries)));
-        drop(cache);
-        Ok(iter(entries))
+        check_cancel(cancel)?;
+        let session = Arc::new(Session {
+            root: path.to_owned(),
+            connection: parking_lot::Mutex::new(Some(connect(path, cancel)?)),
+            live: AtomicBool::new(true),
+        });
+        let entries = session.list(Path::new(""), cancel)?;
+        let mut active = self.0.active.lock();
+        active.retain(|s| s.live.load(Ordering::Acquire));
+        active.push(session);
+        Ok(entries)
     }
 }
 
-fn iter(entries: Arc<Vec<Entry>>) -> arke_core::fs::DirIter {
-    Box::new((0..entries.len()).map(move |index| Ok(entries[index].clone())))
+struct Session {
+    root: PathBuf,
+    connection: parking_lot::Mutex<Option<Connection>>,
+    live: AtomicBool,
 }
 
-fn read(path: &Path, cancel: &AtomicBool) -> io::Result<Vec<Entry>> {
+impl Session {
+    fn list(&self, path: &Path, cancel: &AtomicBool) -> io::Result<arke_core::fs::DirIter> {
+        let mut connection = self.connection.lock();
+        check_cancel(cancel)?;
+        let result = connection
+            .as_ref()
+            .ok_or(io::ErrorKind::PermissionDenied)?
+            .list(path);
+        let listing = match result {
+            Ok(listing) => listing,
+            Err(error) => {
+                self.live.store(false, Ordering::Release);
+                connection.take();
+                log::warn!("administrator folder session ended: {error}");
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        };
+        drop(connection);
+        check_cancel(cancel)?;
+        let rows = listing.map_err(io::Error::from_raw_os_error)?;
+        Ok(Box::new(rows.into_iter().map(|row| {
+            let kind = if row.link {
+                EntryKind::Link { is_dir: row.dir }
+            } else if row.dir {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            };
+            let mut entry = Entry::new(row.name, kind, row.size, row.modified, row.attributes);
+            entry.created = row.created;
+            Ok(entry)
+        })))
+    }
+}
+
+fn check_cancel(cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        Err(io::ErrorKind::Interrupted.into())
+    } else {
+        Ok(())
+    }
+}
+
+struct Connection {
+    pipe: OwnedHandle,
+    helper: OwnedHandle,
+}
+
+fn connect(path: &Path, cancel: &AtomicBool) -> io::Result<Connection> {
     if !local_directory(path) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    if cancel.load(Ordering::Relaxed) {
-        return Err(io::ErrorKind::Interrupted.into());
-    }
+    check_cancel(cancel)?;
     let owner = std::process::id();
     let request = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
-    let name = super::wide(pipe_name(owner, request));
-    // SAFETY: the name is live and terminated. First-instance and local-only flags
-    // prevent attaching to a pipe already created by another process or a remote client.
-    let pipe = unsafe {
-        CreateNamedPipeW(
-            PCWSTR(name.as_ptr()),
-            PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
-            PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            1,
-            0,
-            64 * 1024,
-            0,
-            None,
-        )
-    };
-    if pipe.is_invalid() {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: Win32 returned a new owned handle.
-    let pipe = unsafe { Owned::new(pipe) };
+    let pipe = server_pipe(owner, request)?;
     let args = [
         PathBuf::from(ARG),
         PathBuf::from(owner.to_string()),
@@ -167,41 +214,45 @@ fn read(path: &Path, cancel: &AtomicBool) -> io::Result<Vec<Entry>> {
         }
         return Err(io::Error::other(error));
     }
-    // SAFETY: SEE_MASK_NOCLOSEPROCESS transfers the handle to this caller.
-    let helper = unsafe { Owned::new(launch.hProcess) };
-    if helper.is_invalid() {
+    if launch.hProcess.is_invalid() {
         return Err(io::Error::other("Missing admin helper process handle"));
     }
-    let data = receive(*pipe, *helper, cancel)?;
-    let result: Result<Vec<Row>, String> = serde_json::from_slice(&data)?;
-    let rows = result.map_err(io::Error::other)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let kind = if row.link {
-                EntryKind::Link { is_dir: row.dir }
-            } else if row.dir {
-                EntryKind::Dir
-            } else {
-                EntryKind::File
-            };
-            let mut entry = Entry::new(row.name, kind, row.size, row.modified, row.attributes);
-            entry.created = row.created;
-            entry
-        })
-        .collect())
+    // SAFETY: SEE_MASK_NOCLOSEPROCESS transfers the handle to this caller.
+    let helper = unsafe { OwnedHandle::from_raw_handle(launch.hProcess.0) };
+    let connection = Connection { pipe, helper };
+    connection.authenticate(cancel)?;
+    Ok(connection)
 }
 
-fn receive(pipe: HANDLE, helper: HANDLE, cancel: &AtomicBool) -> io::Result<Vec<u8>> {
-    // SAFETY: both handles remain owned by the caller for the duration.
-    let child = unsafe { GetProcessId(helper) };
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let wait = || {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        // SAFETY: the live helper handle is queried without blocking.
-        if Instant::now() >= deadline || unsafe { WaitForSingleObject(helper, 0) } == WAIT_OBJECT_0
+fn server_pipe(owner: u32, request: u32) -> io::Result<OwnedHandle> {
+    let name = super::wide(pipe_name(owner, request));
+    // SAFETY: the name is live and terminated. First-instance and local-only flags
+    // prevent attaching to a pipe already created by another process or a remote client.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            PCWSTR(name.as_ptr()),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            64 * 1024,
+            64 * 1024,
+            0,
+            None,
+        )
+    };
+    if pipe.is_invalid() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: Win32 returned a new owned handle.
+    Ok(unsafe { OwnedHandle::from_raw_handle(pipe.0) })
+}
+
+impl Connection {
+    fn wait(&self, deadline: Instant) -> io::Result<()> {
+        // SAFETY: the process handle is owned for the duration of this call.
+        if Instant::now() >= deadline
+            || unsafe { WaitForSingleObject(HANDLE(self.helper.as_raw_handle()), 0) }
+                == WAIT_OBJECT_0
         {
             return Err(io::Error::other(
                 "Administrator listing stopped before responding",
@@ -209,72 +260,79 @@ fn receive(pipe: HANDLE, helper: HANDLE, cancel: &AtomicBool) -> io::Result<Vec<
         }
         std::thread::sleep(Duration::from_millis(10));
         Ok(())
-    };
-    loop {
-        // SAFETY: this is a synchronous nonblocking pipe and needs no overlapped structure.
-        match unsafe { ConnectNamedPipe(pipe, None) } {
-            Ok(()) => break,
-            Err(e) if e.code() == ERROR_PIPE_CONNECTED.to_hresult() => break,
-            Err(e) if e.code() == ERROR_PIPE_LISTENING.to_hresult() => wait()?,
-            Err(e) => return Err(io::Error::other(e)),
-        }
     }
-    let mut peer = 0;
-    // SAFETY: the connected pipe and output variable are valid.
-    unsafe { GetNamedPipeClientProcessId(pipe, &raw mut peer) }.map_err(io::Error::other)?;
-    if child == 0 || peer != child {
-        return Err(io::ErrorKind::PermissionDenied.into());
+
+    fn authenticate(&self, cancel: &AtomicBool) -> io::Result<()> {
+        let pipe = HANDLE(self.pipe.as_raw_handle());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            check_cancel(cancel)?;
+            // SAFETY: this is a synchronous nonblocking pipe.
+            match unsafe { ConnectNamedPipe(pipe, None) } {
+                Ok(()) => break,
+                Err(e) if e.code() == ERROR_PIPE_CONNECTED.to_hresult() => break,
+                Err(e) if e.code() == ERROR_PIPE_LISTENING.to_hresult() => self.wait(deadline)?,
+                Err(e) => return Err(io::Error::other(e)),
+            }
+        }
+        let mut peer = 0;
+        // SAFETY: the connected pipe and output variable are live.
+        unsafe { GetNamedPipeClientProcessId(pipe, &raw mut peer) }.map_err(io::Error::other)?;
+        // SAFETY: the process handle belongs to the helper ShellExecuteExW launched.
+        let child = unsafe { GetProcessId(HANDLE(self.helper.as_raw_handle())) };
+        if peer == 0 || peer != child {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
     }
-    let mut data = Vec::new();
-    let mut block = vec![0u8; 65536];
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(io::ErrorKind::Interrupted.into());
+
+    fn list(&self, path: &Path) -> io::Result<Result<Vec<Row>, i32>> {
+        let mut frame = vec![0; 4];
+        frame.extend(path.as_os_str().encode_wide().flat_map(u16::to_le_bytes));
+        let len = frame.len() - 4;
+        if len > MAX_PATH_BYTES {
+            return Err(io::ErrorKind::InvalidInput.into());
         }
-        let mut count = 0;
-        // SAFETY: the buffer lives for this synchronous read.
-        match unsafe { ReadFile(pipe, Some(&mut block), Some(&raw mut count), None) } {
-            Ok(()) if count > 0 => data.extend_from_slice(&block[..count as usize]),
-            Ok(()) => wait()?,
-            Err(e)
-                if [ERROR_NO_DATA, ERROR_PIPE_LISTENING]
-                    .iter()
-                    .any(|c| e.code() == c.to_hresult()) =>
-            {
-                wait()?;
+        frame[..4].copy_from_slice(&(len as u32).to_le_bytes());
+        let pipe = HANDLE(self.pipe.as_raw_handle());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut rest = frame.as_slice();
+        while !rest.is_empty() {
+            let mut count = 0;
+            // SAFETY: the input lives through this synchronous write.
+            unsafe { WriteFile(pipe, Some(rest), Some(&raw mut count), None) }
+                .map_err(io::Error::other)?;
+            if count == 0 {
+                self.wait(deadline)?;
             }
-            Err(e)
-                if [ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED]
-                    .iter()
-                    .any(|c| e.code() == c.to_hresult()) =>
-            {
-                break;
-            }
-            Err(e) => return Err(io::Error::other(e)),
+            rest = &rest[count as usize..];
         }
-        if data.len() > MAX_PAYLOAD {
-            return Err(io::Error::other(
-                "Administrator listing exceeds the size limit",
-            ));
+        // Finish the exchange even if navigation has moved on, so the next request reads its own reply.
+        let mut size = [0; 4];
+        self.read_exact(&mut size, deadline)?;
+        let len = u32::from_le_bytes(size) as usize;
+        if len > MAX_PAYLOAD {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        if let Some(size) = data
-            .get(..4)
-            .and_then(|b| b.try_into().ok())
-            .map(u32::from_le_bytes)
-        {
-            if size as usize > MAX_PAYLOAD - 4 {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            if data.len() >= size as usize + 4 {
-                data.drain(..4);
-                if data.len() != size as usize {
-                    return Err(io::ErrorKind::InvalidData.into());
-                }
-                return Ok(data);
-            }
-        }
+        let mut bytes = vec![0; len];
+        self.read_exact(&mut bytes, deadline)?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
-    Err(io::ErrorKind::UnexpectedEof.into())
+
+    fn read_exact(&self, mut rest: &mut [u8], deadline: Instant) -> io::Result<()> {
+        let pipe = HANDLE(self.pipe.as_raw_handle());
+        while !rest.is_empty() {
+            let mut count = 0;
+            // SAFETY: the output lives through this synchronous read.
+            match unsafe { ReadFile(pipe, Some(rest), Some(&raw mut count), None) } {
+                Ok(()) if count > 0 => rest = &mut rest[count as usize..],
+                Ok(()) => self.wait(deadline)?,
+                Err(e) if e.code() == ERROR_NO_DATA.to_hresult() => self.wait(deadline)?,
+                Err(e) => return Err(io::Error::other(e)),
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn serve(owner: u32, request: u32, path: &Path) -> io::Result<()> {
@@ -284,6 +342,7 @@ pub(crate) fn serve(owner: u32, request: u32, path: &Path) -> io::Result<()> {
     // Identification lets the server distinguish the caller, but does not let the
     // unelevated server impersonate the privileged helper.
     let mut pipe = std::fs::OpenOptions::new()
+        .read(true)
         .write(true)
         .security_qos_flags(SECURITY_IDENTIFICATION.0)
         .open(pipe_name(owner, request))?;
@@ -294,38 +353,154 @@ pub(crate) fn serve(owner: u32, request: u32, path: &Path) -> io::Result<()> {
     if owner == 0 || server != owner {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let result = rows(path).map_err(|error| error.to_string());
-    let bytes = serde_json::to_vec(&result)?;
-    if bytes.len() > MAX_PAYLOAD - 4 {
-        return Err(io::ErrorKind::InvalidData.into());
+    let root = scope::Root::open(path);
+    loop {
+        let mut size = [0; 4];
+        if let Err(error) = pipe.read_exact(&mut size) {
+            return if matches!(
+                error.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::UnexpectedEof
+            ) {
+                Ok(())
+            } else {
+                Err(error)
+            };
+        }
+        let len = u32::from_le_bytes(size) as usize;
+        if len > MAX_PATH_BYTES || len % 2 != 0 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = vec![0; len];
+        pipe.read_exact(&mut bytes)?;
+        let wide: Vec<_> = bytes
+            .chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .collect();
+        let relative = std::ffi::OsString::from_wide(&wide);
+        let result = root.as_ref().map_err(error_code).and_then(|root| {
+            root.list(Path::new(&relative))
+                .map_err(|error| error_code(&error))
+        });
+        let mut bytes = serde_json::to_vec(&result)?;
+        if bytes.len() > MAX_PAYLOAD {
+            bytes = serde_json::to_vec(&Err::<Vec<Row>, _>(
+                windows::Win32::Foundation::ERROR_FILE_TOO_LARGE.0 as i32,
+            ))?;
+        }
+        pipe.write_all(&(bytes.len() as u32).to_le_bytes())?;
+        pipe.write_all(&bytes)?;
     }
-    pipe.write_all(&(bytes.len() as u32).to_le_bytes())?;
-    pipe.write_all(&bytes)?;
-    // SAFETY: the handle remains open until the caller consumes the last bytes.
-    unsafe { FlushFileBuffers(handle) }.map_err(io::Error::other)
 }
 
-fn rows(path: &Path) -> io::Result<Vec<Row>> {
-    arke_core::RealFs
-        .read_dir(path)?
-        .take(MAX_ROWS + 1)
-        .enumerate()
-        .map(|(index, entry)| {
-            if index == MAX_ROWS {
-                return Err(io::Error::other(
-                    "Administrator directory has too many entries",
-                ));
+fn error_code(error: &io::Error) -> i32 {
+    error
+        .raw_os_error()
+        .unwrap_or(windows::Win32::Foundation::ERROR_GEN_FAILURE.0 as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::{io::AsHandle, process::CommandExt};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    #[test]
+    fn admin_folder_session_reuses_one_helper_for_fresh_lists_and_rejects_escape() {
+        const ROOT: &str = "ARKE_TEST_APPROVED_FOLDER";
+        const PIPE: &str = "ARKE_TEST_APPROVED_FOLDER_PIPE";
+        if let Some(root) = std::env::var_os(ROOT) {
+            let pipe = std::env::var(PIPE).unwrap();
+            let (owner, request) = pipe.split_once('.').unwrap();
+            serve(
+                owner.parse().unwrap(),
+                request.parse().unwrap(),
+                Path::new(&root),
+            )
+            .unwrap();
+            return;
+        }
+        let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("target");
+        let scratch = tempfile::tempdir_in(target).unwrap();
+        let root = scratch.path().join("approved");
+        let sibling = scratch.path().join("outside");
+        let child_path = root.join("вложенная папка").join("inner");
+        std::fs::create_dir_all(&child_path).unwrap();
+        std::fs::create_dir(&sibling).unwrap();
+        std::fs::write(child_path.join("first.txt"), b"data").unwrap();
+        let owner = std::process::id();
+        let request = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
+        let pipe = server_pipe(owner, request).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::windows::admin_listing::tests::admin_folder_session_reuses_one_helper_for_fresh_lists_and_rejects_escape"])
+            .env(ROOT, &root)
+            .env(PIPE, format!("{owner}.{request}"))
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn().unwrap();
+        let cancel = AtomicBool::new(false);
+        let connection = Connection {
+            pipe,
+            helper: child.as_handle().try_clone_to_owned().unwrap(),
+        };
+        connection.authenticate(&cancel).unwrap();
+        for path in [
+            Path::new(r"..\outside"),
+            sibling.as_path(),
+            Path::new(r"вложенная папка\..\..\outside"),
+        ] {
+            assert_eq!(connection.list(path).unwrap().err(), Some(5));
+        }
+        let session = Arc::new(Session {
+            root: root.clone(),
+            connection: parking_lot::Mutex::new(Some(connection)),
+            live: AtomicBool::new(true),
+        });
+        let sessions = Sessions::default();
+        sessions.0.active.lock().push(session);
+        assert!(sessions.get(&sibling).is_none());
+        let names = |path: &Path| {
+            let iter = sessions.get(path).unwrap()(&cancel).unwrap();
+            iter.map(|entry| entry.unwrap().name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&root), ["вложенная папка"]);
+        assert_eq!(names(&child_path), ["first.txt"]);
+        std::fs::write(child_path.join("second.txt"), b"data").unwrap();
+        assert!(names(&child_path).iter().any(|name| name == "second.txt"));
+        assert_eq!(names(&root), ["вложенная папка"]);
+        let link = root.join("junction");
+        std::fs::create_dir(sibling.join("nested")).unwrap();
+        let junction = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:ARKE_TEST_LINK -Target $env:ARKE_TEST_LINK_TARGET | Out-Null"])
+            .env("ARKE_TEST_LINK", &link)
+            .env("ARKE_TEST_LINK_TARGET", &sibling)
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .status().unwrap();
+        assert!(junction.success());
+        for path in [link.clone(), link.join("nested")] {
+            let result = sessions.get(&path).unwrap()(&cancel);
+            assert_eq!(
+                result.err().unwrap().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+        assert!(child.try_wait().unwrap().is_none());
+        drop(sessions);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
             }
-            let entry = entry?;
-            Ok(Row {
-                dir: entry.is_dir_like(),
-                link: matches!(entry.kind, EntryKind::Link { .. }),
-                name: entry.name.to_string(),
-                size: entry.size,
-                modified: entry.modified,
-                created: entry.created,
-                attributes: entry.attributes,
-            })
-        })
-        .collect()
+            if Instant::now() >= deadline {
+                // This is the fixture process owned by the test.
+                let _ = child.kill();
+                panic!("the helper outlived its client connection");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }

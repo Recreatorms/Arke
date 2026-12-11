@@ -1084,7 +1084,7 @@ impl SettingsPanel {
                 d.child(Workspace::window_lead_of(self.workspace.clone()))
             })
             .children(Workspace::header_controls(false, true, self.workspace.clone(), cx)).children(middle)
-            .child(crate::explorer::caption_buttons(window))
+            .child(crate::explorer::caption_buttons(window, cx))
     }
 
     fn nav_divider(&self, width: Pixels, limit: Pixels, cx: &mut Context<Self>) -> AnyElement {

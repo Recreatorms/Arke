@@ -52,7 +52,7 @@ impl Workspace {
     /// bar, whose row has them.
     pub(super) fn page_caption(window: &Window, cx: &App) -> Option<AnyElement> {
         (!Self::tabs_in_title(cx))
-            .then(|| crate::explorer::caption_buttons(window).into_any_element())
+            .then(|| crate::explorer::caption_buttons(window, cx).into_any_element())
     }
 
     /// The start of a page's own title row (tabs on top in a row of their own): the mark and
@@ -191,7 +191,7 @@ impl Workspace {
             .update(cx, |e, cx| e.render_title_ops(window, cx));
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
-        let caption_w = crate::caption::caption_width(window) + theme::s_8() * 2.;
+        let caption_w = crate::caption::caption_width(cx) + theme::s_8() * 2.;
         div()
             .id("title-row")
             .debug_selector(|| "title-row".to_owned())
@@ -232,13 +232,14 @@ impl Workspace {
                     // Back to the sidebar, as at the end of the strip's own row.
                     .child(super::sidebar::tab_layout_button(true))
                     .children(ops)
-                    .child(crate::explorer::caption_buttons(window))
-                    .child(
+                    .child(crate::explorer::caption_buttons(window, cx))
+                    .when(crate::caption::native_caption(cx), |d| d.pr(theme::s_8()))
+                    .when(!crate::caption::native_caption(cx), |d| d.child(
                         drag_area("title-end", cx)
                             .debug_selector(|| "title-end".to_owned())
                             .w(theme::s_8())
                             .h_full(),
-                    ),
+                    )),
             )
             .into_any_element()
     }

@@ -401,14 +401,12 @@ fn open_workspace_window(
     let window_bounds = start.bounds.unwrap_or_else(|| {
         WindowBounds::Windowed(Bounds::centered(None, default_window_size(cx), cx))
     });
-    let native_caption = crate::caption::native_caption(cx);
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(window_bounds),
             titlebar: Some(TitlebarOptions {
                 title: Some("Arke".into()),
                 appears_transparent: true,
-                native_caption_buttons: native_caption,
                 ..Default::default()
             }),
             focus: start.focus,
