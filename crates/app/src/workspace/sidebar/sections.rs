@@ -75,12 +75,14 @@ impl Sidebar {
         let page = match section {
             SidebarSection::Favorites => Some(PageKind::Favorites),
             SidebarSection::ThisPc => Some(PageKind::ThisPc),
+            SidebarSection::Network => Some(PageKind::Network),
             SidebarSection::Wsl => Some(PageKind::Wsl),
             _ => None,
         };
         let selected = match section {
             SidebarSection::Favorites => self.props.favorites_open,
             SidebarSection::ThisPc => self.props.computer_open,
+            SidebarSection::Network => self.props.network_open,
             SidebarSection::Wsl => self.props.wsl_open,
             _ => false,
         };
@@ -207,6 +209,14 @@ impl Sidebar {
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(|st| st.toggle_collapsed(section), cx);
         });
+        if section == SidebarSection::Network
+            && !SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .is_collapsed(section)
+        {
+            crate::home::discover_if_stale(cx);
+        }
         cx.notify();
     }
 }
@@ -382,6 +392,7 @@ impl Workspace {
         match section {
             SidebarSection::Favorites => self.open_favorites(false, window, cx),
             SidebarSection::ThisPc => self.open_browser_page(true, false, false, window, cx),
+            SidebarSection::Network => self.open_network(false, window, cx),
             SidebarSection::Wsl => self.open_wsl(false, window, cx),
             _ => self.toggle_section(section, cx),
         }

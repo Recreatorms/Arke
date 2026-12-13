@@ -727,6 +727,22 @@ impl Sidebar {
                 .collect();
             (shares, remotes)
         };
+        for (server, name) in crate::home::network_computers(cx) {
+            if !crate::place_names::listed_among(places, &server) {
+                self.render_tree(
+                    &server,
+                    name,
+                    None,
+                    Some(Icon::KfDesktop),
+                    0,
+                    None,
+                    current,
+                    false,
+                    out,
+                    cx,
+                );
+            }
+        }
         for (share, label) in shares {
             self.render_tree(
                 &share,
@@ -742,11 +758,18 @@ impl Sidebar {
             );
         }
         for (url, label) in remotes {
+            let icon = if arke_core::remote::RemoteUrl::from_path(&url)
+                .is_some_and(|url| url.scheme == arke_core::remote::Scheme::Sftp)
+            {
+                Icon::Terminal
+            } else {
+                Icon::NetDrive
+            };
             self.render_tree(
                 &url,
                 label,
                 None,
-                Some(Icon::NetDrive),
+                Some(icon),
                 0,
                 None,
                 current,
@@ -866,7 +889,7 @@ fn list_subfolders(
     let mut dirs: Vec<PathBuf> = entries
         .into_iter()
         .filter(|e| e.is_dir_like() && !e.is_hidden())
-        .map(|e| arke_core::remote::canonical(dir.join(&*e.name)))
+        .map(|e| arke_core::remote::child_path(dir, &e.name))
         .take(TREE_MAX_CHILDREN)
         .collect();
     // Same case-insensitive natural order as the file list.
@@ -1009,6 +1032,7 @@ fn map_drive_button(cx: &mut Context<Sidebar>) -> impl IntoElement + use<> {
     .icon_color(theme::text_subtle())
     .into_div()
     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+        cx.stop_propagation();
         cx.emit(SidebarEvent::Action(SidebarAction::MapDrive));
     }))
     .tooltip_below(t!("sidebar.add_location"))
@@ -1121,7 +1145,7 @@ impl Workspace {
             .collect();
         let new: Vec<PathBuf> = new
             .iter()
-            .map(|n| arke_core::remote::canonical(dir.join(&**n)))
+            .map(|n| arke_core::remote::child_path(dir, n))
             .collect();
         self.tree_folders_changed(&gone, &new, cx);
     }

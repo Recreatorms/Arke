@@ -109,7 +109,9 @@ impl Workspace {
         };
         result.extend(match place {
             Some((inset, width)) => vec![
-                lead.flex_none().w(inset).into_any_element(),
+                // The first page frame can still have the folder's absolute search inset.
+                // Let that space give way before it pushes the caption buttons offscreen.
+                lead.flex_shrink(1.).min_w_0().w(inset).into_any_element(),
                 div()
                     .flex_shrink(1.)
                     .w(width)

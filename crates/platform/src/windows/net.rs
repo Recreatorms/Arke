@@ -4,7 +4,13 @@
 //!   The password is used for that one call, then zeroed; never logged or stored. Only
 //!   "Remember" hands it to Windows Credential Manager. No `CONNECT_UPDATE_PROFILE`, which
 //!   would persist the connection in the registry.
-//! - The network is touched only when a network folder is opened or sign-in is requested.
+//! - Discovery asks the Windows shell for the contents of Network when that page is opened.
+
+mod discovery;
+
+pub use discovery::{
+    DeviceDetails, NetworkDevice, discover_devices, open_device, open_device_properties,
+};
 
 use crate::error::NetError;
 use crate::types::WindowRef;

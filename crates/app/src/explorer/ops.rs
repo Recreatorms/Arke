@@ -1243,7 +1243,12 @@ impl Explorer {
         };
         view.iter()
             .filter(|e| self.selection.contains(&e.name))
-            .map(|e| (model.path.join(&*e.name), Arc::clone(&e.name)))
+            .map(|e| {
+                (
+                    arke_core::remote::child_path(&model.path, &e.name),
+                    Arc::clone(&e.name),
+                )
+            })
             .collect()
     }
 
@@ -2222,7 +2227,7 @@ impl Explorer {
             select_if_still: true,
             ..OpFollowUp::default()
         };
-        let path = dir.join(&*renaming.name);
+        let path = arke_core::remote::child_path(&dir, &renaming.name);
         // Confirm extension changes on files (can be disabled in settings). Folders have no
         // extension.
         let is_file = self
@@ -2325,7 +2330,8 @@ impl Explorer {
             .iter()
             .zip(batch_names(&stem, &exts))
             .filter_map(|((name, _), new_name)| {
-                (new_name != arke_core::tree::leaf(name)).then(|| (dir.join(&***name), new_name))
+                (new_name != arke_core::tree::leaf(name))
+                    .then(|| (arke_core::remote::child_path(dir, name), new_name))
             })
             .collect();
         if items.is_empty() {

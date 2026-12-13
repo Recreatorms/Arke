@@ -9,7 +9,6 @@ use gpui::{
 use rust_i18n::t;
 
 use super::cards::button;
-use super::window::window_title;
 use super::{
     CONTEXT, EST_ACTIONS, EST_FOOTER, EST_GAP, EST_LINE, EST_NAME, EST_TITLE, HERO_H, NextControl,
     PrevControl, Properties, is_drive_root, sc,
@@ -32,7 +31,7 @@ impl Focusable for Properties {
     }
 }
 
-fn action(
+pub(super) fn action(
     id: &'static str,
     icon: Icon,
     label: impl std::fmt::Display,
@@ -311,7 +310,7 @@ impl Properties {
     }
 
     pub(super) fn title_bar(&self, window: &Window, cx: &App) -> AnyElement {
-        let title = window_title(&self.targets);
+        let title = self.title();
         div()
             .flex_none()
             .h(px(EST_TITLE))
@@ -379,7 +378,7 @@ impl Properties {
                         div()
                             .flex()
                             .gap(theme::s_8())
-                            .when(self.page == super::PropertyPage::General, |d| {
+                            .when(self.page == super::PropertyPage::General && self.network.as_ref().is_none_or(|d| d.has_native()), |d| {
                                 d.child(button(
                                     "props-native",
                                     t!("props.windows_properties"),
@@ -425,7 +424,7 @@ impl Render for Properties {
         crate::redraw::drawing(cx.entity_id());
         // Screen readers (and the taskbar) name the window by its title: it follows a rename, as
         // the title bar drawn below does.
-        let title = window_title(&self.targets);
+        let title = self.title();
         if title != self.shown_title {
             window.set_window_title(&title);
             self.shown_title = title;
@@ -446,7 +445,11 @@ impl Render for Properties {
             estimate += 48.;
         }
         let general = self.page == super::PropertyPage::General;
-        let body = if self.page == super::PropertyPage::Sharing && arke_core::net::is_wsl(&self.targets[0].0) {
+        let body = if let Some(device) = &self.network {
+            let (body, height) = self.network_body(device, columns, cx);
+            estimate += height;
+            body
+        } else if self.page == super::PropertyPage::Sharing && arke_core::net::is_wsl(&self.targets[0].0) {
             self.wsl_access(cx)
         } else if matches!(self.page,super::PropertyPage::Security|super::PropertyPage::Sharing) {
             self.access_page(window,cx)
@@ -543,7 +546,7 @@ impl Render for Properties {
             .id("properties")
             // The window's keys are here from the start: a screen reader is told it is in the
             // Properties of the item, not just in a window with nothing focused (#795).
-            .a11y_lazy(gpui::Role::Dialog, || window_title(&self.targets))
+            .a11y_lazy(gpui::Role::Dialog, || self.title())
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close))

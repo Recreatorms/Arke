@@ -48,10 +48,16 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::MoveToList(_) => Icon::ViewList,
         A::MoveToTiles(_) => Icon::ViewGrid,
         A::RenamePlace(_) | A::RenameFavorite(_) | A::RenameTab(_) => Icon::Rename,
-        A::OpenTerminal(_) => Icon::Terminal,
+        A::AddSsh(_) | A::OpenTerminal(_) => Icon::Terminal,
         A::OpenInExplorer(_) => Icon::Explorer,
         A::CopyPath(_) => Icon::CopyPath,
-        A::Properties(..) => Icon::Info,
+        A::Properties(..) | A::DeviceProperties(_) => Icon::Info,
+        A::NetworkRefresh => Icon::Refresh,
+        A::NetworkSettings => Icon::Settings,
+        A::CopyDevice(_) => Icon::Copy,
+        A::DeviceWebpage(_) => Icon::Globe,
+        #[cfg(windows)]
+        A::OpenDevice(_) => Icon::Open,
         A::OpenFile(_) => Icon::Open,
         A::RevealFile(_) | A::ShelfReveal(_) | A::HistoryJump { .. } | A::TimelineStep { .. } => {
             Icon::Folder
@@ -130,7 +136,11 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::OpenTerminal(_) => "terminal",
         A::OpenInExplorer(_) => "open_explorer",
         A::CopyPath(_) => "copy_path",
-        A::Properties(..) => "props",
+        A::Properties(..) | A::DeviceProperties(_) => "props",
+        A::NetworkRefresh => "refresh",
+        A::NetworkSettings | A::CopyDevice(_) | A::DeviceWebpage(_) => return None,
+        #[cfg(windows)]
+        A::OpenDevice(_) => "open",
         A::OpenFile(_) => "open",
         A::RevealFile(_) => "file_location",
         A::TogglePinTab(_) => "pin_tab",
@@ -150,8 +160,14 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::WindowRestore => "win_restore",
         A::WindowClose => "win_close",
         A::OpenSettings => "settings",
-        A::ComputerManage | A::ComputerProperties | A::ComputerNewTab | A::ComputerNewWindow
-        | A::ComputerMap | A::ComputerDisconnect | A::MapDrive
+        A::ComputerManage
+        | A::ComputerProperties
+        | A::ComputerNewTab
+        | A::ComputerNewWindow
+        | A::ComputerMap
+        | A::ComputerDisconnect
+        | A::MapDrive
+        | A::AddSsh(_)
         | A::ToggleSection(_)
         | A::ToggleTreeFolder { .. }
         | A::RemoveRecent(_)
@@ -220,7 +236,13 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::ForgetShare(_)
         | A::ForgetRemote(_)
         | A::RequireSecure(_)
-        | A::MapDrive => 2,
+        | A::AddSsh(_)
+        | A::MapDrive
+        | A::CopyDevice(_) => 2,
+        A::DeviceProperties(_) | A::NetworkSettings => 3,
+        A::NetworkRefresh | A::DeviceWebpage(_) => 1,
+        #[cfg(windows)]
+        A::OpenDevice(_) => 1,
         A::OpenTerminal(_) | A::OpenInExplorer(_) | A::CopyPath(_) | A::Properties(..) => 3,
         A::TogglePinTab(_) | A::RenameTab(_) | A::DuplicateTab(_) => 4,
         A::CloseTab(_)
@@ -258,6 +280,36 @@ fn is_system_drive(path: &Path) -> bool {
             .trim_end_matches('\\')
             .eq_ignore_ascii_case(d.trim_end_matches('\\'))
     })
+}
+
+/// A device without a filesystem path has its own actions, distinct from the page background.
+pub(in crate::workspace) fn network_menu(id: Option<&str>, cx: &App) -> Vec<SidebarRow> {
+    use SidebarAction as A;
+    let Some(id) = id else {
+        return vec![
+            row(t!("menu.refresh"), A::NetworkRefresh),
+            row(t!("sidebar.add_location"), A::MapDrive),
+            row(t!("net.add_ssh"), A::AddSsh(None)),
+            row(t!("net.discovery_settings"), A::NetworkSettings),
+        ];
+    };
+    let Some(device) = crate::home::network::device(id, cx) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    #[cfg(windows)]
+    if device.native.is_some() {
+        items.push(row(t!("net.open_device"), A::OpenDevice(id.to_owned())));
+    }
+    if device.webpage().is_some() {
+        items.push(row(t!("net.open_webpage"), A::DeviceWebpage(id.to_owned())));
+    }
+    items.push(row(t!("net.copy_details"), A::CopyDevice(id.to_owned())));
+    items.push(row(
+        t!("menu.properties"),
+        A::DeviceProperties(id.to_owned()),
+    ));
+    items
 }
 
 /// The menu of a recent file on Home. "Open file location" goes to it in Arke, as the same row
@@ -454,9 +506,26 @@ impl Workspace {
         }
 
         // What the file list's menu has for a folder. An SFTP or WebDAV location is no folder
-        // Windows can open; a bare `\\server` only lists its shares (no Terminal or Properties).
+        // Windows can open; a bare `\\server` only lists its shares (no local terminal).
         let remote = arke_core::remote::is_remote(path);
         let server = arke_core::net::bare_server(path).is_some();
+        if let Some(host) = arke_core::net::share_server(path) {
+            items.push(row(
+                t!("net.add_ssh"),
+                SidebarAction::AddSsh(Some(host.to_owned())),
+            ));
+        }
+        #[cfg(windows)]
+        if remote
+            && settings.remote_places.iter().any(|p| p.url == path)
+            && arke_core::remote::RemoteUrl::from_path(path)
+                .is_some_and(|url| url.scheme == arke_core::remote::Scheme::Sftp)
+        {
+            items.push(row(
+                t!("net.ssh_terminal"),
+                SidebarAction::OpenTerminal(place.clone()),
+            ));
+        }
         if !remote && !server {
             items.push(row(
                 t!("menu.open_terminal"),
@@ -473,7 +542,9 @@ impl Workspace {
             t!("menu.copy_path"),
             SidebarAction::CopyPath(place.clone()),
         ));
-        if !remote && !server {
+        // Saved servers have device properties. Their subfolders use the same
+        // folder properties as the file list, even when they aren't saved places.
+        if !server || arke_core::net::share_server(path).is_some() {
             items.push(row(
                 t!("menu.properties"),
                 SidebarAction::Properties(place, true),
@@ -939,11 +1010,15 @@ impl Workspace {
             }
             // Show Ctrl+W on the command selected for this tab.
             A::CloseTab(ix)
-                if *ix == self.active && (Self::close_both_panes(cx) || !self.tabs.get(*ix).is_some_and(Tab::is_split)) =>
+                if *ix == self.active
+                    && (Self::close_both_panes(cx)
+                        || !self.tabs.get(*ix).is_some_and(Tab::is_split)) =>
             {
                 key("close_tab")
             }
-            A::CloseSide(ix) if *ix == self.active && !Self::close_both_panes(cx) => key("close_tab"),
+            A::CloseSide(ix) if *ix == self.active && !Self::close_both_panes(cx) => {
+                key("close_tab")
+            }
             A::ReopenClosedTab => key("reopen_closed_tab"),
             A::OpenSettings => key("open_settings"),
             A::OpenCommandPalette => key("command_palette"),

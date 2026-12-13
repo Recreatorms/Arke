@@ -55,13 +55,14 @@ mod facts;
 mod hash;
 mod read;
 mod view;
+mod network;
 mod window;
 
 use count::{Fast, coalesce, count_space, service_profiles, table_reader};
 use read::read_items;
 
 pub(crate) use read::on_disk_of;
-pub(crate) use window::open;
+pub(crate) use window::{open, open_network};
 #[cfg(test)]
 pub(crate) use window::{Saved, place_window, start_bounds};
 
@@ -213,6 +214,7 @@ pub(crate) struct Properties {
     focus: FocusHandle,
     /// The items asked about, with whether each is a folder.
     targets: Vec<(PathBuf, bool)>,
+    network: Option<crate::home::network::Device>,
     loaded: Option<Loaded>,
     page: PropertyPage,
     page_focus: FocusHandle,
@@ -317,6 +319,17 @@ impl Properties {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let this = Self::base(services, targets, window, cx);
+        this.start_loading();
+        this
+    }
+
+    fn base(
+        services: Services,
+        targets: Vec<(PathBuf, bool)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Light or dark, the accent and the material, as the main window has them.
         crate::workspace::apply_theme(window, cx);
         let (tx, rx) = flume::unbounded::<Msg>();
@@ -384,6 +397,7 @@ impl Properties {
                 .clone(),
             focus,
             targets,
+            network: None,
             loaded: None,
             page: PropertyPage::General,
             page_focus: cx.focus_handle(),
@@ -450,7 +464,6 @@ impl Properties {
             }
         })
         .detach();
-        this.start_loading();
         this
     }
 

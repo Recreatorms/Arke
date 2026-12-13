@@ -27,6 +27,11 @@ use windows::core::{IUnknown, Owned, Param, w};
 pub struct ItemId(Vec<u8>);
 
 impl ItemId {
+    /// Absolute ID list including its terminator, for passing the original item back to the shell.
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     /// The ID of a shell item.
     pub fn of(item: impl Param<IUnknown>) -> Option<Self> {
         // SAFETY: a live shell object; the list returned is ours and freed by `take`.

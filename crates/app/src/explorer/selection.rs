@@ -671,7 +671,10 @@ impl Explorer {
             let model = self.model.as_ref()?;
             let view = self.view()?;
             let entry = view.get(ix)?;
-            Some((model.path.join(&*entry.name), entry.is_dir_like()))
+            Some((
+                arke_core::remote::child_path(&model.path, &entry.name),
+                entry.is_dir_like(),
+            ))
         }
     }
 

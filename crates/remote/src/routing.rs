@@ -43,6 +43,16 @@ impl Fs for RoutingFs {
         }
     }
 
+    fn read_dir_for_usage(&self, path: &Path) -> io::Result<DirIter> {
+        match RemoteUrl::from_path(path) {
+            Some(url) => {
+                let entries = self.remotes.list_for_usage(&url)?;
+                Ok(Box::new(entries.into_iter().map(Ok)))
+            }
+            None => self.local.read_dir_for_usage(path),
+        }
+    }
+
     fn stat(&self, path: &Path) -> io::Result<Entry> {
         match RemoteUrl::from_path(path) {
             Some(url) => Ok(self.remotes.stat(&url)?),

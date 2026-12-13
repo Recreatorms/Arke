@@ -258,10 +258,14 @@ impl Remotes {
         self.block_on(async {
             for attempt in 0..2 {
                 let conn = self.conn(url).await?;
-                match timed(OP_TIMEOUT, op(conn)).await {
+                match timed(OP_TIMEOUT, op(Arc::clone(&conn))).await {
                     Err(e) if e.is_connection() && attempt == 0 => {
                         log::info!("{}: {e}, reconnecting", url.origin());
-                        self.slot(url).lock().await.take();
+                        // A parallel request may have already replaced the failed connection.
+                        self.slot(url)
+                            .lock()
+                            .await
+                            .take_if(|active| Arc::ptr_eq(active, &conn));
                     }
                     other => return other,
                 }
@@ -297,7 +301,15 @@ impl Remotes {
     /// Lists a folder: the items whose names are [`plain_name`]s, the others skipped (and
     /// logged).
     pub fn list(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
-        let mut entries = self.list_as_given(url)?;
+        self.list_filtered(url, sftp::Listing::Browse)
+    }
+
+    pub(crate) fn list_for_usage(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
+        self.list_filtered(url, sftp::Listing::Usage)
+    }
+
+    fn list_filtered(&self, url: &RemoteUrl, mode: sftp::Listing) -> RemoteResult<Vec<Entry>> {
+        let mut entries = self.list_as_given(url, mode)?;
         entries.retain(|entry| {
             let plain = plain_name(&entry.name);
             if !plain {
@@ -309,7 +321,7 @@ impl Remotes {
     }
 
     /// The folder's items as the server or device gives them.
-    fn list_as_given(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
+    fn list_as_given(&self, url: &RemoteUrl, mode: sftp::Listing) -> RemoteResult<Vec<Entry>> {
         if url.scheme.is_mtp() {
             let objects = self.portable.list(&url.host, &url.path)?;
             return Ok(objects.iter().map(crate::mtp::Object::entry).collect());
@@ -320,7 +332,7 @@ impl Remotes {
         let path = url.path.clone();
         self.with_sftp(url, |c| {
             let path = path.clone();
-            async move { c.list(&path).await }
+            async move { c.list(&path, mode).await }
         })
     }
 

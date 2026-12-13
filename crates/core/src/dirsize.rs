@@ -358,6 +358,18 @@ fn count_with(total: &mut Usage, entry: &Entry, on_disk: u64) {
 /// limit then).
 const WALKERS: usize = 4;
 
+/// SFTP multiplexes directory requests on one session. Hide round-trip time while keeping
+/// the number of open directory handles bounded, including across simultaneous walks.
+pub const SFTP_USAGE_CONCURRENCY: usize = 16;
+
+fn usage_workers(root: &Path) -> usize {
+    if crate::remote::is_sftp(root) {
+        SFTP_USAGE_CONCURRENCY
+    } else {
+        WALKERS
+    }
+}
+
 /// How often [`usage`] reports while its walkers work.
 const PROGRESS_TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -366,7 +378,7 @@ const PROGRESS_TICK: std::time::Duration = std::time::Duration::from_millis(100)
 /// and cloud placeholders are not downloaded. Links are not followed. `None` when cancelled; an
 /// unreadable folder makes the result `partial`.
 ///
-/// [`WALKERS`] threads share the folders still to list; `progress` runs on the calling thread.
+/// Workers share the folders still to list. `progress` runs on the calling thread.
 pub fn usage(
     fs: &dyn Fs,
     root: &Path,
@@ -378,7 +390,10 @@ pub fn usage(
     let mut space = Space::default();
     // The folder itself: its files count here, its folders are the children the rest is split by.
     let mut todo: Vec<(PathBuf, usize)> = Vec::new();
-    match fs.read_dir(root) {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    match fs.read_dir_for_usage(root) {
         Ok(entries) => {
             for entry in entries {
                 match entry {
@@ -386,7 +401,7 @@ pub fn usage(
                         EntryKind::File => count_file_in(&mut space.usage, &e, root, cluster),
                         EntryKind::Dir => {
                             space.usage.folders += 1;
-                            let path = root.join(&*e.name);
+                            let path = crate::remote::child_path(root, &e.name);
                             space.children.push((path.clone(), 0));
                             todo.push((path, space.children.len() - 1));
                         }
@@ -411,7 +426,7 @@ pub fn usage(
             todo,
             groups: Vec::new(),
             busy: 0,
-            walkers: WALKERS,
+            walkers: usage_workers(root),
         }),
         work: parking_lot::Condvar::new(),
         finished: parking_lot::Condvar::new(),
@@ -423,7 +438,7 @@ pub fn usage(
     Some(walk.state.into_inner().space)
 }
 
-/// Walks everything below each of the folders `roots` at once, with the same [`WALKERS`] threads
+/// Walks everything below each of the folders `roots` at once, with the same worker pool
 /// as [`usage`] (one pass, so they stay busy across folders), and counts it. Each root names the
 /// group (below `groups`) its totals go to; the root folders themselves are not counted, as
 /// [`usage`] doesn't count its root. `progress` is called now and then with every group's total
@@ -445,6 +460,11 @@ pub fn usage_of_many(
         };
     }
     crate::fs::debug_assert_not_ui_thread("usage_of_many", &roots[0].0);
+    let walkers = roots
+        .iter()
+        .map(|(root, _)| usage_workers(root))
+        .min()
+        .unwrap_or(WALKERS);
     let walk = Walk {
         state: parking_lot::Mutex::new(WalkState {
             space: Space {
@@ -455,7 +475,7 @@ pub fn usage_of_many(
             todo: roots,
             groups: vec![Usage::default(); groups],
             busy: 0,
-            walkers: WALKERS,
+            walkers,
         }),
         work: parking_lot::Condvar::new(),
         finished: parking_lot::Condvar::new(),
@@ -474,7 +494,7 @@ pub fn usage_of_many(
     Some(walk.state.into_inner().groups)
 }
 
-/// Runs [`WALKERS`] threads on `walk` until it is done, cancelled or they are all gone, calling
+/// Runs the workers on `walk` until it is done, cancelled or they are all gone, calling
 /// `report` every [`PROGRESS_TICK`] with what `snapshot` takes from the shared state.
 fn run_walkers<T>(
     fs: &dyn Fs,
@@ -485,8 +505,9 @@ fn run_walkers<T>(
     report: &mut dyn FnMut(&T),
 ) {
     std::thread::scope(|scope| {
-        let mut walkers = Vec::with_capacity(WALKERS);
-        for _ in 0..WALKERS {
+        let count = walk.state.lock().walkers;
+        let mut walkers = Vec::with_capacity(count);
+        for _ in 0..count {
             walkers.push(scope.spawn(|| walker(fs, cluster, cancel, walk)));
         }
         let mut state = walk.state.lock();
@@ -604,7 +625,7 @@ fn walker(fs: &dyn Fs, cluster: u64, cancel: &AtomicBool, walk: &Walk) {
         let mut usage = Usage::default();
         let mut bytes = 0;
         let mut found: Vec<(PathBuf, usize)> = Vec::new();
-        match fs.read_dir(&dir) {
+        match fs.read_dir_for_usage(&dir) {
             Ok(entries) => {
                 for entry in entries {
                     match entry {
@@ -615,7 +636,7 @@ fn walker(fs: &dyn Fs, cluster: u64, cancel: &AtomicBool, walk: &Walk) {
                             }
                             EntryKind::Dir => {
                                 usage.folders += 1;
-                                found.push((dir.join(&*e.name), child));
+                                found.push((crate::remote::child_path(&dir, &e.name), child));
                             }
                             EntryKind::Link { .. } => {}
                         },
@@ -943,6 +964,34 @@ mod tests {
     use super::*;
     use crate::entry::{Entry, EntryKind};
     use crate::fake::FakeFs;
+
+    #[test]
+    fn sftp_usage_preserves_windows_drive_names_and_skips_links() {
+        let fs = FakeFs::new();
+        let root = Path::new("sftp://user@host/");
+        let disk = Path::new("sftp://user@host/C:");
+        fs.insert_dir(root, vec![Entry::new("C:", EntryKind::Dir, 0, None, 0)]);
+        fs.insert_dir(
+            disk,
+            vec![
+                Entry::new("Docs", EntryKind::Dir, 0, None, 0),
+                Entry::new("back", EntryKind::Link { is_dir: true }, 0, None, 0),
+            ],
+        );
+        fs.insert_dir(
+            "sftp://user@host/C:/Docs",
+            vec![Entry::new("a.txt", EntryKind::File, 123, None, 0)],
+        );
+        let cancel = AtomicBool::new(false);
+        let space = usage(&*fs, root, 0, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(space.children, [(disk.to_owned(), 123)]);
+        assert_eq!((space.usage.files, space.usage.folders), (1, 2));
+        assert_eq!(fs.read_dir_calls(), 3);
+        assert!(!space.usage.partial);
+        cancel.store(true, Ordering::Relaxed);
+        assert!(usage(&*fs, root, 0, &cancel, &mut |_| {}).is_none());
+        assert_eq!(fs.read_dir_calls(), 3);
+    }
 
     /// The fake file table expects a two-component volume root. Windows provides a drive
     /// prefix and root separator. Unix fixtures use the root separator and a drive directory.

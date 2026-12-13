@@ -145,7 +145,12 @@ impl Explorer {
         };
         view.iter()
             .filter(|e| self.selection.contains(&e.name))
-            .map(|e| (model.path.join(&*e.name), e.is_dir_like()))
+            .map(|e| {
+                (
+                    arke_core::remote::child_path(&model.path, &e.name),
+                    e.is_dir_like(),
+                )
+            })
             .collect()
     }
 
@@ -1183,6 +1188,7 @@ fn order_slot(entry: &MenuEntry) -> crate::menu_order::Slot {
 }
 
 /// Commands that need a file on this PC (Windows shell, other apps, archives, search index).
+/// Properties uses Arke's filesystem abstraction, just like Alt+Enter on a remote selection.
 const fn local_only(command: &MenuCommand) -> bool {
     use MenuCommand as C;
     matches!(
@@ -1195,7 +1201,6 @@ const fn local_only(command: &MenuCommand) -> bool {
             | C::ImportSettings
             | C::RevealInExplorer
             | C::OpenInNewWindow
-            | C::Properties
             | C::OpenWith(_)
             | C::OpenWithType(_)
             | C::Shell(_)

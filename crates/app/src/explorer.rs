@@ -781,6 +781,8 @@ pub(crate) enum PageClosed {
 
 struct PendingNav {
     explicit_open: bool,
+    /// Page the user left, if any. An initial listing started underneath a page has none.
+    from_page: Option<NavPage>,
     #[cfg(windows)]
     tried_admin: bool,
     generation: Gen,

@@ -14,8 +14,15 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     if let Some(url) = crate::remote::RemoteUrl::parse_input(trimmed) {
         return Some(url.to_path());
     }
-    // Relative input inside a remote folder stays on that server.
+    // Inside an SSH tab, both POSIX paths and Windows drive paths can start at the server root.
     if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
+        let drive = match trimmed.as_bytes() {
+            [letter, b':'] | [letter, b':', b'/' | b'\\', ..] => letter.is_ascii_alphabetic(),
+            _ => false,
+        };
+        if here.scheme == crate::remote::Scheme::Sftp && (trimmed.starts_with('/') || drive) {
+            return Some(here.with_path(trimmed).to_path());
+        }
         return Some(here.join(trimmed).to_path());
     }
     let mut s = trimmed.replace('/', "\\");
@@ -641,6 +648,15 @@ mod tests {
             Some(PathBuf::from("sftp://u@h/home/My Docs"))
         );
         let remote = Path::new("sftp://h/home/u");
+        assert_eq!(resolve_input(remote, "/"), Some(PathBuf::from("sftp://h")));
+        assert_eq!(
+            resolve_input(remote, "/var/log"),
+            Some(PathBuf::from("sftp://h/var/log"))
+        );
+        assert_eq!(
+            resolve_input(remote, r"D:\work"),
+            Some(PathBuf::from("sftp://h/D:/work"))
+        );
         assert_eq!(
             resolve_input(remote, "../v"),
             Some(PathBuf::from("sftp://h/home/v"))

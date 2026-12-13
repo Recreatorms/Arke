@@ -100,6 +100,7 @@ impl client::Handler for Client {
 pub(crate) struct SftpConn {
     handle: Handle<Client>,
     pub(crate) sftp: SftpSession,
+    usage_slots: tokio::sync::Semaphore,
 }
 
 impl SftpConn {
@@ -175,7 +176,11 @@ pub(crate) async fn connect(
             .await
             .map_err(sftp_error)?;
         sftp.set_timeout(REQUEST_TIMEOUT_SECS);
-        Ok(SftpConn { handle, sftp })
+        Ok(SftpConn {
+            handle,
+            sftp,
+            usage_slots: tokio::sync::Semaphore::new(arke_core::dirsize::SFTP_USAGE_CONCURRENCY),
+        })
     })
     .await
 }
@@ -360,9 +365,25 @@ fn entry_of(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Listing {
+    Browse,
+    Usage,
+}
+
 impl SftpConn {
-    /// Lists a folder. Symlinks are followed once to tell folders from files.
-    pub(crate) async fn list(&self, path: &str) -> RemoteResult<Vec<Entry>> {
+    /// Browsing needs to tell linked directories from linked files. Size walks skip links
+    /// entirely, so READDIR already contains everything they need.
+    pub(crate) async fn list(&self, path: &str, mode: Listing) -> RemoteResult<Vec<Entry>> {
+        let _slot = match mode {
+            Listing::Browse => None,
+            Listing::Usage => Some(
+                self.usage_slots
+                    .acquire()
+                    .await
+                    .map_err(|_| RemoteError::Lost)?,
+            ),
+        };
         let dir = self.sftp.read_dir(path).await.map_err(sftp_error)?;
         let mut out = Vec::new();
         for item in dir {
@@ -371,7 +392,7 @@ impl SftpConn {
                 continue;
             }
             let meta = item.metadata();
-            let link_is_dir = if meta.file_type().is_symlink() {
+            let link_is_dir = if mode == Listing::Browse && meta.file_type().is_symlink() {
                 self.sftp
                     .metadata(item.path())
                     .await

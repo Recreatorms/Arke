@@ -35,7 +35,35 @@ pub(crate) fn open(
     if targets.is_empty() {
         return None;
     }
-    let title = window_title(&targets);
+    if let [(path, true)] = targets.as_slice()
+        && let Some(device) = crate::home::network::for_path(path, cx)
+    {
+        return open_network(services, device, cx);
+    }
+    open_with(window_title(&targets), cx, move |window, cx| {
+        Properties::new(services, targets, window, cx)
+    })
+}
+
+/// A shell device has no filesystem target. Keep the selected discovery result even if the
+/// directory is refreshed, and never start the file/ACL/size loaders for it.
+pub(crate) fn open_network(
+    services: Services,
+    device: crate::home::network::Device,
+    cx: &mut App,
+) -> Option<WindowHandle<Properties>> {
+    open_with(device.title(), cx, move |window, cx| {
+        let mut properties = Properties::base(services, Vec::new(), window, cx);
+        properties.network = Some(device);
+        properties
+    })
+}
+
+fn open_with(
+    title: String,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut Context<Properties>) -> Properties + 'static,
+) -> Option<WindowHandle<Properties>> {
     // The window this one was opened from: the Properties window goes on its monitor.
     let source = cx.active_window().and_then(|handle| {
         handle
@@ -72,7 +100,7 @@ pub(crate) fn open(
             if let Some(hwnd) = crate::shell::window_ref(window) {
                 crate::platform::sys::label_app_window(hwnd);
             }
-            cx.new(|cx| Properties::new(services, targets, window, cx))
+            cx.new(|cx| build(window, cx))
         },
     );
     match opened {
@@ -226,7 +254,7 @@ impl Properties {
     /// Sizes the window to what is drawn, unless the user sized it: as tall as the content, up
     /// to the screen it is on. A window that would grow past the bottom of the screen moves up.
     pub(super) fn fit_window(&mut self, window: &mut Window, cx: &App) {
-        if self.user_sized || self.loaded.is_none() {
+        if self.user_sized || (self.loaded.is_none() && self.network.is_none()) {
             return;
         }
         let screen = window.display(cx).or_else(|| cx.primary_display());

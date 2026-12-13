@@ -513,6 +513,8 @@ impl Sidebar {
         // The active location's highlight travels to its row or tile when it changes (#605).
         let highlight = if self.props.computer_open {
             Some(PlaceHighlight::ThisPc)
+        } else if self.props.network_open {
+            Some(PlaceHighlight::Network)
         } else if self.props.wsl_open {
             Some(PlaceHighlight::Wsl)
         } else if self.props.favorites_open {

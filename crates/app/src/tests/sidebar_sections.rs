@@ -280,6 +280,213 @@ fn assert_badges_on_icon(cx: &mut VisualTestContext, surface: &str) -> Bounds<Pi
     icon
 }
 
+#[cfg(windows)]
+#[gpui::test]
+#[ignore = "queries the actual Windows Network folder without opening any device"]
+fn live_network_page_draws_shell_results(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    super::screen::connect(cx);
+    cx.update(|_, cx| cx.set_global(crate::home::LiveDiscovery));
+    let heading = bounds(cx, "network-header-icon").center();
+    let start = std::time::Instant::now();
+    click(cx, heading);
+    assert!(drawn(cx, "network-add-ssh"));
+    let mut first = None;
+    while drawn(cx, "network-discovering") {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(60),
+            "discovery timed out"
+        );
+        if first.is_none()
+            && !cx
+                .update(|_, cx| crate::home::network_computers(cx))
+                .is_empty()
+        {
+            first = Some(start.elapsed());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    refresh(cx);
+    assert!(!drawn(cx, "network-error"));
+    let computers = cx.update(|_, cx| crate::home::network_computers(cx));
+    for (_, name) in &computers {
+        assert!(
+            drawn(cx, &format!("home-card {name}")),
+            "missing computer card"
+        );
+        assert!(
+            drawn(cx, &format!("sidebar {name}")),
+            "missing computer row"
+        );
+    }
+    let tree = super::screen::Screen::read(cx);
+    let groups = tree
+        .with_role("Heading")
+        .filter(|h| h.label().ends_with(')'))
+        .count();
+    assert!(groups > 0 || drawn(cx, "network-empty"));
+    let devices = cx.update(|_, cx| crate::home::network::devices_for_test(cx));
+    let mut checked = 0;
+    for device in &devices {
+        let card = bounds(cx, &format!("home-card {}", device.name)).center();
+        if card.y > px(850.) {
+            continue;
+        }
+        right_click(cx, card);
+        let menu = labels(cx).expect("context menu of the discovered item");
+        if device.path.is_none() {
+            assert!(menu.contains(&t!("net.open_device").into_owned()));
+            assert_eq!(
+                menu.contains(&t!("net.open_webpage").into_owned()),
+                device.webpage().is_some()
+            );
+        }
+        pick(&ws, cx, &t!("menu.properties"));
+        let handle = cx
+            .windows()
+            .into_iter()
+            .find_map(|w| w.downcast::<crate::properties::Properties>())
+            .expect("Arke device properties");
+        let mut props = VisualTestContext::from_window(handle.into(), &cx.cx);
+        refresh(&mut props);
+        assert!(drawn(&mut props, "network-device-name"));
+        let details = &device.native.as_ref().unwrap().details;
+        for (selector, available) in [
+            ("network-ip", details.ip.is_some()),
+            ("network-mac", details.mac.is_some()),
+            ("network-manufacturer", details.manufacturer.is_some()),
+            ("network-model", details.model.is_some()),
+        ] {
+            assert_eq!(drawn(&mut props, selector), available, "{selector}");
+        }
+        props.simulate_keystrokes("escape");
+        props.run_until_parked();
+        refresh(cx);
+        checked += 1;
+    }
+    assert!(devices.is_empty() || checked > 0);
+    eprintln!("{checked} device menus and properties checked");
+    eprintln!(
+        "{} computers, {groups} groups, first computer {first:?}, total {:?}",
+        computers.len(),
+        start.elapsed()
+    );
+}
+
+#[gpui::test]
+fn network_device_and_background_menus_and_properties(cx: &mut TestAppContext) {
+    use crate::properties::Properties;
+    let (ws, cx) = window(cx);
+    super::screen::connect(cx);
+    let at = bounds(cx, "network-header-icon").center();
+    click(cx, at);
+    cx.update(|_, cx| {
+        crate::home::add_computer_for_test("Office NAS", r"\\nas", cx);
+        crate::home::add_computer_for_test("Station", "", cx);
+    });
+    refresh(cx);
+    let station = bounds(cx, "home-card Station").center();
+    let computer = bounds(cx, "home-card Office NAS").center();
+    let properties = |cx: &mut VisualTestContext, computer: bool| {
+        let windows = cx
+            .windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<Properties>())
+            .collect::<Vec<_>>();
+        assert_eq!(windows.len(), 1);
+        let mut props = VisualTestContext::from_window(windows[0].into(), &cx.cx);
+        refresh(&mut props);
+        assert!(drawn(&mut props, "network-device-name"));
+        assert_eq!(drawn(&mut props, "network-address"), computer);
+        props.simulate_keystrokes("escape");
+        props.run_until_parked();
+        refresh(cx);
+    };
+    right_click(cx, station);
+    let menu = labels(cx).unwrap();
+    assert!(
+        menu.contains(&t!("net.copy_details").into_owned()),
+        "{menu:?}"
+    );
+    assert!(!menu.contains(&t!("net.add_ssh").into_owned()));
+    pick(&ws, cx, &t!("menu.properties"));
+    properties(cx, false);
+    click(cx, station);
+    cx.simulate_keystrokes("shift-f10");
+    refresh(cx);
+    pick(&ws, cx, &t!("menu.properties"));
+    properties(cx, false);
+    click(cx, station);
+    cx.simulate_keystrokes("enter");
+    refresh(cx);
+    properties(cx, false);
+    right_click(cx, computer);
+    pick(&ws, cx, &t!("menu.properties"));
+    properties(cx, true);
+    click(cx, computer);
+    cx.simulate_keystrokes("alt-enter");
+    refresh(cx);
+    properties(cx, true);
+    right_click(cx, point(px(950.), px(500.)));
+    let menu = labels(cx).unwrap();
+    assert!(menu.contains(&t!("menu.refresh").into_owned()), "{menu:?}");
+    assert!(menu.contains(&t!("net.add_ssh").into_owned()));
+    assert!(!menu.contains(&t!("menu.properties").into_owned()));
+}
+
+#[gpui::test]
+fn network_shows_discovered_servers_and_opens_shares_in_arke(cx: &mut TestAppContext) {
+    use arke_core::net::{STYPE_DISKTREE, Share};
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    *shell.net_probe.lock() = Some(Arc::new(SharesProbe(vec![Share {
+        name: "team".into(),
+        kind: STYPE_DISKTREE,
+    }])));
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+    super::screen::connect(cx);
+    let heading = bounds(cx, "network-header-icon").center();
+    click(cx, heading);
+    assert_eq!(
+        view.update(cx, |v, _| v.page()),
+        Some(arke_core::NavPage::Network)
+    );
+    assert!(drawn(cx, "network-add-ssh"));
+    assert!(!drawn(cx, "home-drive-0"));
+    assert!(!drawn(cx, "home-card Office NAS"));
+    cx.update(|_, cx| crate::home::add_computer_for_test("Office NAS", r"\\nas", cx));
+    refresh(cx);
+    assert!(drawn(cx, "sidebar Office NAS"));
+    let card = bounds(cx, "home-card Office NAS").center();
+    right_click(cx, card);
+    pick(&ws, cx, &t!("net.add_ssh"));
+    assert_eq!(
+        super::network::field_text(cx, &t!("net.host")).as_deref(),
+        Some("nas")
+    );
+    cx.simulate_keystrokes("escape");
+    refresh(cx);
+    click(cx, card);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "the server's shares", loaded(r"\\nas"));
+    assert_eq!(view.update(cx, |v, _| names(v)), ["team"]);
+    cx.dispatch_action(crate::explorer::GoUp);
+    wait_until(cx, &view, "back to Network", |v| {
+        v.page() == Some(arke_core::NavPage::Network)
+    });
+    refresh(cx);
+    assert!(drawn(cx, "home-card Office NAS"));
+    cx.simulate_keystrokes("alt-left");
+    wait_until(cx, &view, "back to the server", loaded(r"\\nas"));
+}
+
 #[gpui::test]
 fn wsl_section_opens_its_own_page(cx: &mut TestAppContext) {
     use crate::shell::{Place, PlaceKind};
@@ -466,14 +673,14 @@ fn network_collapses_to_its_heading(cx: &mut TestAppContext) {
     );
     assert!(drawn(cx, &share));
 
-    let at = bounds(cx, "network-header").center();
+    let at = bounds(cx, "network-header-fold").center();
 
     click(cx, at);
     assert!(collapsed(cx, SidebarSection::Network));
     assert!(!drawn(cx, &share), "the shares are hidden");
     assert!(drawn(cx, "network-header"), "the heading stays");
 
-    let at = bounds(cx, "network-header").center();
+    let at = bounds(cx, "network-header-fold").center();
 
     click(cx, at);
     assert!(!collapsed(cx, SidebarSection::Network));
@@ -488,7 +695,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
     refresh(cx);
     let at = bounds(cx, "this-pc-header-fold").center();
     click(cx, at);
-    let at = bounds(cx, "network-header").center();
+    let at = bounds(cx, "network-header-fold").center();
     click(cx, at);
     assert_eq!(
         current(cx).collapsed_sections,

@@ -473,6 +473,7 @@ pub(crate) struct SessionTab {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SessionPage {
     ThisPc,
+    Network,
     Wsl,
     Favorites,
     Settings,

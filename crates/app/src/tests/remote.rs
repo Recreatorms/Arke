@@ -105,11 +105,63 @@ fn the_wrapped_shell_answers_like_the_local_one() {
     assert!(!recent);
 }
 
+fn expect_sftp_size(cx: &mut VisualTestContext, bytes: u64) {
+    let handle = cx
+        .windows()
+        .into_iter()
+        .find_map(|w| w.downcast::<crate::properties::Properties>())
+        .expect("Arke properties of the SFTP item");
+    let mut props = VisualTestContext::from_window(handle.into(), &cx.cx);
+    screen::connect(&mut props);
+    wait(&mut props, "size of the SFTP item", &|p| {
+        super::properties_window::info(p, "Size")
+            .is_some_and(|size| size == format!("{bytes} bytes"))
+    });
+    props.simulate_keystrokes("escape");
+    props.run_until_parked();
+}
+
+/// Check the actual item menu and the resulting window. A server profile is a separate
+/// target from a folder under that server, whose contents Arke can count over SFTP.
+fn check_sftp_properties_menu(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    for (name, bytes) in [("docs", 323), ("hello.txt", 2)] {
+        let row = view.update(cx, |v, _| names(v).iter().position(|n| n == name).unwrap());
+        right_click(view, cx, Some(row));
+        let labels = menu_labels(view, cx).expect("SFTP item menu");
+        assert!(
+            labels.contains(&t!("menu.properties").into_owned()),
+            "{labels:?}"
+        );
+        assert!(!labels.contains(&t!("menu.open_in_explorer").into_owned()));
+        run_command(view, cx, MenuCommand::Properties);
+        expect_sftp_size(cx, bytes);
+    }
+    right_click(view, cx, None);
+    let labels = menu_labels(view, cx).expect("SFTP background menu");
+    assert!(
+        labels.contains(&t!("menu.properties").into_owned()),
+        "{labels:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Two roots share the walk while the selected loose file counts exactly once.
+    cx.simulate_keystrokes("ctrl-a alt-enter");
+    cx.run_until_parked();
+    expect_sftp_size(cx, 375);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
     let (root, _root) = temp_dir("root");
     std::fs::write(root.join("hello.txt"), b"hi").unwrap();
-    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::create_dir(root.join("more")).unwrap();
+    std::fs::write(root.join("more/c"), [0u8; 50]).unwrap();
+    std::fs::create_dir_all(root.join("docs/nested")).unwrap();
+    std::fs::write(root.join("docs/a"), [0u8; 100]).unwrap();
+    std::fs::write(root.join("docs/nested/b"), [0u8; 223]).unwrap();
     let port = serve_sftp(root.clone(), 3);
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
@@ -118,13 +170,14 @@ fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\o"));
     connect(cx);
 
-    cx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_net_dialog(NetDialogKind::Map { letters: vec!['Z'] }, None, window, cx);
-        });
-    });
+    click_drawn(cx, "network-header");
+    assert_eq!(
+        view.update(cx, |v, _| v.page()),
+        Some(arke_core::NavPage::Network)
+    );
+    click_drawn(cx, "network-add-ssh");
     assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_some());
-    press(cx, &t!("net.proto_sftp"));
+    assert_eq!(field_text(cx, &t!("net.port")).as_deref(), Some("22"));
     type_in(cx, &t!("net.host"), "127.0.0.1");
     type_in(cx, &t!("net.port"), &port.to_string());
     type_in(cx, &t!("net.user"), USER);
@@ -152,9 +205,11 @@ fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
     });
     let url = format!("sftp://{USER}@127.0.0.1:{port}");
     wait_until(cx, &view, "server root listed", loaded(&url));
+    assert_eq!(view.update(cx, |v, _| v.page()), None);
+    assert!(cx.debug_bounds("network-add-ssh").is_none());
     let mut listed = view.update(cx, |v, _| names(v));
     listed.sort();
-    assert_eq!(listed, ["docs", "hello.txt"]);
+    assert_eq!(listed, ["docs", "hello.txt", "more"]);
     let saved = cx.update(|_, cx| {
         SettingsStore::global(cx)
             .read(cx)
@@ -164,6 +219,7 @@ fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
     });
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].url, PathBuf::from(&url));
+    check_sftp_properties_menu(&view, cx);
 
     // New folder is created on the server and shows up (relisted: no watcher on servers).
     cx.simulate_keystrokes("ctrl-shift-n");
@@ -201,6 +257,84 @@ fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
     wait_until(cx, &view, "gone from the list", |v| {
         !names(v).contains(&"hello.txt".to_owned())
     });
+
+    cx.dispatch_action(crate::explorer::GoUp);
+    wait_until(cx, &view, "up to the network page", |v| {
+        v.page() == Some(arke_core::NavPage::Network)
+    });
+    let selector = Box::leak(format!("home-card 127.0.0.1:{port}").into_boxed_str());
+    cx.run_until_parked();
+    #[cfg(windows)]
+    {
+        super::side_menus::right_click(cx, selector);
+        let menu = super::side_menus::labels(cx).expect("saved SSH computer's menu");
+        assert!(menu.contains(&t!("net.ssh_terminal").into_owned()));
+        super::side_menus::pick(cx, &t!("menu.properties"));
+        cx.run_until_parked();
+        let handle = cx
+            .windows()
+            .into_iter()
+            .find_map(|w| w.downcast::<crate::properties::Properties>())
+            .expect("Arke properties of the saved SSH server");
+        let mut props = VisualTestContext::from_window(handle.into(), &cx.cx);
+        props.update(|window, _| window.refresh());
+        props.run_until_parked();
+        for field in [
+            "network-host",
+            "network-port",
+            "network-folder",
+            "network-user",
+        ] {
+            assert!(props.debug_bounds(field).is_some(), "{field}");
+        }
+        assert!(props.debug_bounds("props-native").is_none());
+        props.simulate_keystrokes("escape");
+        props.run_until_parked();
+        cx.run_until_parked();
+    }
+    click_drawn(cx, selector);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "reopen the saved server", loaded(&url));
+}
+
+#[gpui::test]
+fn ssh_form_preserves_domain_logins_and_windows_drive_paths(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![]);
+    let (ws, cx) = setup_remote(cx, fs, r"C:\o");
+    connect(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(NetDialogKind::Map { letters: vec!['Z'] }, None, window, cx);
+        });
+    });
+    let dialog = ws.update(cx, |ws, _| ws.net_dialog_for_test()).unwrap();
+    press(cx, &t!("net.proto_sftp"));
+    type_in(cx, &t!("net.host"), "office-pc");
+    type_in(cx, &t!("net.user"), r"ACME\alex");
+    type_in(cx, &t!("net.port"), "2222");
+    type_in(cx, &t!("net.remote_path"), r"C:\Users\Alex");
+    let url = dialog
+        .update(cx, |d, cx| d.remote_url_for_test(cx))
+        .unwrap();
+    assert_eq!(url.user.as_deref(), Some(r"ACME\alex"));
+    assert_eq!(url.path, "/C:/Users/Alex");
+    assert_eq!(
+        url.to_string(),
+        "sftp://ACME%5Calex@office-pc:2222/C:/Users/Alex"
+    );
+
+    type_in(cx, &t!("net.host"), "ssh://alex@linux/home/alex");
+    let url = dialog
+        .update(cx, |d, cx| d.remote_url_for_test(cx))
+        .unwrap();
+    assert_eq!(url.to_string(), "sftp://alex@linux/home/alex");
+    type_in(cx, &t!("net.host"), "ssh://alex:secret@linux/home/alex");
+    assert!(
+        dialog
+            .update(cx, |d, cx| d.remote_url_for_test(cx))
+            .is_err()
+    );
 }
 
 /// An address typed without a user asks to sign in; after signing in with a user the pane

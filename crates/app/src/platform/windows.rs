@@ -34,6 +34,7 @@ pub(crate) fn system_powershell() -> std::io::Result<std::process::Command> {
 pub(crate) mod access;
 mod file_details;
 mod default_picker;
+pub(crate) mod ssh_terminal;
 mod remote_clip;
 
 use rust_i18n::t;
@@ -2555,7 +2556,21 @@ pub(crate) fn open_in_explorer(target: &str) -> bool {
 /// `SetForegroundWindow` allowed. It runs on its own thread because activating the window sends
 /// messages to it, which must not happen while the UI thread is busy inside GPUI.
 pub(crate) fn bring_to_front(window: WindowRef, also: Option<u32>) {
-    bring_to_front_when(window, also, false, || true);
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible};
+
+    // A resident workspace can still have a live HWND with WS_VISIBLE cleared.
+    // Raising it alone won't show it. Only reveal a window that was already hidden
+    // on our UI thread at the time of the request, never another app's file dialog
+    // or a visible window the user closes while the foreground worker is running.
+    let target = HWND(window.raw() as *mut _);
+    // SAFETY: visibility and thread identity queries do not send window messages.
+    let reveal = unsafe {
+        !IsWindowVisible(target).as_bool()
+            && GetWindowThreadProcessId(target, None) == GetCurrentThreadId()
+    };
+    bring_to_front_when(window, also, reveal, || true);
 }
 
 pub(crate) fn bring_to_front_when(
@@ -2677,7 +2692,7 @@ const RAISE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(
 fn raise(hwnd: isize, also: Option<u32>, show_hidden: bool, allowed: impl Fn() -> bool) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, IsIconic, SW_RESTORE, ShowWindowAsync,
+        GetForegroundWindow, IsIconic, IsWindowVisible, SW_RESTORE, ShowWindowAsync,
     };
     let target = HWND(hwnd as *mut _);
     if !allowed() {
@@ -2702,8 +2717,10 @@ fn raise(hwnd: isize, also: Option<u32>, show_hidden: bool, allowed: impl Fn() -
     let mut tries = 0u32;
     loop {
         tries += 1;
-        // SAFETY: no arguments.
-        let already_in_front = unsafe { GetForegroundWindow() } == target;
+        // SAFETY: the target is only queried. A hidden foreground window still needs showing.
+        let already_in_front = unsafe {
+            GetForegroundWindow() == target && (!show_hidden || IsWindowVisible(target).as_bool())
+        };
         if already_in_front || (allowed() && take_foreground(target, also, show_hidden)) {
             if tries > 1 {
                 log::info!(
@@ -2732,7 +2749,8 @@ fn raise(hwnd: isize, also: Option<u32>, show_hidden: bool, allowed: impl Fn() -
 
 pub(crate) fn show_prepared_window(hwnd: windows::Win32::Foundation::HWND) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowPlacement, SW_SHOWNORMAL, SetWindowPlacement, WINDOWPLACEMENT,
+        GetWindowPlacement, IsZoomed, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SetWindowPlacement,
+        WINDOWPLACEMENT,
     };
 
     let mut placement = WINDOWPLACEMENT {
@@ -2743,7 +2761,12 @@ pub(crate) fn show_prepared_window(hwnd: windows::Win32::Foundation::HWND) {
     let result = unsafe { GetWindowPlacement(hwnd, &mut placement) }.and_then(|()| {
         // Show at the current bounds using Windows' normal opening transition. Unlike
         // ShowWindow, this is unaffected by the helper's hidden startup state.
-        placement.showCmd = SW_SHOWNORMAL.0 as u32;
+        // SAFETY: this only queries the maximized state of the same window.
+        placement.showCmd = if unsafe { IsZoomed(hwnd) }.as_bool() {
+            SW_SHOWMAXIMIZED.0 as u32
+        } else {
+            SW_SHOWNORMAL.0 as u32
+        };
         // SAFETY: only the show command changed in the placement read for this window.
         unsafe { SetWindowPlacement(hwnd, &placement) }
     });
@@ -2810,9 +2833,10 @@ fn take_foreground(
         // SAFETY: undoes an attach made above, with the same thread ids.
         let _ = unsafe { AttachThreadInput(me, thread, false) };
     }
-    // SAFETY: no arguments.
-    let now = unsafe { GetForegroundWindow() };
-    now == target
+    // SAFETY: query only. Retry if Windows has not shown the window yet.
+    unsafe {
+        GetForegroundWindow() == target && (!show_hidden || IsWindowVisible(target).as_bool())
+    }
 }
 
 /// What `SHFormatDrive` answered: a cancelled dialog is not a failure, the other special

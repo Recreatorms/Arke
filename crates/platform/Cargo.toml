@@ -44,6 +44,7 @@ features = [
     "Win32_Devices_Cdrom",
     # Ejecting drives (SetupAPI, CM_Request_Device_EjectW)
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Globalization",
     # Video in Quick Look: the video host's device on Arke's adapter and the textures it shares

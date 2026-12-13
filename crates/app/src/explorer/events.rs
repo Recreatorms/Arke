@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use arke_core::net::FailKind;
 use arke_core::{
-    DeltaOutcome, DirModel, Entry, Gen, History, IoEvent, Location, NavKind, Selection, SortSpec,
+    DeltaOutcome, DirModel, Entry, Gen, History, IoEvent, Location, NavKind, NavPage, Selection,
+    SortSpec,
 };
 use gpui::{Context, ScrollStrategy};
 
@@ -196,6 +197,11 @@ impl Explorer {
                 timing,
                 cached,
             } if generation == current => {
+                // A cached server listing may be followed by Offline or NeedsLogin. Don't
+                // leave Network or advance its history on a speculative snapshot.
+                if cached && self.page == Some(NavPage::Network) && self.pending.is_some() {
+                    return;
+                }
                 if let Some(pending) = self.pending.take_if(|p| p.generation == generation) {
                     let folder_view = pending.folder_view;
                     let kind = pending.kind;
@@ -474,7 +480,7 @@ impl Explorer {
         }
         self.show_loading = false;
         self.loading_task = None;
-        if self.model.is_none() {
+        if self.model.is_none() && self.page != Some(NavPage::Network) {
             // Nothing to go back to: the list shows an error page and the path bar keeps
             // this location.
             self.failed = Some(FailedNav {
@@ -599,7 +605,15 @@ impl Explorer {
         self.failed = None;
         let previous = self.model.as_ref().map(|m| m.path.clone());
         // Where the pane was: the page over it, else the folder.
-        let from = self.here();
+        // A newly opened Network tab can still be waiting for its initial folder. A click
+        // on a computer then replaces that request and must still leave a Back entry.
+        let from = self.here().or_else(|| {
+            pending
+                .from_page
+                .filter(|page| self.page == Some(*page))
+                .map(Location::Page)
+        });
+        let had_location = from.is_some();
         let to = Location::Folder(path.to_path_buf());
         let stepped = pending.kind == NavKind::New
             && !pending.fresh
@@ -610,7 +624,7 @@ impl Explorer {
             self.history.commit(pending.kind, from, &to);
             // A folder opened takes the place of the page over the pane. (The first folder
             // listed under a page that opened first, and a refresh, leave it.)
-            if pending.kind != NavKind::Refresh && previous.is_some() {
+            if pending.kind != NavKind::Refresh && had_location {
                 self.page = None;
             }
         }

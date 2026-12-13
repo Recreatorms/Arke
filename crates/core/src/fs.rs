@@ -105,6 +105,10 @@ pub enum SizeItem {
 pub trait Fs: Send + Sync + 'static {
     /// Starts listing. The iterator is consumed on a background thread.
     fn read_dir(&self, path: &Path) -> io::Result<DirIter>;
+    /// As `read_dir`, but a space calculation skips links and never needs their target type.
+    fn read_dir_for_usage(&self, path: &Path) -> io::Result<DirIter> {
+        self.read_dir(path)
+    }
     /// Stats a single entry without following symlinks.
     fn stat(&self, path: &Path) -> io::Result<Entry>;
     /// The name `path`'s item has in its folder, when it differs from the last part of `path`: a

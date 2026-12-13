@@ -31,6 +31,8 @@ pub enum NavPage {
     Home,
     /// Drive roots in the current window.
     ThisPc,
+    /// Network computers, devices and saved connections.
+    Network,
     /// Available WSL distributions.
     Wsl,
     /// All favorite folders.

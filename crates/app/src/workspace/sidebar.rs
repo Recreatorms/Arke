@@ -56,7 +56,7 @@ mod tree;
 
 pub(super) use favorites::{all_favorite_folders, favorite_tiles};
 pub(super) use layout::SectionRuns;
-pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
+pub(super) use menu::{MenuFor, SidebarMenu, file_menu, network_menu};
 pub(super) use sections::{fold_row, section_hidden, section_menu};
 pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
@@ -131,8 +131,17 @@ pub(super) enum SidebarAction {
     /// own row has a button for it).
     TabsToSide,
     TabsToTop,
-    /// Windows "Map network drive" dialog.
+    /// Open Arke's network location dialog.
     MapDrive,
+    /// Prefill the SSH host from a computer's UNC server name.
+    AddSsh(Option<String>),
+    NetworkRefresh,
+    NetworkSettings,
+    DeviceProperties(String),
+    CopyDevice(String),
+    DeviceWebpage(String),
+    #[cfg(windows)]
+    OpenDevice(String),
     ToggleSection(crate::settings::SidebarSection),
     /// Windows "Disconnect network drive" dialog.
     DisconnectDrive(PathBuf),
@@ -241,6 +250,7 @@ pub(super) struct SidebarProps {
     /// Home is showing: a place being renamed is renamed there, not in the sidebar.
     pub(super) home_open: bool,
     pub(super) computer_open: bool,
+    pub(super) network_open: bool,
     pub(super) wsl_open: bool,
     pub(super) favorites_open: bool,
     /// The Recycle Bin is showing in the active tab: its row is marked like the current folder.
@@ -264,6 +274,7 @@ pub(super) struct SidebarProps {
 #[derive(Clone, PartialEq)]
 enum PlaceHighlight {
     Folder(PathBuf),
+    Network,
     ThisPc,
     Wsl,
     Favorites,
@@ -277,6 +288,7 @@ impl SidebarProps {
         self.home_open
             || self.settings_open
             || self.computer_open
+            || self.network_open
             || self.wsl_open
             || self.favorites_open
             || self.recycle_open
@@ -393,6 +405,7 @@ pub(crate) struct Sidebar {
     /// The same for the shared state it draws from: the settings, the shelf, the saved
     /// workspaces and the update badge.
     _stores_watch: Vec<Subscription>,
+    _network_watch: Subscription,
     /// The folder trees: open folders and listed children.
     pub(super) tree: Tree,
     /// The full sidebar open over the collapsed one (`rail.rs` keeps it).
@@ -501,6 +514,7 @@ impl Sidebar {
             workspace,
             props: SidebarProps::default(),
             view_watch: None,
+            _network_watch: crate::home::observe_network(cx),
             _stores_watch: crate::redraw::follow(
                 Stores::SETTINGS | Stores::SHELF | Stores::WORKSPACES | Stores::UPDATE,
                 cx,
@@ -795,6 +809,9 @@ pub(super) fn location_name(loc: &arke_core::Location) -> String {
         arke_core::Location::Page(arke_core::NavPage::ThisPc) => {
             rust_i18n::t!("sidebar.this_pc").into_owned()
         }
+        arke_core::Location::Page(arke_core::NavPage::Network) => {
+            rust_i18n::t!("sidebar.network").into_owned()
+        }
         arke_core::Location::Page(arke_core::NavPage::Wsl) => {
             rust_i18n::t!("sidebar.wsl").into_owned()
         }
@@ -976,8 +993,10 @@ impl Workspace {
             home_open: self.home_open()
                 && !self.computer_open()
                 && !self.favorites_open()
+                && !self.network_open()
                 && !self.wsl_open(),
             computer_open: self.computer_open(),
+            network_open: self.network_open(),
             wsl_open: self.wsl_open(),
             favorites_open: self.favorites_open(),
             recycle_open: self.recycle_open(),

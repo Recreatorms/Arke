@@ -277,6 +277,80 @@ fn file_dialog_cancel_closes_only_the_arke_picker_and_cancels_the_native_request
     );
 }
 
+/// A plain launch from the taskbar goes to the resident workspace in single-window
+/// mode. Successful IPC alone does not mean that Windows made its HWND visible.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a Windows desktop and the DirectX renderer"]
+fn taskbar_launch_reveals_a_hidden_workspace() {
+    use gpui::AppContext as _;
+    use ::windows::Win32::Foundation::HWND;
+    use ::windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+    let (result, observed) = flume::bounded(1);
+    gpui_platform::application()
+        .with_assets(crate::assets::Assets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx| {
+            let services = services(&fake_fs());
+            SettingsStore::global(cx).update(cx, |store, cx| {
+                store.settings.single_window = true;
+                store.settings.start_location = StartLocation::HomePage;
+                store.mark_loaded(cx);
+            });
+            let first = services.clone();
+            let window = cx
+                .open_window(
+                    gpui::WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        cx.new(|cx| {
+                            Workspace::new(
+                                first, p(r"C:\a"), false, None, None, Instant::now(), window, cx,
+                            )
+                        })
+                    },
+                )
+                .unwrap();
+            let raw = window
+                .update(cx, |_, window, _| {
+                    crate::shell::window_ref(window).unwrap().raw()
+                })
+                .unwrap();
+            // SAFETY: this test owns the workspace and holds it open until the check finishes.
+            let visible = move || unsafe { IsWindowVisible(HWND(raw as *mut _)) }.as_bool();
+            assert!(!visible());
+            assert!(crate::open_request::handle_open(
+                cx,
+                &services,
+                request(None, false),
+                Instant::now(),
+            ));
+            cx.spawn(async move |cx| {
+                for _ in 0..100 {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(20))
+                        .await;
+                    if visible() {
+                        break;
+                    }
+                }
+                cx.update(|cx| {
+                    let _ = result.send((visible(), cx.windows().len()));
+                    window.update(cx, |_, window, _| window.remove_window()).unwrap();
+                });
+                // Let the renderer destroy the HWND and detach accessibility before COM exits.
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    assert_eq!(observed.try_recv().unwrap(), (true, 1));
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "requires the actual Windows DirectX renderer"]

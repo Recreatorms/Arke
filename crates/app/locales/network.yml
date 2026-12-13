@@ -279,6 +279,39 @@ net.add_title:
   ru: "Добавить сетевое расположение"
   fr: "Ajouter un emplacement réseau"
   ko: "네트워크 위치 추가"
+net.add_ssh:
+  en: Add SSH computer
+  zh-TW: 新增 SSH 電腦
+  zh-CN: 添加 SSH 计算机
+  de: SSH-Rechner hinzufügen
+  es: Añadir equipo por SSH
+  pt-BR: Adicionar PC via SSH
+  ja: SSH で PC を追加
+  ru: Добавить ПК по SSH
+  fr: Ajouter un PC via SSH
+  ko: SSH로 PC 추가
+net.ssh_terminal:
+  en: Open SSH terminal
+  zh-TW: 開啟 SSH 終端機
+  zh-CN: 打开 SSH 终端
+  de: SSH-Terminal öffnen
+  es: Abrir terminal SSH
+  pt-BR: Abrir terminal SSH
+  ja: SSH ターミナルを開く
+  ru: Открыть терминал SSH
+  fr: Ouvrir un terminal SSH
+  ko: SSH 터미널 열기
+net.openssh_missing:
+  en: Install OpenSSH Client in Windows Optional Features.
+  zh-TW: 請在 Windows 選用功能中安裝 OpenSSH 用戶端。
+  zh-CN: 请在 Windows 可选功能中安装 OpenSSH 客户端。
+  de: Installiere den OpenSSH-Client in den optionalen Windows-Features.
+  es: Instala el cliente OpenSSH en las características opcionales de Windows.
+  pt-BR: Instale o Cliente OpenSSH nos recursos opcionais do Windows.
+  ja: Windows のオプション機能から OpenSSH クライアントをインストールしてください。
+  ru: Установите «Клиент OpenSSH» в дополнительных компонентах Windows.
+  fr: Installez le client OpenSSH dans les fonctionnalités facultatives de Windows.
+  ko: Windows 선택적 기능에서 OpenSSH 클라이언트를 설치하세요.
 net.proto_smb:
   en: Shared folder
   zh-TW: 共用資料夾
@@ -291,16 +324,16 @@ net.proto_smb:
   fr: "Dossier partagé"
   ko: "공유 폴더"
 net.proto_sftp:
-  en: SFTP
-  zh-TW: SFTP
-  zh-CN: SFTP
-  de: SFTP
-  es: SFTP
-  pt-BR: SFTP
-  ja: SFTP
-  ru: "SFTP"
-  fr: "SFTP"
-  ko: "SFTP"
+  en: SSH / SFTP
+  zh-TW: SSH / SFTP
+  zh-CN: SSH / SFTP
+  de: SSH / SFTP
+  es: SSH / SFTP
+  pt-BR: SSH / SFTP
+  ja: SSH / SFTP
+  ru: SSH / SFTP
+  fr: SSH / SFTP
+  ko: SSH / SFTP
 net.proto_dav:
   en: WebDAV
   zh-TW: WebDAV
@@ -313,16 +346,16 @@ net.proto_dav:
   fr: "WebDAV"
   ko: "WebDAV"
 net.sftp_intro:
-  en: Browse a server over SSH
-  zh-TW: 透過 SSH 瀏覽伺服器
-  zh-CN: 通过 SSH 浏览服务器
-  de: Server über SSH durchsuchen
-  es: Explorar un servidor mediante SSH
-  pt-BR: Navegue em um servidor via SSH
-  ja: SSH でサーバーを参照します
-  ru: "Просмотр сервера по SSH"
-  fr: "Parcourir un serveur via SSH"
-  ko: "SSH로 서버를 탐색합니다"
+  en: 'Folder examples: /home/alex (Linux) or C:\Users\Alex (Windows)'
+  zh-TW: '資料夾範例：/home/alex (Linux) 或 C:\Users\Alex (Windows)'
+  zh-CN: '文件夹示例：/home/alex (Linux) 或 C:\Users\Alex (Windows)'
+  de: 'Ordnerbeispiele: /home/alex (Linux) oder C:\Users\Alex (Windows)'
+  es: 'Ejemplos de carpeta: /home/alex (Linux) o C:\Users\Alex (Windows)'
+  pt-BR: 'Exemplos de pasta: /home/alex (Linux) ou C:\Users\Alex (Windows)'
+  ja: 'フォルダーの例：/home/alex (Linux)、C:\Users\Alex (Windows)'
+  ru: 'Примеры папок: /home/alex (Linux) или C:\Users\Alex (Windows)'
+  fr: 'Exemples de dossiers : /home/alex (Linux) ou C:\Users\Alex (Windows)'
+  ko: '폴더 예시: /home/alex (Linux) 또는 C:\Users\Alex (Windows)'
 net.dav_intro:
   en: "Browse a WebDAV server over https (Nextcloud, NAS, ...)"
   zh-TW: "透過 https 瀏覽 WebDAV 伺服器（Nextcloud、NAS 等）"
@@ -576,3 +609,300 @@ net.insecure_allow:
   ru: "Разрешить для этого расположения"
   fr: "Autoriser pour cet emplacement"
   ko: "이 위치에 허용"
+net.computers:
+  en: Computers
+  zh-TW: 電腦
+  zh-CN: 计算机
+  de: Computer
+  es: Equipos
+  pt-BR: Computadores
+  ja: コンピューター
+  ru: "Компьютеры"
+  fr: "Ordinateurs"
+  ko: "컴퓨터"
+net.other_devices:
+  en: Other devices
+  zh-TW: 其他裝置
+  zh-CN: 其他设备
+  de: Andere Geräte
+  es: Otros dispositivos
+  pt-BR: Outros dispositivos
+  ja: その他のデバイス
+  ru: "Другие устройства"
+  fr: "Autres appareils"
+  ko: "기타 장치"
+net.discovering:
+  en: Searching for devices…
+  zh-TW: 正在搜尋裝置…
+  zh-CN: 正在搜索设备…
+  de: Geräte werden gesucht…
+  es: Buscando dispositivos…
+  pt-BR: Procurando dispositivos…
+  ja: デバイスを検索しています…
+  ru: "Поиск устройств…"
+  fr: "Recherche d’appareils…"
+  ko: "장치 검색 중…"
+net.empty:
+  en: No devices found. Check that network discovery is enabled in Windows.
+  zh-TW: 找不到裝置。請確認 Windows 已開啟網路探索。
+  zh-CN: 未找到设备。请检查 Windows 是否已启用网络发现。
+  de: Keine Geräte gefunden. Prüfen Sie, ob die Netzwerkerkennung in Windows aktiviert ist.
+  es: No se encontraron dispositivos. Compruebe si la detección de redes está activada en Windows.
+  pt-BR: Nenhum dispositivo encontrado. Verifique se a descoberta de rede está ativada no Windows.
+  ja: デバイスが見つかりません。Windows でネットワーク探索が有効になっているか確認してください。
+  ru: "Устройства не найдены. Проверьте, включено ли сетевое обнаружение в Windows."
+  fr: "Aucun appareil trouvé. Vérifiez que la découverte du réseau est activée dans Windows."
+  ko: "장치를 찾을 수 없습니다. Windows에서 네트워크 검색이 켜져 있는지 확인하세요."
+net.discovery_failed:
+  en: Couldn’t retrieve the device list
+  zh-TW: 無法取得裝置清單
+  zh-CN: 无法获取设备列表
+  de: Geräteliste konnte nicht abgerufen werden
+  es: No se pudo obtener la lista de dispositivos
+  pt-BR: Não foi possível obter a lista de dispositivos
+  ja: デバイスの一覧を取得できませんでした
+  ru: "Не удалось получить список устройств"
+  fr: "Impossible de récupérer la liste des appareils"
+  ko: "장치 목록을 가져올 수 없습니다"
+net.network_drives:
+  en: Network drives
+  zh-TW: 網路磁碟機
+  zh-CN: 网络驱动器
+  de: Netzlaufwerke
+  es: Unidades de red
+  pt-BR: Unidades de rede
+  ja: ネットワーク ドライブ
+  ru: "Сетевые диски"
+  fr: "Lecteurs réseau"
+  ko: "네트워크 드라이브"
+net.shares:
+  en: Shared folders
+  zh-TW: 共用資料夾
+  zh-CN: 共享文件夹
+  de: Freigegebene Ordner
+  es: Carpetas compartidas
+  pt-BR: Pastas compartilhadas
+  ja: 共有フォルダー
+  ru: "Общие папки"
+  fr: "Dossiers partagés"
+  ko: "공유 폴더"
+net.discovery_settings:
+  en: Sharing settings
+  zh-TW: 共用設定
+  zh-CN: 共享设置
+  de: Freigabeeinstellungen
+  es: Configuración de uso compartido
+  pt-BR: Configurações de compartilhamento
+  ja: 共有設定
+  ru: "Параметры общего доступа"
+  fr: "Paramètres de partage"
+  ko: "공유 설정"
+net.device:
+  en: Network device
+  zh-TW: 網路裝置
+  zh-CN: 网络设备
+  de: Netzwerkgerät
+  es: Dispositivo de red
+  pt-BR: Dispositivo de rede
+  ja: ネットワーク デバイス
+  ru: "Сетевое устройство"
+  fr: "Appareil réseau"
+  ko: "네트워크 장치"
+net.device_info:
+  en: Device information
+  zh-TW: 裝置資訊
+  zh-CN: 设备信息
+  de: Geräteinformationen
+  es: Información del dispositivo
+  pt-BR: Informações do dispositivo
+  ja: デバイス情報
+  ru: "Сведения об устройстве"
+  fr: "Informations sur l’appareil"
+  ko: "장치 정보"
+net.diagnostics:
+  en: Diagnostic information
+  zh-TW: 診斷資訊
+  zh-CN: 诊断信息
+  de: Diagnoseinformationen
+  es: Información de diagnóstico
+  pt-BR: Informações de diagnóstico
+  ja: 診断情報
+  ru: "Диагностическая информация"
+  fr: "Informations de diagnostic"
+  ko: "진단 정보"
+net.manufacturer:
+  en: Manufacturer
+  zh-TW: 製造商
+  zh-CN: 制造商
+  de: Hersteller
+  es: Fabricante
+  pt-BR: Fabricante
+  ja: 製造元
+  ru: "Изготовитель"
+  fr: "Fabricant"
+  ko: "제조업체"
+net.model:
+  en: Model
+  zh-TW: 型號
+  zh-CN: 型号
+  de: Modell
+  es: Modelo
+  pt-BR: Modelo
+  ja: モデル
+  ru: "Модель"
+  fr: "Modèle"
+  ko: "모델"
+net.model_number:
+  en: Model number
+  zh-TW: 型號編號
+  zh-CN: 型号编号
+  de: Modellnummer
+  es: Número de modelo
+  pt-BR: Número do modelo
+  ja: モデル番号
+  ru: "Номер модели"
+  fr: "Numéro de modèle"
+  ko: "모델 번호"
+net.webpage:
+  en: Web page
+  zh-TW: 網頁
+  zh-CN: 网页
+  de: Webseite
+  es: Página web
+  pt-BR: Página da Web
+  ja: Web ページ
+  ru: "Веб-страница"
+  fr: "Page web"
+  ko: "웹 페이지"
+net.serial:
+  en: Serial number
+  zh-TW: 序號
+  zh-CN: 序列号
+  de: Seriennummer
+  es: Número de serie
+  pt-BR: Número de série
+  ja: シリアル番号
+  ru: "Серийный номер"
+  fr: "Numéro de série"
+  ko: "일련 번호"
+net.mac:
+  en: MAC address
+  zh-TW: MAC 位址
+  zh-CN: MAC 地址
+  de: MAC-Adresse
+  es: Dirección MAC
+  pt-BR: Endereço MAC
+  ja: MAC アドレス
+  ru: "MAC-адрес"
+  fr: "Adresse MAC"
+  ko: "MAC 주소"
+net.unique_id:
+  en: Unique ID
+  zh-TW: 唯一識別碼
+  zh-CN: 唯一标识符
+  de: Eindeutige ID
+  es: Identificador único
+  pt-BR: ID exclusivo
+  ja: 一意の ID
+  ru: "Уникальный код"
+  fr: "Identifiant unique"
+  ko: "고유 ID"
+net.ip:
+  en: IP address
+  zh-TW: IP 位址
+  zh-CN: IP 地址
+  de: IP-Adresse
+  es: Dirección IP
+  pt-BR: Endereço IP
+  ja: IP アドレス
+  ru: "IP-адрес"
+  fr: "Adresse IP"
+  ko: "IP 주소"
+net.unavailable:
+  en: Unavailable
+  zh-TW: 無法使用
+  zh-CN: 不可用
+  de: Nicht verfügbar
+  es: No disponible
+  pt-BR: Indisponível
+  ja: 利用不可
+  ru: "Недоступно"
+  fr: "Indisponible"
+  ko: "사용할 수 없음"
+net.category:
+  en: Category
+  zh-TW: 類別
+  zh-CN: 类别
+  de: Kategorie
+  es: Categoría
+  pt-BR: Categoria
+  ja: カテゴリ
+  ru: "Категория"
+  fr: "Catégorie"
+  ko: "범주"
+net.manufacturer_url:
+  en: Manufacturer’s website
+  zh-TW: 製造商網站
+  zh-CN: 制造商网站
+  de: Website des Herstellers
+  es: Sitio web del fabricante
+  pt-BR: Site do fabricante
+  ja: 製造元の Web サイト
+  ru: "Сайт изготовителя"
+  fr: "Site du fabricant"
+  ko: "제조업체 웹 사이트"
+net.model_url:
+  en: Model page
+  zh-TW: 型號頁面
+  zh-CN: 型号页面
+  de: Modellseite
+  es: Página del modelo
+  pt-BR: Página do modelo
+  ja: モデルのページ
+  ru: "Страница модели"
+  fr: "Page du modèle"
+  ko: "모델 페이지"
+net.open_device:
+  en: Open device
+  zh-TW: 開啟裝置
+  zh-CN: 打开设备
+  de: Gerät öffnen
+  es: Abrir dispositivo
+  pt-BR: Abrir dispositivo
+  ja: デバイスを開く
+  ru: "Открыть устройство"
+  fr: "Ouvrir l’appareil"
+  ko: "장치 열기"
+net.copy_details:
+  en: Copy details
+  zh-TW: 複製詳細資料
+  zh-CN: 复制详细信息
+  de: Details kopieren
+  es: Copiar detalles
+  pt-BR: Copiar detalhes
+  ja: 詳細をコピー
+  ru: "Копировать сведения"
+  fr: "Copier les détails"
+  ko: "세부 정보 복사"
+net.copy_address:
+  en: Copy address
+  zh-TW: 複製位址
+  zh-CN: 复制地址
+  de: Adresse kopieren
+  es: Copiar dirección
+  pt-BR: Copiar endereço
+  ja: アドレスをコピー
+  ru: "Копировать адрес"
+  fr: "Copier l’adresse"
+  ko: "주소 복사"
+net.open_webpage:
+  en: Open web page
+  zh-TW: 開啟網頁
+  zh-CN: 打开网页
+  de: Webseite öffnen
+  es: Abrir página web
+  pt-BR: Abrir página da Web
+  ja: Web ページを開く
+  ru: "Открыть веб-страницу"
+  fr: "Ouvrir la page web"
+  ko: "웹 페이지 열기"

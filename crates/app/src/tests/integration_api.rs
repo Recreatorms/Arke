@@ -160,6 +160,34 @@ fn home_shows_as_its_own_kind(cx: &mut TestAppContext) {
     assert_eq!(pane["selection"], json!([]));
 }
 
+#[gpui::test]
+fn reveal_must_not_select_in_the_folder_hidden_under_home(cx: &mut TestAppContext) {
+    let services = Services {
+        fs: folders(),
+        shell: Arc::new(FakeShell::default()),
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let (ws, cx) = setup_workspace_services(cx, services.clone(), PathBuf::from(r"C:\work"));
+    let original = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &original, "load", loaded(r"C:\work"));
+    open_home(cx, false);
+    assert!(ws.update(cx, |ws, _| ws.page_shown()));
+
+    let folder = Path::new(r"C:\work");
+    for name in ["a.txt", "b.txt"] {
+        assert!(cx.cx.update(|cx| {
+            crate::open_request::select_items(cx, &services, folder, &[folder.join(name)])
+        }));
+        let visible = ws.update(cx, |ws, _| {
+            assert!(!ws.page_shown());
+            assert_eq!(ws.tab_views().count(), 2);
+            ws.active_view().clone()
+        });
+        wait_until(cx, &visible, "revealed folder", loaded(r"C:\work"));
+        assert_eq!(visible.read_with(cx, |v, _| selected_names(v)), vec![name]);
+    }
+}
+
 /// What a window publishes is what the API answers with, and it follows changes.
 #[gpui::test]
 fn the_published_state_follows_the_window(cx: &mut TestAppContext) {

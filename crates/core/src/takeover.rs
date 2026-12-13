@@ -238,7 +238,21 @@ pub fn parse_explorer_args(args: &str) -> Option<ExplorerLaunch> {
             }
         }
     }
-    let location = explorer_location(&object?)?;
+    let mut object = object?;
+    // Some launchers pass /select, followed by a drive path with forward or mixed
+    // separators. Explorer may exit without ever creating a folder window for it.
+    // Normalize only the item, before the usual checks for relative paths, streams,
+    // empty components and shell objects. Do not reinterpret URLs or device paths.
+    if select
+        && matches!(
+            object.as_bytes(),
+            [b'a'..=b'z' | b'A'..=b'Z', b':', b'/' | b'\\', ..]
+        )
+        && object.contains('/')
+    {
+        object = object.replace('/', r"\");
+    }
+    let location = explorer_location(&object)?;
     if !select {
         return Some(ExplorerLaunch {
             location,
@@ -1151,6 +1165,34 @@ mod tests {
             None
         );
         assert_eq!(parse_explorer_args("/select"), None);
+    }
+
+    #[test]
+    fn select_accepts_drive_paths_from_cross_platform_launchers() {
+        assert_eq!(
+            parse_explorer_args("/select, P:/project/build/Release/game.exe"),
+            launch(r"P:\project\build\Release", Some("game.exe"))
+        );
+        assert_eq!(
+            parse_explorer_args(r#"/SELECT,"D:\work/Мои файлы/one, two.zip""#),
+            launch(r"D:\work\Мои файлы", Some("one, two.zip"))
+        );
+        assert_eq!(
+            parse_explorer_args("/select,c:/file.txt"),
+            launch(r"c:\", Some("file.txt"))
+        );
+        for invalid in [
+            "/select,P:/",
+            "/select,P:dir/name",
+            "/select,P:/dir/../name",
+            "/select,P:/dir//name",
+            "/select,P:/dir/file:stream",
+            "/select,//?/P:/dir/file",
+            "/select,file:///P:/dir/file",
+            "/select,https://example.org/file",
+        ] {
+            assert_eq!(parse_explorer_args(invalid), None, "{invalid}");
+        }
     }
 
     #[test]

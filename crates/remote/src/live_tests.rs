@@ -43,6 +43,44 @@ fn remotes(cache: &Path) -> Arc<Remotes> {
     })
 }
 
+/// Measures just the walk on a warm connection. No timing threshold on shared runners.
+#[test]
+#[ignore = "loopback SSH latency benchmark"]
+fn sftp_usage_latency() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    let (root, _root) = temp_dir("sizes");
+    let (cache, _cache) = temp_dir("cache");
+    for n in 0..64 {
+        let dir = root.join(format!("dir{n}"));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("sizes.txt"), [0u8; 100]).unwrap();
+        std::fs::write(dir.join("data.jpg"), [0u8; 200]).unwrap();
+    }
+    let port = crate::testing::serve_sftp_with_rtt(root, 9, Duration::from_millis(25));
+    let hub = remotes(&cache);
+    let url = RemoteUrl::from_path(Path::new(&format!("sftp://{USER}@127.0.0.1:{port}/"))).unwrap();
+    let Err(RemoteError::HostKeyUnknown(key)) = hub.list(&url) else {
+        panic!("expected an unknown host key");
+    };
+    hub.trust(&key).unwrap();
+    hub.sign_in(&url, Some(PASSWORD.into()), false).unwrap();
+    let fs = crate::RoutingFs::new(arke_core::fake::FakeFs::new(), hub);
+    for _ in 0..3 {
+        let start = Instant::now();
+        let space =
+            arke_core::dirsize::usage(&fs, &url.to_path(), 0, &AtomicBool::new(false), &mut |_| {})
+                .unwrap();
+        eprintln!("64 directories, 128 files, 25ms RTT: {:?}", start.elapsed());
+        assert_eq!(
+            (space.usage.files, space.usage.folders, space.usage.bytes),
+            (128, 64, 19200)
+        );
+        assert!(!space.usage.partial);
+        assert!(space.children.iter().all(|(_, bytes)| *bytes == 300));
+    }
+}
+
 /// #1030: an RSA key file signs in to a real OpenSSH server, which the test server can't check
 /// (russh without RSA). `ARKE_TEST_SFTP` is the server (`sftp://user@host/`), `ARKE_TEST_KEY` a key
 /// file it takes.

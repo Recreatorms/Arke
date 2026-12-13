@@ -513,7 +513,11 @@ impl Sidebar {
         if props.settings_open
             || props.whats_new_open
             || props.welcome_open
-            || ((props.recycle_open || props.home_open || props.favorites_open || props.wsl_open)
+            || ((props.recycle_open
+                || props.home_open
+                || props.favorites_open
+                || props.network_open
+                || props.wsl_open)
                 && !can_back)
         {
             // With Settings open, or a page with nothing before it, back closes

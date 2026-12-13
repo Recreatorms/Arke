@@ -651,7 +651,7 @@ impl Explorer {
                 .filter(|e| !e.concealed(show_hidden))
                 .map(|e| {
                     let name = e.name.to_string();
-                    let path = dir.join(&name);
+                    let path = arke_core::remote::child_path(dir, &name);
                     PopupItem::folder(name, path)
                 })
                 .collect();
@@ -752,7 +752,7 @@ impl Explorer {
                 self.path_bar.suggest.items = matching(names, &prefix)
                     .into_iter()
                     .map(|n| {
-                        let path = dir.join(&n);
+                        let path = arke_core::remote::child_path(&dir, &n);
                         (n, path)
                     })
                     .collect();
@@ -1770,6 +1770,7 @@ fn home_crumb(page: Option<arke_core::NavPage>) -> AnyElement {
                 .child(
                     match page {
                         Some(arke_core::NavPage::ThisPc) => t!("sidebar.this_pc"),
+                        Some(arke_core::NavPage::Network) => t!("sidebar.network"),
                         Some(arke_core::NavPage::Wsl) => t!("sidebar.wsl"),
                         Some(arke_core::NavPage::Favorites) => t!("sidebar.favorites"),
                         _ => t!("home.title"),

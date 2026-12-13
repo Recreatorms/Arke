@@ -457,7 +457,10 @@ impl Explorer {
                 view.iter().find(|e| e.name == *name)?
             }
         };
-        Some((model.path.join(&*entry.name), entry.clone()))
+        Some((
+            arke_core::remote::child_path(&model.path, &entry.name),
+            entry.clone(),
+        ))
     }
 
     /// What the preview draws from this pane's state.

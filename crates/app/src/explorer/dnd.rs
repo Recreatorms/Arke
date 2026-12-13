@@ -2486,10 +2486,12 @@ impl Explorer {
         } else {
             vec![at]
         };
-        dragged
-            .iter()
-            .all(|e| e.is_dir_like())
-            .then(|| dragged.iter().map(|e| model.path.join(&*e.name)).collect())
+        dragged.iter().all(|e| e.is_dir_like()).then(|| {
+            dragged
+                .iter()
+                .map(|e| arke_core::remote::child_path(&model.path, &e.name))
+                .collect()
+        })
     }
 
     /// What to build the drag image from for item `ix`, the one under the cursor.

@@ -3,7 +3,6 @@
 //! several want one (#407).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 
@@ -80,9 +79,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shell = Arc::clone(&self.services.shell);
-        let remotes = Arc::clone(&self.services.remotes);
-        let dialog = cx.new(|cx| NetDialog::new(kind, shell, remotes, window, cx));
+        let dialog = cx.new(|cx| NetDialog::new(kind, self.services.clone(), window, cx));
         let events = cx.subscribe_in(&dialog, window, Self::on_net_dialog);
         self.dialogs.net = Some(NetDialogSlot {
             dialog,

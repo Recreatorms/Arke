@@ -147,6 +147,7 @@ impl Workspace {
                     saved.page,
                     Some(
                         crate::settings::SessionPage::ThisPc
+                            | crate::settings::SessionPage::Network
                             | crate::settings::SessionPage::Wsl
                             | crate::settings::SessionPage::Favorites
                     )
@@ -162,6 +163,10 @@ impl Workspace {
                 Some(crate::settings::SessionPage::ThisPc) => {
                     self.active = tab_ix;
                     self.open_browser_page(true, false, false, window, cx);
+                }
+                Some(crate::settings::SessionPage::Network) => {
+                    self.active = tab_ix;
+                    self.open_network(false, window, cx);
                 }
                 Some(crate::settings::SessionPage::Wsl) => {
                     self.active = tab_ix;

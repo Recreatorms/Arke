@@ -494,6 +494,11 @@ pub(crate) fn select_items(
             continue;
         };
         let done = workspace.update(cx, |workspace, window, cx| {
+            // A page can cover an explorer that still remembers this folder. Selecting
+            // behind it would acknowledge the request while leaving the page on screen.
+            if workspace.page_shown() {
+                return false;
+            }
             let done = workspace.active_view().update(cx, |view, cx| {
                 view.select_in_folder(folder, shown.clone(), cx)
             });

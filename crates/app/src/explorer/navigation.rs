@@ -285,6 +285,7 @@ impl Explorer {
         self.probe_disc(&path, cx);
         self.pending = Some(PendingNav {
             explicit_open: false,
+            from_page: self.page,
             #[cfg(windows)]
             tried_admin,
             generation,
@@ -428,7 +429,7 @@ impl Explorer {
     fn retry(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.error = None;
         self.error_action = None;
-        let kind = if self.current_path() == Some(path.as_path()) {
+        let kind = if self.page.is_none() && self.current_path() == Some(path.as_path()) {
             NavKind::Refresh
         } else {
             NavKind::New
@@ -548,7 +549,11 @@ impl Explorer {
 
     /// State for the sidebar nav buttons: (can go back, can go forward, can refresh).
     pub(crate) const fn nav_state(&self) -> (bool, bool, bool) {
-        (self.can_go(true), self.can_go(false), self.model.is_some())
+        (
+            self.can_go(true),
+            self.can_go(false),
+            self.model.is_some() || matches!(self.page, Some(NavPage::Network)),
+        )
     }
 
     /// Whether this pane's own history can go back (or forward). Never in a pinned tab: its
@@ -801,7 +806,7 @@ impl Explorer {
         let Some(here) = self.display_path().map(Path::to_path_buf) else {
             return;
         };
-        if is_wsl_root(&here) {
+        if is_wsl_root(&here) || is_network_root(&here) {
             cx.emit(ExplorerEvent::UpToHome(here));
         } else if let Some(parent) = crate::archive_browser::parent(&here) {
             // From a share root (`\\server\docs`) up to the server: select the share.
@@ -818,17 +823,24 @@ impl Explorer {
     /// Whether Up can go to a parent folder or a device overview.
     pub(super) fn can_go_up(&self) -> bool {
         self.display_path().is_some_and(|p| {
-            is_wsl_root(p) || crate::archive_browser::parent(p).is_some() || is_drive_root(p)
+            is_wsl_root(p)
+                || is_network_root(p)
+                || crate::archive_browser::parent(p).is_some()
+                || is_drive_root(p)
         })
     }
 
     /// Whether Up leaves the folder shown (or opening) for a device overview.
     pub(crate) fn at_drive_root(&self) -> bool {
         self.display_path()
-            .is_some_and(|p| is_drive_root(p) || is_wsl_root(p))
+            .is_some_and(|p| is_drive_root(p) || is_wsl_root(p) || is_network_root(p))
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Some(NavPage::Network) {
+            crate::home::refresh_network(cx);
+            return;
+        }
         if self.in_archive() {
             self.archive_cache.clear();
         }
@@ -923,6 +935,12 @@ fn is_drive_root(path: &Path) -> bool {
         path.components().next(),
         Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
     ) && path.parent().is_none()
+}
+
+fn is_network_root(path: &Path) -> bool {
+    arke_core::net::share_server(path).is_some()
+        || arke_core::remote::RemoteUrl::from_path(path)
+            .is_some_and(|url| url.scheme != arke_core::remote::Scheme::Mtp && url.is_root())
 }
 
 fn is_wsl_root(path: &Path) -> bool {

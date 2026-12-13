@@ -325,6 +325,41 @@ pub(super) fn count_space(
             base.on_disk = before + on_disk_of(&row.entry, details, cluster);
         }
     }
+    // One shared queue for a multi-folder SFTP selection. Otherwise each root has
+    // to wait for all the preceding roots, even if they contain just a handful of files.
+    if !single && rows.iter().all(|row| arke_core::remote::is_sftp(&row.path)) {
+        let folders: Vec<_> = rows.iter().filter(|row| row.entry.is_dir_like()).collect();
+        if folders.len() > 1 {
+            let roots = folders
+                .iter()
+                .enumerate()
+                .map(|(i, row)| (row.path.clone(), i))
+                .collect();
+            let report = |groups: &[Usage], state| {
+                let mut usage = base;
+                let children = folders
+                    .iter()
+                    .zip(groups)
+                    .map(|(row, group)| {
+                        usage += *group;
+                        (row.path.clone(), group.bytes)
+                    })
+                    .collect();
+                let _ = tx.send(Msg::Space(Space { usage, children }, state));
+            };
+            if let Some(groups) = dirsize::usage_of_many(
+                &*services.fs,
+                roots,
+                folders.len(),
+                cluster,
+                cancel,
+                &mut |groups| report(groups, Counting::Running),
+            ) {
+                report(&groups, Counting::Done);
+            }
+            return;
+        }
+    }
     let mut done = Space {
         usage: base,
         children: Vec::new(),

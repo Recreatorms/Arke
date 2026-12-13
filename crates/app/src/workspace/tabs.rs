@@ -32,6 +32,7 @@ pub(super) struct ClosedTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClosedPage {
     ThisPc,
+    Network,
     Wsl,
     Favorites,
     Home,
@@ -349,8 +350,10 @@ impl Workspace {
                 let computer =
                     action == crate::settings::LastTabAction::ThisPc || Self::home_disabled(cx);
                 let split = self.tabs[ix].is_split();
-                if split || !self.home_open()
+                if split
+                    || !self.home_open()
                     || self.favorites_open()
+                    || self.network_open()
                     || self.wsl_open()
                     || self.computer_open() != computer
                 {
@@ -392,6 +395,7 @@ impl Workspace {
         }
         let page = match self.tab_page(ix) {
             Some(crate::settings::SessionPage::ThisPc) => Some(ClosedPage::ThisPc),
+            Some(crate::settings::SessionPage::Network) => Some(ClosedPage::Network),
             Some(crate::settings::SessionPage::Wsl) => Some(ClosedPage::Wsl),
             Some(crate::settings::SessionPage::Favorites) => Some(ClosedPage::Favorites),
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
@@ -457,6 +461,7 @@ impl Workspace {
         self.active = at;
         match closed.page {
             Some(ClosedPage::ThisPc) => self.open_browser_page(true, false, false, window, cx),
+            Some(ClosedPage::Network) => self.open_network(false, window, cx),
             Some(ClosedPage::Wsl) => self.open_wsl(false, window, cx),
             Some(ClosedPage::Favorites) => self.open_favorites(false, window, cx),
             Some(ClosedPage::Home) => self.open_home_fresh(false, false, window, cx),
@@ -853,7 +858,9 @@ impl Workspace {
         }
         // A page over the tab gives way, even when the folder clicked is the one under it (#98);
         // the tab stays.
-        self.drop_shown_page();
+        if !self.network_open() {
+            self.drop_shown_page();
+        }
         let view = self.active_view().clone();
         view.update(cx, |e, cx| e.open_requested_folder(path, cx));
         self.focus_active(window, cx);

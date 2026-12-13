@@ -69,16 +69,21 @@ pub fn file_icon(path: &Path, size: u32) -> Option<Thumbnail> {
     // SAFETY: COM is initialized on this thread; w is NUL-terminated and outlives the call.
     let factory: IShellItemImageFactory =
         unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }.ok()?;
+    let mut icon = shell_icon(&factory, size)?;
+    if path.extension().is_some_and(is_link_extension) {
+        add_link_arrow(&mut icon, size);
+    }
+    Some(icon)
+}
+
+/// Read a shell item's own icon without requesting thumbnails or resolving a new path.
+pub(super) fn shell_icon(factory: &IShellItemImageFactory, size: u32) -> Option<Thumbnail> {
     let edge = i32::try_from(size).ok()?;
     // SAFETY: factory is a valid interface; ICONONLY doesn't load thumbnail providers.
     let bitmap = unsafe { factory.GetImage(SIZE { cx: edge, cy: edge }, SIIGBF_ICONONLY) }.ok()?;
     // SAFETY: GetImage hands us ownership of the HBITMAP; deleted on drop, after it is read.
     let bitmap = unsafe { Owned::new(bitmap) };
-    let mut icon = bitmap_pixels(*bitmap)?;
-    if path.extension().is_some_and(is_link_extension) {
-        add_link_arrow(&mut icon, size);
-    }
-    Some(icon)
+    bitmap_pixels(*bitmap)
 }
 
 /// Whether files with this extension are shortcuts (`.lnk`, `.url`), which File Explorer draws

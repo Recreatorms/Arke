@@ -14,6 +14,71 @@ use crate::shell::PlaceKind;
 use crate::workspace::Workspace;
 
 impl Workspace {
+    pub(in crate::workspace) fn add_network_location(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let used: Vec<char> = self
+            .active_view()
+            .read(cx)
+            .places
+            .iter()
+            .filter(|p| matches!(p.kind, PlaceKind::Drive { .. }))
+            .filter_map(|p| p.path.to_string_lossy().chars().next())
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        let letters = ('D'..='Z').filter(|c| !used.contains(c)).collect();
+        self.open_net_dialog(
+            crate::net_dialog::NetDialogKind::Map { letters },
+            None,
+            window,
+            cx,
+        );
+    }
+
+    pub(in crate::workspace) fn add_ssh(
+        &mut self,
+        host: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_network_location(window, cx);
+        if let Some(dialog) = self.dialogs.net() {
+            dialog.update(cx, |dialog, cx| {
+                dialog.prepare_ssh(host, window, cx);
+            });
+        }
+    }
+
+    #[cfg(windows)]
+    fn open_ssh_terminal(&self, path: &Path, cx: &mut Context<Self>) {
+        let Some(place) = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .remote_places
+            .iter()
+            .find(|place| place.url == path)
+            .cloned()
+        else {
+            return;
+        };
+        let view = self.active_view().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::platform::windows::ssh_terminal::open(&place) })
+                .await;
+            if let Err(message) = result {
+                let _ = view.update(cx, |v, cx| {
+                    v.notice.text = Some(message);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Does what the sidebar asked.
     pub(in crate::workspace) fn on_sidebar_event(
         &mut self,
@@ -189,6 +254,11 @@ impl Workspace {
                     .update(cx, |e, cx| e.open_properties(vec![(path, folder)], cx));
             }
             SidebarAction::OpenTerminal(path) => {
+                #[cfg(windows)]
+                if arke_core::remote::is_remote(&path) {
+                    self.open_ssh_terminal(&path, cx);
+                    return;
+                }
                 let shell = Arc::clone(&self.services.shell);
                 crate::explorer::spawn_thread("terminal", move || {
                     if let Err(e) = shell.open_terminal(&path) {
@@ -360,25 +430,61 @@ impl Workspace {
                 })
                 .detach();
             }
-            SidebarAction::MapDrive => {
-                // Free drive letters (D to Z), derived from the drives already listed instead of asking the system.
-                let used: Vec<char> = self
-                    .active_view()
-                    .read(cx)
-                    .places
-                    .iter()
-                    .filter(|p| matches!(p.kind, PlaceKind::Drive { .. }))
-                    .filter_map(|p| p.path.to_string_lossy().chars().next())
-                    .map(|c| c.to_ascii_uppercase())
-                    .collect();
-                let letters = ('D'..='Z').filter(|c| !used.contains(c)).collect();
-                self.open_net_dialog(
-                    crate::net_dialog::NetDialogKind::Map { letters },
-                    None,
-                    window,
-                    cx,
-                );
+            SidebarAction::MapDrive => self.add_network_location(window, cx),
+            SidebarAction::AddSsh(host) => self.add_ssh(host, window, cx),
+            SidebarAction::NetworkRefresh => crate::home::network::refresh_network(cx),
+            SidebarAction::NetworkSettings => {
+                crate::workspace::update_page::open_url("ms-settings:network-advancedsharing", cx)
             }
+            SidebarAction::DeviceProperties(id) => {
+                if let Some(device) = crate::home::network::device(&id, cx) {
+                    let services = self.active_view().read(cx).services.clone();
+                    cx.defer(move |cx| {
+                        crate::properties::open_network(services, device, cx);
+                    });
+                }
+            }
+            SidebarAction::CopyDevice(id) => {
+                if let Some(device) = crate::home::network::device(&id, cx) {
+                    let text = device.copy_details();
+                    let shell = Arc::clone(&self.services.shell);
+                    crate::explorer::spawn_thread("copy-device", move || {
+                        let _ = shell.set_clipboard_text(&text);
+                    });
+                }
+            }
+            SidebarAction::DeviceWebpage(id) => {
+                if let Some(device) = crate::home::network::device(&id, cx)
+                    && let Some(url) = device.webpage()
+                {
+                    crate::workspace::update_page::open_url(url, cx);
+                }
+            }
+            #[cfg(windows)]
+            SidebarAction::OpenDevice(id) => {
+                let owner = crate::explorer::Explorer::owner_from(window);
+                let Some(device) = crate::home::network::device(&id, cx).and_then(|d| d.native)
+                else {
+                    return;
+                };
+                let view = self.active_view().downgrade();
+                cx.spawn(async move |_, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(
+                            async move { arke_platform::windows::net::open_device(&device, owner) },
+                        )
+                        .await;
+                    if let Err(error) = result {
+                        let _ = view.update(cx, |v, cx| {
+                            v.notice.text = Some(error.to_string());
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+
             SidebarAction::DisconnectDrive(drive) => self.disconnect_drive(drive, cx),
             SidebarAction::EjectDrive(drive) => self.eject_drive(drive, cx),
             SidebarAction::ToggleSearchNetwork(path) => {
