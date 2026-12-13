@@ -1,7 +1,7 @@
 //! Drawing the window: the title bar, the item at the top with its quick actions, the cards
 //! in one or two columns, and the footer.
 
-use arke_core::filetype::{FileKind, file_kind};
+use arke_core::filetype::FileKind;
 use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, ObjectFit, Render,
     Window, WindowControlArea, div, img, prelude::*, px, svg,
@@ -15,8 +15,9 @@ use super::{
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::chrome::ChromeExt as _;
 use crate::drive_badges::{DriveBadge, DriveIconLocation, with_drive_badges};
-use crate::explorer::{caption_group, kind_icon};
+use crate::explorer::{caption_group, entry_icon, kind_icon};
 use crate::theme::{self, UiFont as _};
 
 /// From this width on the cards sit in two columns, below it in one.
@@ -81,7 +82,7 @@ impl Properties {
                 .size(HERO_ICON)
                 .text_color(theme::text_muted())
                 .into_any_element(),
-            (None, Some(row)) => kind_icon(file_kind(&row.entry), px(60.)),
+            (None, Some(row)) => entry_icon(&row.entry, px(60.)),
             (None, None) => kind_icon(
                 if !self.rows().is_empty() && self.rows().iter().all(|r| r.entry.is_dir_like()) {
                     FileKind::Folder
@@ -319,7 +320,7 @@ impl Properties {
             .child(
                 div()
                     .id("props-titlebar")
-                    .window_control_area(WindowControlArea::Drag)
+                    .caption_area(WindowControlArea::Drag)
                     .flex_1()
                     .h_full()
                     .px(theme::s_16())
@@ -378,7 +379,7 @@ impl Properties {
                         div()
                             .flex()
                             .gap(theme::s_8())
-                            .when(self.page == super::PropertyPage::General && self.network.as_ref().is_none_or(|d| d.has_native()), |d| {
+                            .when(cfg!(windows) && self.page == super::PropertyPage::General && self.network.as_ref().is_none_or(|d| d.has_native()), |d| {
                                 d.child(button(
                                     "props-native",
                                     t!("props.windows_properties"),
@@ -556,6 +557,7 @@ impl Render for Properties {
             // this window is sized to show its content.
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PrevControl, window, cx| window.focus_prev(cx))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -583,6 +585,6 @@ impl Render for Properties {
                             .child(body),
                     ),
             )
-            .child(self.footer(cx)).into_any_element()
+            .child(self.footer(cx)).children(crate::chrome::resize_frame(window)).into_any_element()
     }
 }

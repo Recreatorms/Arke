@@ -3,9 +3,11 @@
 //! drives (as their letters), the vertical tabs and Settings stay one click away, with their names
 //! on hover.
 //!
-//! Resting the pointer on the column opens the full sidebar over the content until the pointer
-//! leaves it, like a browser's collapsed vertical tabs (right click the column to turn that off).
-//! Clicking the Shelf opens it the same way, since its items need the full width.
+//! Resting the pointer at the window's left edge, beside the column's buttons, opens the full
+//! sidebar over the content until the pointer leaves it, like a browser's collapsed vertical tabs
+//! (right click the column to turn that off). Only the edge: resting on the buttons, on the way
+//! to one of them, opened it by accident (#1154). Clicking the Shelf opens it the same way, since
+//! its items need the full width.
 
 use std::time::Duration;
 
@@ -20,7 +22,7 @@ use super::{ToggleSidebar, TooltipBelowExt as _, Workspace};
 use crate::layout::marks::{self, Mark};
 
 /// The full sidebar opened over the collapsed one: whether it is open, the hover changes that
-/// open and close it after a rest, and the copy fading out once it closed. Only this module reads
+/// open and close it after a rest, and a hold for in-place rename. Only this module reads
 /// or changes it; the rest of the window asks [`Peek::is_open`].
 #[derive(Default)]
 pub(super) struct Peek {
@@ -74,9 +76,18 @@ use crate::explorer::Explorer;
 use crate::settings::{SIDEBAR_PEEK_MAX_MS, SettingsStore};
 use crate::theme;
 
+/// How long the pointer must rest, still, on the column before the full sidebar opens over the
+/// content. Moving restarts it and a click cancels it: someone heading for a drive or a tab gets
+/// there and clicks without the sidebar opening under the pointer. A quarter of a second: half a
+/// second felt like waiting for it (#511, #520).
+pub(super) const PEEK_OPEN: Duration = Duration::from_millis(250);
+/// The strip along the window's left edge where resting opens the sidebar (#1154), at 100%:
+/// narrower than the margin left of the column's buttons (8 px), so it never takes a pointer
+/// heading for one of them. Maximized, the screen's edge stops the pointer in it.
+const PEEK_EDGE: f32 = 6.;
 /// How long the pointer can be outside the open sidebar before it closes (a slip past its edge
 /// doesn't close it).
-const PEEK_CLOSE: Duration = Duration::from_millis(200);
+pub(super) const PEEK_CLOSE: Duration = Duration::from_millis(200);
 
 fn icon(icon: Icon, selected: bool) -> AnyElement {
     svg()
@@ -99,16 +110,33 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let collapsing = !theme::sidebar_collapsed();
+        self.collapse_sidebar(collapsing, true, window, cx);
+    }
+
+    /// Collapses the sidebar to its column of icons or expands it (`collapse`), keeping the
+    /// setting. `slide`: expanding, the full sidebar slides out of the column, as for Ctrl+B; a
+    /// drag of its edge (#772) has it follow the pointer instead.
+    pub(super) fn collapse_sidebar(
+        &mut self,
+        collapse: bool,
+        slide: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.sidebar.update(cx, |s, cx| {
             s.peek.reset();
             cx.notify();
         });
-        let collapsing = !theme::sidebar_collapsed();
         // The keyboard in the sidebar would go with it: it moves to the folder (#795).
-        let had_keys = collapsing && self.sidebar.read(cx).focus.contains_focused(window, cx);
+        let had_keys = collapse && self.sidebar.read(cx).focus.contains_focused(window, cx);
         SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.sidebar_collapsed = collapsing, cx);
+            s.update(|st| st.sidebar_collapsed = collapse, cx);
         });
+        if !slide {
+            // A drag reads the new state on its next move, before settings propagate.
+            theme::set_sidebar_collapsed(collapse);
+        }
         cx.notify();
         if had_keys {
             self.focus_active(window, cx);
@@ -174,7 +202,8 @@ impl Workspace {
             return None;
         }
         let show_pen = !in_pane && (visible || editing);
-        let show_toggle = !settings.hide_sidebar_toggle;
+        let toggle_hidden = Self::sidebar_toggle_hidden(cx);
+        let show_toggle = editing || !toggle_hidden;
         (show_toggle || show_pen).then(|| {
             div()
                 .debug_selector(|| "sidebar-header-controls".to_owned())
@@ -186,6 +215,7 @@ impl Workspace {
                 .when(show_toggle, |d| {
                     d.child(
                         Self::sidebar_toggle()
+                            .when(toggle_hidden, |d| d.opacity(0.35))
                             .when(keyboard_stops, arke_ui::keynav::KeyStop::key_stop),
                     )
                 })
@@ -209,7 +239,7 @@ impl Workspace {
         })
     }
 
-    /// The button that collapses or expands the sidebar of window `ws`.
+    /// The button that collapses or expands the current window's sidebar.
     pub(crate) fn sidebar_toggle() -> gpui::Stateful<gpui::Div> {
         let label = if theme::sidebar_collapsed() {
             t!("sidebar.expand")
@@ -233,18 +263,48 @@ impl Workspace {
             .child(icon(Icon::Sidebar, false))
             // Below the button like Back and Forward beside it, not at the mouse (#246).
             .tooltip_below(format!("{label} (Ctrl+B)"))
+            // Where the layout editor finds it (`layout/marks.rs`).
+            .map(|d| marks::mark(d, Mark::Item(crate::layout::Item::SidebarToggle)))
+            // Hide it (#948), Ctrl+B staying; the navigation group's "Show hidden items" and the
+            // layout editor bring it back.
+            .on_mouse_down(MouseButton::Right, {
+                move |e: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                    let Some(ws) = window.root::<Workspace>().flatten() else { return };
+                    ws.update(cx, |this, cx| {
+                        let mut items =
+                            super::arrange::item_rows(crate::layout::Item::SidebarToggle, &[]);
+                        items.extend(super::arrange::area_rows(crate::layout::Area::Nav, cx));
+                        items.push(super::arrange::edit_row());
+                        this.open_sidebar_menu(e.position, items, cx);
+                    });
+                }
+            })
             .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 window.dispatch_action(Box::new(ToggleSidebar), cx);
             })
     }
 
-    /// The pointer entered, moved over or left the column: open the full sidebar over the content
-    /// once it has rested there, still, for a moment (when that is on). Moving again, clicking or
-    /// leaving before then cancels it.
-    fn rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+    /// Whether the sidebar's button was hidden (#948): it isn't drawn then, but while the layout
+    /// editor is open, faded, so it can be shown again.
+    pub(super) fn sidebar_toggle_hidden(cx: &App) -> bool {
+        SettingsStore::try_global(cx).is_some_and(|s| {
+            crate::layout::is_hidden(crate::layout::Item::SidebarToggle, &s.read(cx).settings)
+        })
+    }
+
+    /// Whether `x` (in the window) is in the strip along the window's left edge where resting
+    /// opens the collapsed sidebar ([`PEEK_EDGE`]).
+    fn at_peek_edge(x: gpui::Pixels) -> bool {
+        x < theme::scaled_px(PEEK_EDGE)
+    }
+
+    /// The pointer moved over or left the column: open the full sidebar over the content once it
+    /// has rested, still, at the window's edge (`at_edge`) for a moment (when that is on). Moving
+    /// again, moving off the edge, clicking or leaving before then cancels it.
+    fn rail_hovered(&mut self, at_edge: bool, cx: &mut Context<Self>) {
         let ticket = self.sidebar.update(cx, |s, _| s.peek.bump());
         let settings = &SettingsStore::global(cx).read(cx).settings;
-        if !hovered
+        if !at_edge
             || self.sidebar.read(cx).peek.open
             || !settings.sidebar_peek
             || settings.sidebar_width_locked
@@ -609,11 +669,14 @@ impl Sidebar {
         )];
         surface
             .on_hover(self.on_window(|this, hovered: &bool, _, cx| {
-                this.rail_hovered(*hovered, cx);
+                if !*hovered {
+                    this.rail_hovered(false, cx);
+                }
             }))
-            // The rest starts over with every move; a press is a pick, not a rest.
-            .on_mouse_move(self.on_window(|this, _: &gpui::MouseMoveEvent, _, cx| {
-                this.rail_hovered(true, cx);
+            // The rest starts over with every move, and only counts at the window's edge (#1154);
+            // a press is a pick, not a rest.
+            .on_mouse_move(self.on_window(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                this.rail_hovered(Workspace::at_peek_edge(e.position.x), cx);
             }))
             // Heard before the button under the pointer takes the press.
             .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {

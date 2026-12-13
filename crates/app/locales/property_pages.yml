@@ -10,6 +10,7 @@ props.property_label:
   zh-CN: "属性"
   zh-TW: "屬性"
   ko: "속성"
+  th: "คุณสมบัติ"
 props.property_value:
   ru: "Значение"
   en: "Value"
@@ -21,6 +22,7 @@ props.property_value:
   zh-CN: "值"
   zh-TW: "值"
   ko: "값"
+  th: "ค่า"
 pc.manage:
   ru: "Управление"
   en: "Manage"
@@ -32,6 +34,7 @@ pc.manage:
   zh-CN: "管理"
   zh-TW: "管理"
   ko: "관리"
+  th: "จัดการ"
 attrs.file_archive:
   ru: "Файл готов для архивирования"
   en: "File is ready for archiving"
@@ -43,6 +46,7 @@ attrs.file_archive:
   zh-CN: "文件可以存档"
   zh-TW: "檔案可供封存"
   ko: "파일 보관 준비 완료"
+  th: "ไฟล์พร้อมสำหรับการเก็บถาวร"
 attrs.file_index:
   ru: "Разрешить индексировать содержимое этого файла"
   en: "Allow indexing of this file’s contents"
@@ -54,6 +58,7 @@ attrs.file_index:
   zh-CN: "允许索引文件内容"
   zh-TW: "允許索引檔案內容"
   ko: "파일 내용 색인 허용"
+  th: "อนุญาตให้ทำดัชนีเนื้อหาของไฟล์นี้"
 props.signatures:
   ru: "Цифровые подписи"
   en: "Digital Signatures"
@@ -65,6 +70,7 @@ props.signatures:
   zh-CN: "数字签名"
   zh-TW: "數位簽章"
   ko: "디지털 서명"
+  th: "ลายเซ็นดิจิทัล"
 props.additional:
   ru: "Дополнительные свойства"
   en: "Additional properties"
@@ -76,6 +82,7 @@ props.additional:
   zh-CN: "其他属性"
   zh-TW: "其他屬性"
   ko: "추가 속성"
+  th: "คุณสมบัติเพิ่มเติม"
 props.remove_metadata:
   ru: "Удаление свойств и личной информации…"
   en: "Remove properties and personal information…"
@@ -87,6 +94,7 @@ props.remove_metadata:
   zh-CN: "删除属性和个人信息…"
   zh-TW: "移除屬性與個人資訊…"
   ko: "속성 및 개인 정보 제거…"
+  th: "เอาคุณสมบัติและข้อมูลส่วนบุคคลออก…"
 device.details:
   ru: "Сведения"
   en: "Details"
@@ -98,6 +106,7 @@ device.details:
   zh-CN: "详细信息"
   zh-TW: "詳細資料"
   ko: "자세히"
+  th: "รายละเอียด"
 device.version:
   ru: "Версия драйвера"
   en: "Driver version"
@@ -109,6 +118,7 @@ device.version:
   zh-CN: "驱动程序版本"
   zh-TW: "驅動程式版本"
   ko: "드라이버 버전"
+  th: "เวอร์ชันไดรเวอร์"
 device.drive_compress:
   ru: "Сжать этот диск для экономии места"
   en: "Compress this drive to save disk space"
@@ -120,6 +130,7 @@ device.drive_compress:
   zh-CN: "压缩此驱动器以节省磁盘空间"
   zh-TW: "壓縮此磁碟機以節省磁碟空間"
   ko: "디스크 공간을 절약하기 위해 이 드라이브 압축"
+  th: "บีบอัดไดรฟ์นี้เพื่อประหยัดพื้นที่ดิสก์"
 device.drive_index:
   ru: "Разрешить индексировать содержимое файлов на этом диске"
   en: "Allow indexing of file contents on this drive"
@@ -131,6 +142,7 @@ device.drive_index:
   zh-CN: "允许索引此驱动器上的文件内容"
   zh-TW: "允許索引此磁碟機上的檔案內容"
   ko: "이 드라이브의 파일 내용 색인 허용"
+  th: "อนุญาตให้ทำดัชนีเนื้อหาของไฟล์ในไดรฟ์นี้"
 device.volumes:
   ru: "Тома"
   en: "Volumes"
@@ -142,6 +154,7 @@ device.volumes:
   zh-CN: "卷"
   zh-TW: "磁碟區"
   ko: "볼륨"
+  th: "โวลุ่ม"
 device.driver:
   ru: "Драйвер"
   en: "Driver"
@@ -153,6 +166,7 @@ device.driver:
   zh-CN: "驱动程序"
   zh-TW: "驅動程式"
   ko: "드라이버"
+  th: "ไดรเวอร์"
 device.events:
   ru: "События"
   en: "Events"
@@ -164,6 +178,7 @@ device.events:
   zh-CN: "事件"
   zh-TW: "事件"
   ko: "이벤트"
+  th: "เหตุการณ์"
 device.serial:
   ru: "Серийный номер"
   en: "Serial number"
@@ -175,6 +190,7 @@ device.serial:
   zh-CN: "序列号"
   zh-TW: "序號"
   ko: "일련 번호"
+  th: "หมายเลขประจำเครื่อง"
 device.signer:
   ru: "Цифровая подпись"
   en: "Digital signer"
@@ -186,6 +202,7 @@ device.signer:
   zh-CN: "数字签名者"
   zh-TW: "數位簽署者"
   ko: "디지털 서명자"
+  th: "ผู้ลงลายเซ็นดิจิทัล"
 device.partition_style:
   ru: "Стиль раздела"
   en: "Partition style"
@@ -197,6 +214,7 @@ device.partition_style:
   zh-CN: "分区形式"
   zh-TW: "分割樣式"
   ko: "파티션 스타일"
+  th: "รูปแบบพาร์ติชัน"
 device.manage:
   ru: "Управление устройством в Windows…"
   en: "Manage device in Windows…"
@@ -208,6 +226,7 @@ device.manage:
   zh-CN: "在 Windows 中管理设备…"
   zh-TW: "在 Windows 中管理裝置…"
   ko: "Windows에서 장치 관리…"
+  th: "จัดการอุปกรณ์ใน Windows…"
 device.no_data:
   ru: "Записей нет"
   en: "No records"
@@ -219,6 +238,7 @@ device.no_data:
   zh-CN: "无记录"
   zh-TW: "沒有記錄"
   ko: "기록 없음"
+  th: "ไม่มีรายการ"
 device.missing:
   ru: "Устройство не найдено"
   en: "Device not found"
@@ -230,6 +250,7 @@ device.missing:
   zh-CN: "未找到设备"
   zh-TW: "找不到裝置"
   ko: "장치를 찾을 수 없음"
+  th: "ไม่พบอุปกรณ์"
 attrs.other:
   ru: "Другие…"
   en: "Advanced…"
@@ -241,6 +262,7 @@ attrs.other:
   zh-CN: "高级…"
   zh-TW: "進階…"
   ko: "고급…"
+  th: "ขั้นสูง…"
 attrs.archive:
   ru: "Папка готова для архивирования"
   en: "Folder is ready for archiving"
@@ -252,6 +274,7 @@ attrs.archive:
   zh-CN: "文件夹可以存档"
   zh-TW: "資料夾可供封存"
   ko: "폴더 보관 준비 완료"
+  th: "โฟลเดอร์พร้อมสำหรับการเก็บถาวร"
 attrs.index:
   ru: "Разрешить индексировать содержимое файлов в этой папке"
   en: "Allow indexing of file contents in this folder"
@@ -263,6 +286,7 @@ attrs.index:
   zh-CN: "允许索引文件内容"
   zh-TW: "允許索引檔案內容"
   ko: "파일 내용 색인 허용"
+  th: "อนุญาตให้ทำดัชนีเนื้อหาของไฟล์ในโฟลเดอร์นี้"
 attrs.compress:
   ru: "Сжать содержимое для экономии места на диске"
   en: "Compress contents to save disk space"
@@ -274,6 +298,7 @@ attrs.compress:
   zh-CN: "压缩内容以便节省磁盘空间"
   zh-TW: "壓縮內容以節省磁碟空間"
   ko: "디스크 공간을 절약하기 위해 내용 압축"
+  th: "บีบอัดเนื้อหาเพื่อประหยัดพื้นที่ดิสก์"
 attrs.encrypt:
   ru: "Шифровать содержимое для защиты данных"
   en: "Encrypt contents to secure data"
@@ -285,6 +310,7 @@ attrs.encrypt:
   zh-CN: "加密内容以保护数据"
   zh-TW: "加密內容以保護資料"
   ko: "데이터 보호를 위해 내용 암호화"
+  th: "เข้ารหัสเนื้อหาเพื่อปกป้องข้อมูล"
 share.cache:
   ru: "Кэширование"
   en: "Caching"
@@ -296,6 +322,7 @@ share.cache:
   zh-CN: "缓存"
   zh-TW: "快取"
   ko: "캐싱"
+  th: "การแคช"
 share.offline_manual:
   ru: "Автономно доступны выбранные пользователем файлы"
   en: "Only selected files are available offline"
@@ -307,6 +334,7 @@ share.offline_manual:
   zh-CN: "仅所选文件可脱机使用"
   zh-TW: "僅選取的檔案可離線使用"
   ko: "선택한 파일만 오프라인 사용"
+  th: "ใช้แบบออฟไลน์ได้เฉพาะไฟล์ที่ผู้ใช้เลือก"
 share.offline_none:
   ru: "Запретить автономный доступ"
   en: "Disable offline access"
@@ -318,6 +346,7 @@ share.offline_none:
   zh-CN: "禁用脱机访问"
   zh-TW: "停用離線存取"
   ko: "오프라인 액세스 사용 안 함"
+  th: "ปิดการเข้าถึงแบบออฟไลน์"
 share.offline_auto:
   ru: "Автоматически кэшировать открываемые файлы"
   en: "Automatically cache opened files"
@@ -329,6 +358,7 @@ share.offline_auto:
   zh-CN: "自动缓存打开的文件"
   zh-TW: "自動快取開啟的檔案"
   ko: "연 파일 자동 캐싱"
+  th: "แคชไฟล์ที่เปิดโดยอัตโนมัติ"
 share.offline_programs:
   ru: "Автоматически кэшировать файлы и оптимизировать запуск программ"
   en: "Automatically cache files and optimize program performance"
@@ -340,6 +370,7 @@ share.offline_programs:
   zh-CN: "自动缓存并优化程序性能"
   zh-TW: "自動快取並最佳化程式效能"
   ko: "자동 캐싱 및 프로그램 최적화"
+  th: "แคชไฟล์โดยอัตโนมัติและเพิ่มประสิทธิภาพการทำงานของโปรแกรม"
 props.apply_failed:
   en: Windows could not apply the changes.
   zh-TW: Windows 無法套用變更。
@@ -351,6 +382,7 @@ props.apply_failed:
   ru: Windows не удалось применить изменения.
   fr: Windows n’a pas pu appliquer les modifications.
   ko: Windows에서 변경 사항을 적용하지 못했습니다.
+  th: "Windows ไม่สามารถนำการเปลี่ยนแปลงไปใช้ได้"
 props.tools:
   en: "Tools"
   zh-TW: "工具"
@@ -362,6 +394,7 @@ props.tools:
   ru: "Сервис"
   fr: "Outils"
   ko: "도구"
+  th: "เครื่องมือ"
 props.hardware:
   en: "Hardware"
   zh-TW: "硬體"
@@ -373,6 +406,7 @@ props.hardware:
   ru: "Оборудование"
   fr: "Matériel"
   ko: "하드웨어"
+  th: "ฮาร์ดแวร์"
 props.sharing:
   en: "Sharing"
   zh-TW: "共用"
@@ -384,6 +418,7 @@ props.sharing:
   ru: "Доступ"
   fr: "Partage"
   ko: "공유"
+  th: "การแชร์"
 props.security:
   en: "Security"
   zh-TW: "安全性"
@@ -395,6 +430,7 @@ props.security:
   ru: "Безопасность"
   fr: "Sécurité"
   ko: "보안"
+  th: "ความปลอดภัย"
 props.versions:
   en: "Previous Versions"
   zh-TW: "以前的版本"
@@ -406,6 +442,7 @@ props.versions:
   ru: "Предыдущие версии"
   fr: "Versions précédentes"
   ko: "이전 버전"
+  th: "เวอร์ชันก่อนหน้า"
 props.quota:
   en: "Quota"
   zh-TW: "配額"
@@ -417,6 +454,7 @@ props.quota:
   ru: "Квота"
   fr: "Quota"
   ko: "할당량"
+  th: "โควตา"
 props.customize:
   en: "Customize"
   zh-TW: "自訂"
@@ -428,6 +466,7 @@ props.customize:
   ru: "Настройка"
   fr: "Personnaliser"
   ko: "사용자 지정"
+  th: "กำหนดเอง"
 props.in_windows:
   en: "Open “%{page}” in Windows…"
   zh-TW: "在 Windows 中開啟「%{page}」…"
@@ -439,6 +478,7 @@ props.in_windows:
   ru: "Открыть «%{page}» в Windows…"
   fr: "Ouvrir « %{page} » dans Windows…"
   ko: "Windows에서 ‘%{page}’ 열기…"
+  th: "เปิด “%{page}” ใน Windows…"
 props.apply:
   en: Apply
   zh-TW: 套用
@@ -450,6 +490,7 @@ props.apply:
   ru: Применить
   fr: Appliquer
   ko: 적용
+  th: "นำไปใช้"
 props.check_title:
   en: "Error checking"
   ru: "Проверка диска"
@@ -461,6 +502,7 @@ props.check_title:
   zh-TW: "錯誤檢查"
   zh-CN: "错误检查"
   ko: "오류 검사"
+  th: "การตรวจสอบข้อผิดพลาด"
 props.check_desc:
   en: "Check the file system for errors."
   ru: "Проверить файловую систему на наличие ошибок."
@@ -472,6 +514,7 @@ props.check_desc:
   zh-TW: "檢查檔案系統是否有錯誤。"
   zh-CN: "检查文件系统是否有错误。"
   ko: "파일 시스템의 오류를 검사합니다."
+  th: "ตรวจหาข้อผิดพลาดในระบบไฟล์"
 props.check:
   en: "Check"
   ru: "Проверить"
@@ -483,6 +526,7 @@ props.check:
   zh-TW: "檢查"
   zh-CN: "检查"
   ko: "검사"
+  th: "ตรวจสอบ"
 props.opt_title:
   en: "Drive optimization"
   ru: "Оптимизация диска"
@@ -494,6 +538,7 @@ props.opt_title:
   zh-TW: "磁碟機最佳化"
   zh-CN: "驱动器优化"
   ko: "드라이브 최적화"
+  th: "การปรับไดรฟ์ให้เหมาะสม"
 props.opt_desc:
   en: "Review the drive’s status and optimization schedule."
   ru: "Посмотреть состояние диска и расписание оптимизации."
@@ -505,6 +550,7 @@ props.opt_desc:
   zh-TW: "檢視磁碟機狀態及最佳化排程。"
   zh-CN: "查看驱动器状态和优化计划。"
   ko: "드라이브 상태와 최적화 일정을 확인합니다."
+  th: "ดูสถานะไดรฟ์และกำหนดการปรับไดรฟ์ให้เหมาะสม"
 props.opt:
   en: "Optimize"
   ru: "Оптимизировать"
@@ -516,6 +562,7 @@ props.opt:
   zh-TW: "最佳化"
   zh-CN: "优化"
   ko: "최적화"
+  th: "ปรับให้เหมาะสม"
 props.device:
   en: "Device details"
   ru: "Сведения об устройстве"
@@ -527,6 +574,7 @@ props.device:
   zh-TW: "裝置詳細資料"
   zh-CN: "设备详细信息"
   ko: "장치 세부 정보"
+  th: "รายละเอียดอุปกรณ์"
 props.vendor:
   en: "Manufacturer"
   ru: "Производитель"
@@ -538,6 +586,7 @@ props.vendor:
   zh-TW: "製造商"
   zh-CN: "制造商"
   ko: "제조업체"
+  th: "ผู้ผลิต"
 props.status:
   en: "Status"
   ru: "Состояние"
@@ -549,6 +598,7 @@ props.status:
   zh-TW: "狀態"
   zh-CN: "状态"
   ko: "상태"
+  th: "สถานะ"
 props.principals:
   en: "Groups and users"
   ru: "Группы и пользователи"
@@ -560,6 +610,7 @@ props.principals:
   zh-TW: "群組與使用者"
   zh-CN: "组和用户"
   ko: "그룹 및 사용자"
+  th: "กลุ่มและผู้ใช้"
 props.permissions:
   en: "Permissions"
   ru: "Разрешения"
@@ -571,6 +622,7 @@ props.permissions:
   zh-TW: "權限"
   zh-CN: "权限"
   ko: "권한"
+  th: "สิทธิ์"
 props.allow:
   en: "Allow"
   ru: "Разрешить"
@@ -582,6 +634,7 @@ props.allow:
   zh-TW: "允許"
   zh-CN: "允许"
   ko: "허용"
+  th: "อนุญาต"
 props.deny:
   en: "Deny"
   ru: "Запретить"
@@ -593,6 +646,7 @@ props.deny:
   zh-TW: "拒絕"
   zh-CN: "拒绝"
   ko: "거부"
+  th: "ปฏิเสธ"
 props.edit:
   en: "Edit permissions…"
   ru: "Изменить разрешения…"
@@ -604,6 +658,7 @@ props.edit:
   zh-TW: "編輯權限…"
   zh-CN: "编辑权限…"
   ko: "권한 편집…"
+  th: "แก้ไขสิทธิ์…"
 props.advanced:
   en: "Advanced…"
   ru: "Дополнительно…"
@@ -615,6 +670,7 @@ props.advanced:
   zh-TW: "進階…"
   zh-CN: "高级…"
   ko: "고급…"
+  th: "ขั้นสูง…"
 props.share:
   en: "Share…"
   ru: "Поделиться…"
@@ -626,6 +682,7 @@ props.share:
   zh-TW: "共用…"
   zh-CN: "共享…"
   ko: "공유…"
+  th: "แชร์…"
 props.advanced_share:
   en: "Advanced sharing"
   ru: "Расширенная настройка доступа"
@@ -637,6 +694,7 @@ props.advanced_share:
   zh-TW: "進階共用"
   zh-CN: "高级共享"
   ko: "고급 공유"
+  th: "การแชร์ขั้นสูง"
 props.configure:
   en: "Configure…"
   ru: "Настроить…"
@@ -648,6 +706,7 @@ props.configure:
   zh-TW: "設定…"
   zh-CN: "设置…"
   ko: "설정…"
+  th: "กำหนดค่า…"
 props.password:
   en: "Password protection"
   ru: "Защита паролем"
@@ -659,6 +718,7 @@ props.password:
   zh-TW: "密碼保護"
   zh-CN: "密码保护"
   ko: "암호 보호"
+  th: "การป้องกันด้วยรหัสผ่าน"
 props.network_center:
   en: "Network and Sharing Center"
   ru: "Центр управления сетями и общим доступом"
@@ -670,6 +730,7 @@ props.network_center:
   zh-TW: "網路和共用中心"
   zh-CN: "网络和共享中心"
   ko: "네트워크 및 공유 센터"
+  th: "ศูนย์เครือข่ายและการแชร์"
 props.quota_desc:
   en: "View or change per-user storage limits on this volume."
   ru: "Посмотреть или изменить лимиты места для пользователей этого диска."
@@ -681,6 +742,7 @@ props.quota_desc:
   zh-TW: "檢視或變更此磁碟區的個別使用者儲存限制。"
   zh-CN: "查看或更改此卷的用户存储限额。"
   ko: "이 볼륨의 사용자별 저장 공간 제한을 확인하거나 변경합니다."
+  th: "ดูหรือเปลี่ยนขีดจำกัดพื้นที่จัดเก็บข้อมูลของผู้ใช้แต่ละรายบนโวลุ่มนี้"
 props.quota_settings:
   en: "Quota settings…"
   ru: "Параметры квоты…"
@@ -692,6 +754,7 @@ props.quota_settings:
   zh-TW: "配額設定…"
   zh-CN: "配额设置…"
   ko: "할당량 설정…"
+  th: "การตั้งค่าโควตา…"
 props.versions_desc:
   en: "Versions from File History and restore points."
   ru: "Версии из истории файлов и точек восстановления."
@@ -703,6 +766,7 @@ props.versions_desc:
   zh-TW: "來自檔案歷程記錄和還原點的版本。"
   zh-CN: "来自文件历史记录和还原点的版本。"
   ko: "파일 히스토리 및 복원 지점의 버전입니다."
+  th: "เวอร์ชันจากประวัติไฟล์และจุดคืนค่า"
 props.no_versions:
   en: "No previous versions found."
   ru: "Предыдущие версии не найдены."
@@ -714,6 +778,7 @@ props.no_versions:
   zh-TW: "找不到舊版。"
   zh-CN: "未找到以前的版本。"
   ko: "이전 버전을 찾을 수 없습니다."
+  th: "ไม่พบเวอร์ชันก่อนหน้า"
 props.no_entries:
   en: "No entries."
   ru: "Нет записей."
@@ -725,6 +790,7 @@ props.no_entries:
   zh-TW: "沒有項目。"
   zh-CN: "没有条目。"
   ko: "항목이 없습니다."
+  th: "ไม่มีรายการ"
 props.template:
   en: "Optimize this folder for"
   ru: "Оптимизация папки"
@@ -736,6 +802,7 @@ props.template:
   zh-TW: "最佳化此資料夾"
   zh-CN: "优化此文件夹"
   ko: "폴더 최적화"
+  th: "ปรับโฟลเดอร์นี้ให้เหมาะกับ"
 props.subfolders:
   en: "Apply to subfolders"
   ru: "Применить к подпапкам"
@@ -747,6 +814,7 @@ props.subfolders:
   zh-TW: "套用至子資料夾"
   zh-CN: "应用到子文件夹"
   ko: "하위 폴더에 적용"
+  th: "ใช้กับโฟลเดอร์ย่อยด้วย"
 props.general_items:
   en: "General items"
   ru: "Общие элементы"
@@ -758,6 +826,7 @@ props.general_items:
   zh-TW: "一般項目"
   zh-CN: "常规项目"
   ko: "일반 항목"
+  th: "รายการทั่วไป"
 props.picture:
   en: "Folder picture"
   ru: "Изображение папки"
@@ -769,6 +838,7 @@ props.picture:
   zh-TW: "資料夾圖片"
   zh-CN: "文件夹图片"
   ko: "폴더 그림"
+  th: "รูปภาพโฟลเดอร์"
 props.choose_picture:
   en: "Choose image…"
   ru: "Выбрать изображение…"
@@ -780,6 +850,7 @@ props.choose_picture:
   zh-TW: "選擇圖片…"
   zh-CN: "选择图片…"
   ko: "이미지 선택…"
+  th: "เลือกรูปภาพ…"
 props.defaults:
   en: "Restore default"
   ru: "Вернуть по умолчанию"
@@ -791,6 +862,7 @@ props.defaults:
   zh-TW: "還原預設值"
   zh-CN: "还原默认值"
   ko: "기본값 복원"
+  th: "คืนค่าเริ่มต้น"
 props.folder_icon:
   en: "Folder icon"
   ru: "Значок папки"
@@ -802,6 +874,7 @@ props.folder_icon:
   zh-TW: "資料夾圖示"
   zh-CN: "文件夹图标"
   ko: "폴더 아이콘"
+  th: "ไอคอนโฟลเดอร์"
 props.choose_icon:
   en: "Change icon…"
   ru: "Сменить значок…"
@@ -813,6 +886,7 @@ props.choose_icon:
   zh-TW: "變更圖示…"
   zh-CN: "更改图标…"
   ko: "아이콘 변경…"
+  th: "เปลี่ยนไอคอน…"
 props.page_error:
   en: "Windows could not load this page."
   ru: "Не удалось загрузить эту вкладку из Windows."
@@ -824,6 +898,7 @@ props.page_error:
   zh-TW: "無法從 Windows 載入此頁面。"
   zh-CN: "无法从 Windows 加载此页面。"
   ko: "Windows에서 이 페이지를 불러올 수 없습니다."
+  th: "Windows ไม่สามารถโหลดหน้านี้ได้"
 props.full:
   en: "Full control"
   ru: "Полный доступ"
@@ -835,6 +910,7 @@ props.full:
   zh-TW: "完全控制"
   zh-CN: "完全控制"
   ko: "모든 권한"
+  th: "ควบคุมทั้งหมด"
 props.modify:
   en: "Modify"
   ru: "Изменение"
@@ -846,6 +922,7 @@ props.modify:
   zh-TW: "修改"
   zh-CN: "修改"
   ko: "수정"
+  th: "แก้ไข"
 props.execute:
   en: "Read and execute"
   ru: "Чтение и выполнение"
@@ -857,6 +934,7 @@ props.execute:
   zh-TW: "讀取和執行"
   zh-CN: "读取和执行"
   ko: "읽기 및 실행"
+  th: "อ่านและเรียกใช้"
 props.list:
   en: "List folder contents"
   ru: "Список содержимого папки"
@@ -868,6 +946,7 @@ props.list:
   zh-TW: "列出資料夾內容"
   zh-CN: "列出文件夹内容"
   ko: "폴더 내용 보기"
+  th: "แสดงรายการในโฟลเดอร์"
 props.read:
   en: "Read"
   ru: "Чтение"
@@ -879,6 +958,7 @@ props.read:
   zh-TW: "讀取"
   zh-CN: "读取"
   ko: "읽기"
+  th: "อ่าน"
 props.write:
   en: "Write"
   ru: "Запись"
@@ -890,6 +970,7 @@ props.write:
   zh-TW: "寫入"
   zh-CN: "写入"
   ko: "쓰기"
+  th: "เขียน"
 props.special:
   en: "Special permissions"
   ru: "Особые разрешения"
@@ -901,6 +982,7 @@ props.special:
   zh-TW: "特殊權限"
   zh-CN: "特殊权限"
   ko: "특수 권한"
+  th: "สิทธิ์พิเศษ"
 props.bus_address:
   en: "Bus %{bus}, target %{target}, LUN %{lun}"
   ru: "Шина %{bus}, устройство %{target}, LUN %{lun}"
@@ -912,3 +994,4 @@ props.bus_address:
   zh-TW: "匯流排 %{bus}，目標 %{target}，LUN %{lun}"
   zh-CN: "总线 %{bus}，目标 %{target}，LUN %{lun}"
   ko: "버스 %{bus}, 대상 %{target}, LUN %{lun}"
+  th: "บัส %{bus} เป้าหมาย %{target} LUN %{lun}"

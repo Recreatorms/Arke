@@ -248,13 +248,20 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         current(cx).sidebar_order,
-        ["home", "this_pc", "favorites", "network", "wsl", "tabs"]
+        [
+            "home",
+            "favorites",
+            "recycle_bin",
+            "this_pc",
+            "shelf",
+            "network",
+            "wsl",
+            "tabs"
+        ]
     );
     assert_eq!(cursor(cx).as_deref(), Some("section-this-pc-header"));
-    assert!(told(cx, &crate::layout::moved_text(Item::ThisPc, 1, 6)));
-    if drawn(cx, "pin-list-label") {
-        assert!(bounds(cx, "this-pc-header").top() < bounds(cx, "pin-list-label").top());
-    }
+    assert!(told(cx, &crate::layout::moved_text(Item::ThisPc, 3, 8)));
+    assert!(bounds(cx, "this-pc-header").top() < bounds(cx, "shelf-row").top());
     // Back down: the built-in order again, nothing stored.
     cx.simulate_keystrokes("alt-shift-down");
     settle(cx);
@@ -271,9 +278,18 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         current(cx).sidebar_order,
-        ["home", "favorites", "this_pc", "tabs", "network", "wsl"]
+        [
+            "home",
+            "favorites",
+            "recycle_bin",
+            "shelf",
+            "this_pc",
+            "tabs",
+            "network",
+            "wsl"
+        ]
     );
-    assert!(told(cx, &crate::layout::moved_text(Item::Tabs, 3, 6)));
+    assert!(told(cx, &crate::layout::moved_text(Item::Tabs, 5, 8)));
     assert!(drawn(cx, "sidebar-places-below"));
     assert!(bounds(cx, "network-header").top() > bounds(cx, "tabs-header").top());
     assert!(bounds(cx, "wsl-header").top() > bounds(cx, "network-header").top());

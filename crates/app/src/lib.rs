@@ -24,6 +24,9 @@
 //!   arke --pick-file            (internal) one file dialog for Settings, see `platform/src/windows/picker.rs`
 //!   arke --file-dialogs         watch standard Windows Open dialogs as a background process
 //!   arke --stop-file-dialogs    stop the watcher and restore its current Windows dialog
+//!   arke --admin-helper         (internal, Linux, started by pkexec as root) runs one operation as
+//!                               administrator, see `platform/linux/admin.rs`
+//!   arke --polkit-policy        (Linux) prints the polkit action the packages install for it
 //!   arke -Embedding             (internal) COM starts Arke for the folder verbs, see
 //!                               `platform/windows/folder_com.rs`
 //!   arke --com-check            (internal) whether COM reaches that class
@@ -52,8 +55,8 @@ mod plural;
 
 // The design system and widgets live in arke-ui; they keep their paths here (`crate::theme`).
 use arke_ui::{
-    a11y, components, keynav, motion, popup, reorder, scrollbar, slider, splitter, text_input,
-    theme,
+    a11y, chrome, components, file_art, keynav, motion, popup, reorder, scrollbar, slider,
+    splitter, text_input, theme,
 };
 
 mod api;
@@ -70,13 +73,19 @@ mod build_info;
 mod caption;
 mod child_hosts;
 mod cli;
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(dead_code, reason = "cloud sync roots are registered with Windows")
+)]
 mod cloud_places;
 mod commands;
 mod crashlog;
+mod disk_turns;
 mod drive_badges;
 mod explorer;
 mod external;
 mod file_dialogs;
+mod file_icons;
 mod finish_first;
 mod folder_views;
 mod follow_settings;
@@ -90,11 +99,13 @@ mod layout;
 #[cfg(windows)]
 mod legacy_tools;
 mod localized;
+mod locked_drives;
 mod media;
 mod media_budget;
 mod menu_order;
 mod menu_pin_looks;
 mod net_dialog;
+mod net_space;
 mod onboarding;
 mod op_center;
 mod op_queue;
@@ -128,6 +139,7 @@ mod texts;
 mod thumb_host;
 mod touch_hold;
 mod tray;
+mod ui_stall;
 #[cfg(windows)]
 mod uninstall;
 mod update;
@@ -171,17 +183,17 @@ use crate::follow_settings::{
 };
 use crate::instance::{OpenRequest, Request};
 use crate::open_request::{
-    bring_forward_to_search, open_target, search_computer, shell_window, unix_ms_now,
+    bring_forward_to_search, note_launch, open_target, search_computer, shell_window, unix_ms_now,
 };
 use crate::platform::SystemShell;
 use crate::resident_service::{HandOff, hand_off, quit_with_last_window, start_resident_service};
 use crate::tray::install_tray;
 use crate::window_place::use_mica;
 
-/// Single binary: `arke.exe --indexd <command>` is the background service (arke-indexd) and opens
-/// no window.
-#[cfg(windows)]
-const INDEXD_ARG: &str = "--indexd";
+/// Single binary: `arke --indexd <command>` is the background service (arke-indexd) and opens no
+/// window.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) const INDEXD_ARG: &str = "--indexd";
 
 /// Runs Arke with this process's command line: what `arke.exe` does (its `main` only calls
 /// this). Returns the process's exit code.
@@ -215,7 +227,16 @@ pub fn run() -> std::process::ExitCode {
         };
     }
 
-    #[cfg(windows)]
+    // Started by the system's permission prompt (Linux's `pkexec`), the program is only the
+    // helper that runs an operation as administrator, before anything else is read or started.
+    #[cfg(not(windows))]
+    if let Some(code) = platform::sys::admin_helper(&args) {
+        return code;
+    }
+    if args.get(1).map(String::as_str) == Some(cli::VERSION_ARG) {
+        return cli::print_version();
+    }
+    #[cfg(any(windows, target_os = "linux"))]
     if args.get(1).map(String::as_str) == Some(INDEXD_ARG) {
         return arke_indexd::cli::run(args[2..].to_vec(), Some(INDEXD_ARG));
     }
@@ -319,6 +340,8 @@ fn app_main(mut args: Args, watch_file_dialogs: bool) {
     platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&platform::sys::ui_locale());
     theme::set_mica_available(use_mica());
+    // On Linux this reads the package's marker file once; the settings page asks while it draws.
+    let _ = update::package_manager();
     // From here any filesystem call on this thread trips a debug assertion.
     arke_core::fs::mark_ui_thread();
     arke_core::archive::set_free_space(platform::sys::free_space);
@@ -418,6 +441,7 @@ fn app_main(mut args: Args, watch_file_dialogs: bool) {
                 launched_unix_ms,
                 page: args.page,
                 new_window: args.new_window,
+                from_handler: false,
             })
         };
         match hand_off(&request) {
@@ -457,6 +481,7 @@ fn app_main(mut args: Args, watch_file_dialogs: bool) {
         .map(|mode| Bench::new(mode, args.bench_out));
     let start_path = args.path;
     let start_page = args.page;
+    let start_new_window = args.new_window;
     let start_search = args.search;
     let resident = listener.is_some();
     // The folder verbs may call the resident Arke over COM (#340).
@@ -471,6 +496,8 @@ fn app_main(mut args: Args, watch_file_dialogs: bool) {
             "standalone mode"
         }
     );
+    // Logs where the UI thread is held up for more than half a second (`ui_stall.rs`).
+    ui_stall::start();
 
     // gpui on Windows quits when the last window closes; Arke decides itself: it may stay in the
     // background, and finishes file operations first (`finish_first.rs`).
@@ -483,6 +510,14 @@ fn app_main(mut args: Args, watch_file_dialogs: bool) {
         }
         start_type_names(cx);
         platform::sys::sync_ui_settings(cx);
+        // Dialogs follow Windows' "move the pointer to the default button" setting.
+        components::set_snap_to_default(
+            cx,
+            components::SnapToDefault {
+                enabled: platform::sys::snap_to_default_button,
+                move_to: platform::sys::move_cursor_to,
+            },
+        );
         frame_probe::init();
         // Settings load in the background; benchmarks neither read nor write, so test folders don't
         // land in Recent.
@@ -629,6 +664,9 @@ fn app_main(mut args: Args, watch_file_dialogs: bool) {
         let benchmarking = bench.is_some();
         finish_first::init(services.clone(), cx);
         quit_with_last_window(resident, cx);
+        if !background && bench.is_none() {
+            note_launch(start_path.as_deref(), start_page, start_new_window);
+        }
         let first_window_opened = if background {
             true
         } else if let Some(page) = start_page {

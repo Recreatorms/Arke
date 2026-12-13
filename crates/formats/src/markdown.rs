@@ -1215,16 +1215,19 @@ Extra text.
 
     #[test]
     fn only_paths_inside_the_folder_are_local_images() {
-        use std::path::Path;
-        for (src, expected) in [
-            ("a.png", "a.png"),
-            ("./img/a.png", "img/a.png"),
-            (r"img\a b.png", "img/a b.png"),
-            ("my%20pic.png", "my pic.png"),
-            ("a.png?raw=true", "a.png"),
-        ] {
-            assert_eq!(local_image_path(src).as_deref(), Some(Path::new(expected)));
-        }
+        let local = |src: &str| local_image_path(src).map(|p| p.to_string_lossy().into_owned());
+        // Joined with this system's separator: `img\a.png` on Windows, `img/a.png` elsewhere.
+        let in_img = |name: &str| {
+            std::path::Path::new("img")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(local("a.png").as_deref(), Some("a.png"));
+        assert_eq!(local("./img/a.png"), Some(in_img("a.png")));
+        assert_eq!(local(r"img\a b.png"), Some(in_img("a b.png")));
+        assert_eq!(local("my%20pic.png").as_deref(), Some("my pic.png"));
+        assert_eq!(local("a.png?raw=true").as_deref(), Some("a.png"));
         for outside in [
             "../a.png",
             "img/../../a.png",

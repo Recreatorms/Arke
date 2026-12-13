@@ -3,6 +3,11 @@
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
 
+# The RC tag keeps Cargo packages at the last stable version. Show the fork's actual
+# base in local builds too. An explicit ARKE_VERSION from xtask still takes precedence.
+[env]
+ARKE_VERSION = "0.13.0-rc.2"
+
 [alias]
 # The workspace has two binaries (arke, arke-indexd)
 arke = "run --bin arke"

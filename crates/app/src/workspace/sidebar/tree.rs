@@ -21,7 +21,7 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
 use crate::explorer::drop_policy::Role;
-use crate::explorer::{DropPlace, kind_icon};
+use crate::explorer::{DropPlace, kind_icon, path_icon};
 use crate::place_names::share_label;
 use crate::settings::{SettingsStore, SidebarSection};
 use crate::shell::{KnownFolder, Place, PlaceKind};
@@ -33,9 +33,32 @@ use crate::workspace::{Tooltip, TooltipBelowExt as _, Workspace};
 fn tree_indent() -> gpui::Pixels {
     crate::theme::scaled_px(16.)
 }
-/// Drive usage bar: thin, under the label, inside the row (the row keeps its height).
+/// Drive usage bar: a hairline under the label, inside the row (a drive's row is a little taller,
+/// so the bar doesn't sit against the next row's label).
 fn usage_bar_h() -> gpui::Pixels {
-    crate::theme::scaled_px(3.)
+    crate::theme::scaled_px(2.)
+}
+
+/// How much taller a drive's row is than a folder's: room for the usage bar under its name.
+fn drive_row_extra() -> gpui::Pixels {
+    theme::s_6()
+}
+
+/// What a tree row shows before its name.
+pub(super) enum TreeIcon {
+    /// A folder, in its colors.
+    Folder,
+    /// A place's glyph (a drive, a known folder, a network place), in the muted text color.
+    Place(Icon),
+    /// The folder's own icon from its desktop.ini (#274), in its own colors: a favorite's row
+    /// shows it as its tile does (#1162).
+    Custom(Arc<gpui::RenderImage>),
+}
+
+impl From<Option<Icon>> for TreeIcon {
+    fn from(icon: Option<Icon>) -> Self {
+        icon.map_or(Self::Folder, Self::Place)
+    }
 }
 
 /// Free space shown on a drive row: the text on the right and the used share for the bar.
@@ -321,7 +344,7 @@ impl Sidebar {
         path: &Path,
         label: String,
         drive: Option<DriveRow>,
-        icon: Option<Icon>,
+        icon: TreeIcon,
         depth: usize,
         parent: Option<&SharedString>,
         current: Option<&Path>,
@@ -370,6 +393,59 @@ impl Sidebar {
             .flatten();
         let indent = tree_indent() * depth as f32 * self.label_opacity.get();
         let key = tree_key(favorite, depth, path);
+        let glyph = if let Some(letter) = compact_letter {
+            div()
+                .flex_none()
+                .w(theme::icon())
+                .h(theme::h_row_side())
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(theme::fs_12())
+                .child(format!("{letter}:"))
+                .into_any_element()
+        } else {
+            let (glyph, tag) = match icon {
+                TreeIcon::Place(icon) => {
+                    let visual = if icon == Icon::Drive {
+                        crate::assets::drive_icon(icon, theme::icon(), theme::text_muted(), path)
+                    } else {
+                        crate::assets::tinted(icon, theme::icon(), theme::text_muted())
+                    };
+                    (
+                        crate::drive_badges::with_drive_badges(
+                            visual,
+                            theme::icon(),
+                            badges,
+                            crate::drive_badges::DriveIconLocation::Sidebar,
+                        ),
+                        Some(icon),
+                    )
+                }
+                TreeIcon::Custom(image) => (
+                    gpui::img(image)
+                        .size(theme::icon())
+                        .flex_none()
+                        .object_fit(gpui::ObjectFit::Contain)
+                        .into_any_element(),
+                    None,
+                ),
+                TreeIcon::Folder => (
+                    kind_icon(FileKind::Folder, theme::icon()),
+                    Some(Icon::Folder),
+                ),
+            };
+            if favorite && depth == 0 && self.compact() {
+                // The rail uses the same tree row and glyph as the full sidebar (#1400).
+                div()
+                    .flex_none()
+                    .debug_selector(|| format!("rail-pin-icon {label} {tag:?}"))
+                    .child(glyph)
+                    .into_any_element()
+            } else {
+                glyph
+            }
+        };
         if !here
             && let Some(current) = current
             && current.starts_with(path)
@@ -393,7 +469,11 @@ impl Sidebar {
                 .when(here, |d| d.aria_selected(true))
                 .when(!leaf, |d| d.aria_expanded(expanded))
                 .relative()
-                .h(theme::h_row_side())
+                .h(if space.is_some() {
+                    theme::h_row_side() + drive_row_extra()
+                } else {
+                    theme::h_row_side()
+                })
                 .flex()
                 .flex_none()
                 .items_center()
@@ -404,15 +484,7 @@ impl Sidebar {
                 .cursor_pointer()
                 .when(here, |d| self.place_highlight(d))
                 .when(!here, |d| super::nav_hover(d, key.clone()))
-                .child(if let Some(letter) = compact_letter {
-                    div().flex_none().w(theme::icon()).h(theme::h_row_side()).flex().items_center().justify_center().text_size(theme::fs_12()).child(format!("{letter}:")).into_any_element()
-                } else { match icon {
-                    Some(icon) => crate::drive_badges::with_drive_badges(
-                        crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
-                        theme::icon(), badges, crate::drive_badges::DriveIconLocation::Sidebar,
-                    ),
-                    None => kind_icon(FileKind::Folder, theme::icon()),
-                } })
+                .child(glyph)
                 .when(progress > 0. || renaming.is_some(), |d| d.child(match renaming {
                     Some(input) => crate::place_names::rename_box(input),
                     None => div().flex_1().min_w_0().opacity(self.label_opacity.get()).child(tree_label(label, space)).into_any_element(),
@@ -544,7 +616,7 @@ impl Sidebar {
                         child,
                         child_name(child),
                         None,
-                        None,
+                        TreeIcon::Folder,
                         depth + 1,
                         Some(&key),
                         current,
@@ -563,6 +635,100 @@ impl Sidebar {
             let rows: Vec<AnyElement> = out.drain(start..).collect();
             out.extend(crate::motion::drop_in(rows, t));
         }
+    }
+
+    /// A favorite that is a file (#348), a row of the list: its type's icon and its name, with
+    /// the room of a chevron left empty so it lines up with the folders, as nothing is under it.
+    /// A click (or Enter) opens it with its program (`Workspace::open_favorite_file`); its menu
+    /// is a file's.
+    pub(super) fn render_favorite_file(
+        &self,
+        path: &Path,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = tree_key(true, 0, path);
+        let renaming = self.favorite_rename_box(path);
+        let shared: Rc<Path> = Rc::from(path);
+        let (open, middle, menu_path) =
+            (Rc::clone(&shared), Rc::clone(&shared), Rc::clone(&shared));
+        let row = div()
+            .id(key.clone())
+            .a11y_lazy(gpui::Role::TreeItem, || label.clone())
+            .debug_selector(|| format!("sidebar {label}"))
+            .aria_level(0)
+            .relative()
+            .h(theme::h_row_side())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .pl(theme::s_4())
+            .pr(theme::s_8())
+            .rounded(theme::r_8())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::wash()))
+            .child(div().size(theme::s_20()).flex_none())
+            .child(path_icon(path, theme::icon()))
+            .child(match renaming {
+                Some(input) => crate::place_names::rename_box(input),
+                None => tree_label(label, None).into_any_element(),
+            })
+            .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| {
+                // One open per click, however many clicks: a double-click doesn't open it twice.
+                if e.click_count() <= 1 {
+                    cx.emit(SidebarEvent::Open {
+                        path: open.to_path_buf(),
+                        modifiers: e.modifiers(),
+                    });
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                    cx.emit(SidebarEvent::OpenMiddle {
+                        path: middle.to_path_buf(),
+                        modifiers: e.modifiers,
+                    });
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(SidebarEvent::FolderMenu {
+                        path: menu_path.to_path_buf(),
+                        depth: 0,
+                        favorite: true,
+                        fold: None,
+                        position: e.position,
+                    });
+                }),
+            );
+        let at = shared;
+        self.nav_row(
+            row,
+            key,
+            false,
+            move || {
+                let open = Rc::clone(&at);
+                let menu = Rc::clone(&at);
+                NavRow {
+                    depth: 1,
+                    expanded: None,
+                    open: Rc::new(move |this, _, cx| {
+                        this.open_favorite_file(&open, cx);
+                    }),
+                    expand: None,
+                    menu: Some(Rc::new(move |this, cx| this.favorite_menu(&menu, cx))),
+                    // Given its place in the list where the list is drawn (`SidebarKeys::set_pin`).
+                    pin: None,
+                    section: None,
+                }
+            },
+            self.workspace.clone(),
+        )
+        .into_any_element()
     }
 
     /// Expand chevron: right when collapsed, down when expanded. `cue`: just toggled, so it turns.
@@ -645,6 +811,10 @@ impl Sidebar {
             .iter()
             .filter(|p| in_device_section(p.kind, mapped, wsl))
         {
+            // Taken off the sidebar on its own (#670).
+            if place_hidden(&place.path, cx) {
+                continue;
+            }
             self.render_device(place, current, items, cx);
         }
         // The tree just opened to the current folder: scroll its row into view if needed.
@@ -691,6 +861,9 @@ impl Sidebar {
             .iter()
             .filter(|p| matches!(p.kind, PlaceKind::Drive { remote: true, .. }))
         {
+            if place_hidden(&place.path, cx) {
+                continue;
+            }
             self.render_device(place, current, out, cx);
         }
         // Named first, with the names borrowed rather than copied on every frame: drawing the rows
@@ -733,7 +906,7 @@ impl Sidebar {
                     &server,
                     name,
                     None,
-                    Some(Icon::KfDesktop),
+                    TreeIcon::Place(Icon::KfDesktop),
                     0,
                     None,
                     current,
@@ -748,7 +921,7 @@ impl Sidebar {
                 &share,
                 label,
                 None,
-                Some(Icon::NetDrive),
+                TreeIcon::Place(Icon::NetDrive),
                 0,
                 None,
                 current,
@@ -769,7 +942,7 @@ impl Sidebar {
                 &url,
                 label,
                 None,
-                Some(icon),
+                TreeIcon::Place(icon),
                 0,
                 None,
                 current,
@@ -822,7 +995,7 @@ impl Sidebar {
             &place.path,
             label,
             drive,
-            Some(icon),
+            TreeIcon::Place(icon),
             0,
             None,
             current,
@@ -947,6 +1120,11 @@ fn in_device_section(kind: PlaceKind, mapped: bool, wsl: bool) -> bool {
     } else {
         in_this_pc(kind, mapped)
     }
+}
+
+/// Whether the place at `path` was taken off the sidebar on its own (#670).
+fn place_hidden(path: &Path, cx: &App) -> bool {
+    SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).settings.is_place_hidden(path))
 }
 
 /// How many places the current folder's device section lists.
@@ -1100,6 +1278,19 @@ impl Workspace {
             return;
         }
         self.list_tree_node(path, cx);
+    }
+
+    /// An operation took `gone` away: every pane showing one of them, or a folder inside one, in
+    /// any tab, lists its folder again and so goes up to the nearest folder still there.
+    pub(crate) fn relist_gone_folders(&mut self, gone: &[PathBuf], cx: &mut Context<Self>) {
+        let views: Vec<_> = self
+            .tabs
+            .iter()
+            .flat_map(|t| t.panes.iter().map(|p| p.view.clone()))
+            .collect();
+        for view in views {
+            view.update(cx, |v, cx| v.relist_if_gone(gone, cx));
+        }
     }
 
     /// Folders came or went in the folder a pane shows, or an operation took paths away: the
@@ -1325,9 +1516,14 @@ impl Sidebar {
 }
 
 /// Tree row label. Drives add their free space on the right and a usage bar under both, which
-/// starts at the label's left edge and fits inside the row (its height matches the other rows):
-/// a compact row is too short for a full line, the gap and the bar, so its line is tighter, or
-/// the bar of the last drive hung out of the places and was cut off (#673).
+/// starts at the label's left edge and fits inside the row (a drive's row is [`drive_row_extra`]
+/// taller than the others, so the bar has room above the next row; the bar of the last drive hung
+/// out of the places and was cut off when it didn't, #673).
+///
+/// The name's line stays centered in the row, on the icon and the chevron as a folder's is, and
+/// the bar hangs just under it: with the name and the bar centered together, the name sat above
+/// the icon's middle and the drives looked out of step with the folders above them. The line is
+/// the tight one, so the bar sits close under the name, and the bar is a hairline (2 px).
 fn tree_label(label: String, space: Option<&DriveSpace>) -> impl IntoElement {
     let Some(space) = space else {
         // Most rows are folders: one text box, as before. A drive keeps its letter in view.
@@ -1347,30 +1543,26 @@ fn tree_label(label: String, space: Option<&DriveSpace>) -> impl IntoElement {
     div()
         .flex_1()
         .min_w_0()
-        .pb(theme::s_4())
+        .relative()
+        .line_height(gpui::relative(theme::LH_TIGHT))
         .flex()
-        .flex_col()
-        .gap(theme::s_2())
-        .when(theme::h_row_side() < theme::s_32(), |d| {
-            d.line_height(gpui::relative(theme::LH_TIGHT))
-        })
+        .items_center()
+        .gap(theme::s_8())
+        .child(crate::place_names::drive_name(label).flex_1())
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap(theme::s_8())
-                .child(crate::place_names::drive_name(label).flex_1())
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_subtle())
-                        .child(space.free.clone()),
-                ),
+                .flex_none()
+                .text_size(theme::fs_12())
+                .text_color(theme::text_subtle())
+                .child(space.free.clone()),
         )
         .child(
             div()
                 .debug_selector(|| "drive usage bar".to_owned())
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(-(theme::s_2() * 0.5 + usage_bar_h()))
                 .h(usage_bar_h())
                 .rounded(theme::R_FULL)
                 .bg(theme::line())
@@ -1411,6 +1603,7 @@ mod tests {
     /// A server has no folder to list: its shares are what it holds (#938), without the hidden
     /// and the printer ones.
     #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn a_server_opens_to_its_shares() {
         use arke_core::net::{NetProbe, Share};
         struct Nas;
@@ -1447,6 +1640,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn the_tree_opens_from_the_innermost_root_down_to_the_parent() {
         let places = [
             drive(r"C:\", false),
@@ -1508,6 +1702,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_forgotten_folder_leaves_its_parent_and_takes_what_was_under_it() {
         let mut tree = listed_tree();
         assert!(tree.forget(Path::new(r"C:\w\r")));

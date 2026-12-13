@@ -86,7 +86,9 @@ fn open_with(
                 appears_transparent: true,
                 ..Default::default()
             }),
+            window_decorations: Some(crate::chrome::DECORATIONS),
             focus: true,
+            app_id: crate::app_windows::window_app_id(),
             window_min_size: Some(size(px(sc(MIN_WIDTH)), px(sc(MIN_HEIGHT)))),
             window_background: if theme::mica() {
                 gpui::WindowBackgroundAppearance::MicaBackdrop
@@ -144,7 +146,7 @@ pub(crate) fn start_bounds(source: Option<&Source>, cx: &mut App) -> Bounds<gpui
     let screen = source
         .and_then(|s| s.display)
         .and_then(|id| cx.find_display(id))
-        .or_else(|| cx.primary_display());
+        .or_else(|| crate::window_place::main_display(cx));
     let displays: Vec<_> = screen.map(|d| d.bounds()).into_iter().collect();
     let source = source.map(|s| (s.bounds, s.scale));
     let saved = saved.map(|p| Saved {
@@ -257,7 +259,9 @@ impl Properties {
         if self.user_sized || (self.loaded.is_none() && self.network.is_none()) {
             return;
         }
-        let screen = window.display(cx).or_else(|| cx.primary_display());
+        let screen = window
+            .display(cx)
+            .or_else(|| crate::window_place::main_display(cx));
         let area = screen.as_ref().map(|d| d.visible_bounds());
         let room = area.map_or(1000., |a| f32::from(a.size.height)) - SCREEN_MARGIN;
         let want = self

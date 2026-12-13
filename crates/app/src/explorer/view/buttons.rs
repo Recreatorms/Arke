@@ -8,6 +8,7 @@ use gpui::{App, ClickEvent, SharedString, Window, WindowControlArea, div, prelud
 use super::super::toolbar::ToolbarStop as _;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::chrome::ChromeExt as _;
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
 
@@ -151,7 +152,7 @@ pub(crate) fn caption_group(window: &Window, cx: &App, row_height: gpui::Pixels)
                     .w(crate::caption::windows_button_width())
             })
             .rounded(radius)
-            .window_control_area(area)
+            .caption_area(area)
             .hover(move |s| {
                 let s = s.bg(hover);
                 if close && windows_style { s.text_color(gpui::white()) } else { s }
