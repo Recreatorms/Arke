@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use arke_core::remote::RemoteUrl;
 use russh::keys::PrivateKey;
@@ -28,6 +29,7 @@ pub const PASSWORD: &str = "correct horse";
 
 struct Ssh {
     root: PathBuf,
+    delay: Duration,
     channels: HashMap<ChannelId, Channel<Msg>>,
 }
 
@@ -67,12 +69,55 @@ impl russh::server::Handler for Ssh {
                     handles: HashMap::new(),
                     next: 0,
                 };
-                russh_sftp::server::run(channel.into_stream(), sftp).await;
+                let stream = channel.into_stream();
+                if self.delay.is_zero() {
+                    russh_sftp::server::run(stream, sftp).await;
+                } else {
+                    russh_sftp::server::run(delayed_replies(stream, self.delay), sftp).await;
+                }
             }
             _ => session.channel_failure(id)?,
         }
         Ok(())
     }
+}
+
+// Delay the replies after the serial SFTP handler has finished each request. Scheduling
+// each chunk against its own arrival time lets pipelined requests share a round trip.
+fn delayed_replies(stream: russh::ChannelStream<Msg>, delay: Duration) -> tokio::io::DuplexStream {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::time::{Instant, sleep_until};
+
+    let (server, bridge) = tokio::io::duplex(64 * 1024);
+    let (mut requests, mut client) = tokio::io::split(stream);
+    let (mut replies, mut handler) = tokio::io::split(bridge);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(128);
+    tokio::spawn(async move {
+        let _ = tokio::io::copy(&mut requests, &mut handler).await;
+        let _ = handler.shutdown().await;
+    });
+    tokio::spawn(async move {
+        let mut buf = vec![0; 16 * 1024];
+        while let Ok(n) = replies.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            let chunk = (Instant::now() + delay, buf[..n].to_vec());
+            if tx.send(chunk).await.is_err() {
+                break;
+            }
+        }
+    });
+    tokio::spawn(async move {
+        while let Some((due, bytes)) = rx.recv().await {
+            sleep_until(due).await;
+            if client.write_all(&bytes).await.is_err() {
+                break;
+            }
+        }
+        let _ = client.shutdown().await;
+    });
+    server
 }
 
 enum Open {
@@ -287,6 +332,11 @@ impl russh_sftp::server::Handler for Sftp {
 /// Serves `root` over SFTP on 127.0.0.1 from its own runtime thread; returns the port. The
 /// host key comes from `seed`.
 pub fn serve_sftp(root: PathBuf, seed: u8) -> u16 {
+    serve_sftp_with_rtt(root, seed, Duration::ZERO)
+}
+
+/// Like [`serve_sftp`], with simulated round-trip latency on the SFTP channel only.
+pub fn serve_sftp_with_rtt(root: PathBuf, seed: u8, delay: Duration) -> u16 {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -306,6 +356,7 @@ pub fn serve_sftp(root: PathBuf, seed: u8) -> u16 {
                 let (stream, _) = listener.accept().await.unwrap();
                 let handler = Ssh {
                     root: root.clone(),
+                    delay,
                     channels: HashMap::new(),
                 };
                 let config = Arc::clone(&config);

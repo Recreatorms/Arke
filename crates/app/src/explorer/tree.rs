@@ -336,8 +336,7 @@ impl Explorer {
         let Some(dir) = self.current_path() else {
             return;
         };
-        // Remote URLs in one spelling, as `navigate` does (`Path::join` adds a backslash).
-        let path = arke_core::remote::canonical(dir.join(&*entry.name));
+        let path = arke_core::remote::child_path(dir, &entry.name);
         let id = self.tree.next_id;
         self.tree.next_id += 1;
         let tx = self.events_tx.clone();
@@ -682,7 +681,7 @@ impl Explorer {
             return None;
         }
         let view = self.view()?;
-        let row_h = self.row_height();
+        let row_h = self.laid_out_row_height();
         if row_h <= px(0.) {
             return None;
         }
@@ -717,7 +716,7 @@ impl Explorer {
         else {
             return;
         };
-        let item_top = self.row_height() * self.display_row(ix) as f32;
+        let item_top = self.laid_out_row_height() * self.display_row(ix) as f32;
         let top = (item_top - anchor.offset).max(px(0.));
         let state = self.scroll.0.borrow();
         let x = state.base_handle.offset().x;

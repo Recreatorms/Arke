@@ -21,7 +21,7 @@ use crate::theme;
 const LABEL_W: gpui::Pixels = px(100.);
 
 /// A row of a card, with the height it is drawn at (to size the window).
-struct CardRow {
+pub(super) struct CardRow {
     element: AnyElement,
     height: f32,
 }
@@ -29,7 +29,7 @@ struct CardRow {
 const ROW_H: f32 = 42.;
 
 /// The row layout of every card: label on the left, the value (and what goes with it) after it.
-fn field(label: String, value: AnyElement, height: f32) -> CardRow {
+pub(super) fn field(label: String, value: AnyElement, height: f32) -> CardRow {
     // What's on the right is read with the row's label ("Size, 3 B"; "Location, C:\...").
     let a11y = crate::a11y::active();
     CardRow {
@@ -73,7 +73,7 @@ fn wide(element: AnyElement, height: f32) -> CardRow {
     }
 }
 
-fn text_value(id: &'static str, text: impl Into<SharedString>) -> AnyElement {
+pub(super) fn text_value(id: &'static str, text: impl Into<SharedString>) -> AnyElement {
     let text: SharedString = text.into();
     div()
         .id(id)
@@ -104,7 +104,7 @@ fn problem_text(id: &'static str, text: &str) -> CardRow {
 
 /// A card like the settings page's: icon and title above, a box of rows below, a line between
 /// the rows. Returns the card and its height.
-fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
+pub(super) fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
     let height = EST_HEADING + rows.iter().map(|r| r.height).sum::<f32>() + EST_GAP;
     let element = div()
         .flex()
@@ -243,7 +243,7 @@ fn category_color(category: Category) -> gpui::Rgba {
         Category::Archives => FileKind::Archive,
         Category::Other => return theme::text_subtle(),
     };
-    theme::file_glyph(kind).map_or_else(theme::text_subtle, |(_, color)| color)
+    theme::kind_color(kind)
 }
 
 fn category_name(category: Category) -> String {

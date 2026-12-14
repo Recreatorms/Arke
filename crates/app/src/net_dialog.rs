@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arke_core::remote::{RemoteUrl, Scheme};
-use arke_remote::{HostKey, RemoteError, Remotes};
+use arke_remote::{HostKey, RemoteError};
 use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     SharedString, Subscription, Window, actions, div, prelude::*, svg,
@@ -31,8 +31,9 @@ use rust_i18n::t;
 
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::explorer::Services;
 use crate::settings::RemotePlace;
-use crate::shell::{NetConnect, Shell};
+use crate::shell::NetConnect;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
@@ -91,8 +92,7 @@ struct PendingKey {
 )]
 pub(crate) struct NetDialog {
     kind: NetDialogKind,
-    shell: Arc<dyn Shell>,
-    remotes: Arc<Remotes>,
+    services: Services,
     focus: FocusHandle,
     /// The rows of choices (protocol, drive letter, sign-in method), each one Tab stop whose
     /// arrows pick (#795).
@@ -116,6 +116,9 @@ pub(crate) struct NetDialog {
     pending_key: Option<PendingKey>,
     /// Origin of a WebDAV server over plain http waiting for the user to allow it.
     pending_insecure: Option<String>,
+    /// The location's origin and the other server it sent the sign-in check on to, waiting for
+    /// the user to allow it (#381).
+    pending_redirect: Option<(String, String)>,
     _inputs: Vec<Subscription>,
 }
 
@@ -124,8 +127,7 @@ impl EventEmitter<NetDialogEvent> for NetDialog {}
 impl NetDialog {
     pub(crate) fn new(
         kind: NetDialogKind,
-        shell: Arc<dyn Shell>,
-        remotes: Arc<Remotes>,
+        services: Services,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -185,8 +187,7 @@ impl NetDialog {
         window.focus(&first, cx);
         Self {
             kind,
-            shell,
-            remotes,
+            services,
             focus: cx.focus_handle(),
             chip_keys: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             folder,
@@ -205,6 +206,7 @@ impl NetDialog {
             error: None,
             pending_key: None,
             pending_insecure: None,
+            pending_redirect: None,
             _inputs: inputs,
         }
     }
@@ -252,6 +254,19 @@ impl NetDialog {
             || matches!(self.protocol, Protocol::Sftp | Protocol::WebDav)
     }
 
+    pub(crate) fn prepare_ssh(
+        &mut self,
+        host: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_protocol(Protocol::Sftp, window, cx);
+        if let Some(host) = host {
+            self.host.update(cx, |input, cx| input.set_text(host, cx));
+            window.focus(&self.user.focus_handle(cx), cx);
+        }
+    }
+
     fn set_protocol(&mut self, protocol: Protocol, window: &mut Window, cx: &mut Context<Self>) {
         if self.protocol == protocol {
             return;
@@ -259,6 +274,8 @@ impl NetDialog {
         self.protocol = protocol;
         self.error = None;
         self.pending_key = None;
+        self.pending_insecure = None;
+        self.clear_password(cx);
         let default_port = match protocol {
             Protocol::WebDav => "443",
             _ => "22",
@@ -310,20 +327,40 @@ impl NetDialog {
     fn remote_url(&self, cx: &App) -> Result<RemoteUrl, String> {
         let host = self.host.read(cx).committed_text().trim().to_owned();
         let user = self.user.read(cx).committed_text().trim().to_owned();
+        let mut url = self.address(&host, cx)?;
+        if url.user.is_none() && !user.is_empty() {
+            // A Windows domain login contains a backslash. It is not a path separator here.
+            url.user = Some(user);
+        }
+        if url.scheme == Scheme::Sftp && url.user.is_none() {
+            return Err(t!("net.need_user").into_owned());
+        }
+        if url.user.as_ref().is_some_and(|user| {
+            user.chars().any(char::is_control)
+                || user.contains(['/', ':'])
+                || (url.scheme != Scheme::Sftp && user.contains('\\'))
+        }) {
+            return Err(t!("net.bad_address").into_owned());
+        }
+        Ok(url)
+    }
+
+    fn address(&self, host: &str, cx: &App) -> Result<RemoteUrl, String> {
         // A whole URL pasted into the host field wins (also the way to use plain http).
         if host.contains("://") {
-            let mut url =
-                RemoteUrl::parse_input(&host).ok_or_else(|| t!("net.need_host").into_owned())?;
-            if url.user.is_none() && !user.is_empty() {
-                url.user = Some(user);
-            }
-            return Ok(url);
+            return RemoteUrl::parse_input(host)
+                .filter(|url| match self.protocol {
+                    Protocol::Sftp => url.scheme == Scheme::Sftp,
+                    Protocol::WebDav => url.scheme.is_dav(),
+                    Protocol::Smb => false,
+                })
+                .ok_or_else(|| t!("net.bad_address").into_owned());
         }
         if host.is_empty() {
             return Err(t!("net.need_host").into_owned());
         }
-        if self.protocol == Protocol::Sftp && user.is_empty() {
-            return Err(t!("net.need_user").into_owned());
+        if host.contains(['/', '\\']) || host.chars().any(char::is_control) {
+            return Err(t!("net.bad_address").into_owned());
         }
         let scheme = match &self.kind {
             // Signing in again keeps the location's own scheme (http on this computer).
@@ -335,11 +372,14 @@ impl NetDialog {
         };
         let port = self.port.read(cx).committed_text().trim().to_owned();
         let path = self.path.read(cx).committed_text().trim().to_owned();
-        let authority = if user.is_empty() {
-            host
+        let authority = if host.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{host}]")
         } else {
-            format!("{user}@{host}")
+            host.to_owned()
         };
+        if !port.is_empty() && !port.parse::<u16>().is_ok_and(|value| value > 0) {
+            return Err(t!("net.bad_address").into_owned());
+        }
         let port = if port.is_empty() {
             String::new()
         } else {
@@ -387,7 +427,7 @@ impl NetDialog {
         self.busy = true;
         self.error = None;
         cx.notify();
-        let shell = Arc::clone(&self.shell);
+        let shell = Arc::clone(&self.services.shell);
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("net-connect", move || {
             let _ = tx.send(shell.net_connect(&request));
@@ -459,19 +499,30 @@ impl NetDialog {
             .map(|p| p.key);
         // The user said "Allow for this location" for exactly this server (editing the address
         // in the meantime asks again).
-        let was_allowed = self.remotes.insecure_allowed(&url);
+        let was_allowed = self.services.remotes.insecure_allowed(&url);
         let newly_allowed = self
             .pending_insecure
             .take()
             .is_some_and(|origin| origin == url.origin());
         if newly_allowed {
-            self.remotes.set_insecure_allowed(&url, true);
+            self.services.remotes.set_insecure_allowed(&url, true);
+        }
+        // Likewise "Go there" for the other server it was sent on to (#381).
+        let redirect = self
+            .pending_redirect
+            .take()
+            .filter(|(origin, _)| *origin == url.origin())
+            .map(|(_, server)| server);
+        if let Some(server) = &redirect {
+            self.services
+                .remotes
+                .set_redirect_allowed(&url, server, true);
         }
         let remember = self.remember;
         self.busy = true;
         self.error = None;
         cx.notify();
-        let remotes = Arc::clone(&self.remotes);
+        let remotes = Arc::clone(&self.services.remotes);
         let (tx, rx) = flume::bounded(1);
         let target = url.clone();
         let key = key_file.clone();
@@ -497,11 +548,20 @@ impl NetDialog {
                     Ok(entry) => {
                         this.clear_password(cx);
                         // Remember the consent only once it led to a working sign-in.
-                        if url.scheme == Scheme::Dav && this.remotes.insecure_allowed(&url) {
+                        if url.scheme == Scheme::Dav && this.services.remotes.insecure_allowed(&url)
+                        {
                             let origin = url.origin();
                             crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
                                 s.update(|st| st.set_insecure_http(&origin, true), cx);
                             });
+                        }
+                        if let Some(server) = &redirect {
+                            crate::remote_shell::allow_redirect(
+                                &this.services.remotes,
+                                &url.to_path(),
+                                server,
+                                cx,
+                            );
                         }
                         // A file was named: open the folder it's in.
                         let folder = if entry.is_dir_like() {
@@ -530,10 +590,19 @@ impl NetDialog {
                     Err(RemoteError::Insecure) => {
                         this.pending_insecure = Some(url.origin());
                     }
+                    Err(RemoteError::Elsewhere(server)) => {
+                        this.pending_redirect = Some((url.origin(), server));
+                    }
                     Err(err) => {
                         if newly_allowed && !was_allowed {
                             // Not used: the consent was for a sign-in that did not happen.
-                            this.remotes.set_insecure_allowed(&url, false);
+                            this.services.remotes.set_insecure_allowed(&url, false);
+                        }
+                        if let Some(server) = &redirect {
+                            // Nor this one.
+                            this.services
+                                .remotes
+                                .set_redirect_allowed(&url, server, false);
                         }
                         this.error = Some(err.to_string().into());
                     }
@@ -831,6 +900,50 @@ impl NetDialog {
             .child(field(&self.password, window, cx))
     }
 
+    /// Begin browsing in the directory containing the key path already in the field.
+    fn key_directory(&self, cx: &App) -> Option<PathBuf> {
+        let typed = self
+            .key_file
+            .read(cx)
+            .committed_text()
+            .trim()
+            .trim_matches('"')
+            .to_owned();
+        std::path::Path::new(&typed)
+            .parent()
+            .filter(|p| p.is_absolute())
+            .map(PathBuf::from)
+    }
+
+    #[cfg(not(windows))]
+    fn browse_key_file(&self, window: &Window, cx: &mut Context<Self>) {
+        let request = crate::shell::PickRequest {
+            title: t!("net.key_pick_title").into_owned(),
+            filter_name: t!("net.key_pick_filter").into_owned(),
+            patterns: "*.*".to_owned(),
+            folder: self.key_directory(cx),
+        };
+        let shell = Arc::clone(&self.services.shell);
+        let owner = crate::explorer::Explorer::owner_from(window);
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("pick-key-file", move || {
+            let _ = tx.send(shell.pick_file(&request, owner));
+        });
+        cx.spawn(async move |this, cx| match rx.recv_async().await {
+            Ok(Ok(Some(path))) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.key_file.update(cx, |input, cx| {
+                        input.set_text(path.to_string_lossy().into_owned(), cx);
+                    });
+                    cx.notify();
+                });
+            }
+            Ok(Err(err)) => log::warn!("file dialog failed: {err}"),
+            _ => {}
+        })
+        .detach();
+    }
+
     /// SFTP's sign-in method: password or key file.
     fn render_sign_in_with(&self, use_key: bool, cx: &mut Context<Self>) -> gpui::Div {
         div()
@@ -871,6 +984,33 @@ impl NetDialog {
                     ),
                 ),
             )
+    }
+
+    #[cfg(windows)]
+    fn browse_key_file(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let start = self
+            .key_directory(cx)
+            .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+            .unwrap_or_default();
+        let Some(result) =
+            crate::file_dialogs::choose_file(&self.services, start, "*.*".into(), window, cx)
+        else {
+            self.error = Some(t!("props.page_error").into_owned().into());
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Ok(path) = result.recv_async().await {
+                let _ = this.update(cx, |dialog, cx| {
+                    dialog.key_file.update(cx, |input, cx| {
+                        input.set_text(path.to_string_lossy().into_owned(), cx);
+                    });
+                    dialog.error = None;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn render_remote_fields(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
@@ -920,9 +1060,24 @@ impl NetDialog {
             ))
             .when(sftp, |d| d.child(self.render_sign_in_with(use_key, cx)))
             .when(use_key, |d| {
+                // The box and a button for the file dialog (#1011).
+                let browse = crate::components::Button::new(
+                    "net-key-browse",
+                    t!("settings.browse").into_owned(),
+                )
+                .key_stop()
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.browse_key_file(window, cx);
+                }));
                 d.child(labeled(
                     t!("net.key_file").into_owned(),
-                    field(&self.key_file, window, cx),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .child(field(&self.key_file, window, cx).flex_1().min_w_0())
+                        .child(browse),
                 ))
             })
             .child(labeled(
@@ -956,6 +1111,30 @@ impl NetDialog {
                 .child(warning_body(
                     "net-insecure-body",
                     t!("net.insecure_body").into_owned(),
+                )),
+        )
+    }
+
+    /// Sent on to another server: say where, and that the sign-in stays behind (#381).
+    fn render_redirect(&self) -> Option<gpui::Div> {
+        let (_, server) = self.pending_redirect.as_ref()?;
+        let host = arke_remote::redirect::shown_server(server);
+        Some(
+            div()
+                .p(theme::s_12())
+                .flex()
+                .flex_col()
+                .gap(theme::s_4())
+                .rounded(theme::r_8())
+                .bg(theme::wash())
+                .child(warning(
+                    "net-redirect-title",
+                    t!("redirect.title").into_owned(),
+                    false,
+                ))
+                .child(warning_body(
+                    "net-redirect-body",
+                    t!("redirect.sign_in_body", host = host).into_owned(),
                 )),
         )
     }
@@ -1013,6 +1192,7 @@ impl Render for NetDialog {
             None if self.pending_insecure.is_some() => {
                 (t!("net.insecure_allow").into_owned(), true)
             }
+            None if self.pending_redirect.is_some() => (t!("redirect.go").into_owned(), false),
             None => (ok, false),
         };
         let this = cx.entity().downgrade();
@@ -1073,6 +1253,7 @@ impl Render for NetDialog {
             )
             .children(self.render_host_key())
             .children(self.render_insecure())
+            .children(self.render_redirect())
             // Read out as it appears, so a failed connection is heard and not only seen.
             .children(self.error.clone().map(|error| {
                 error_line(error.clone())

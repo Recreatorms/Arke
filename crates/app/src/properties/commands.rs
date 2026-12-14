@@ -180,6 +180,17 @@ impl Properties {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.tx.clone();
         let owner = Explorer::owner_from(window);
+        if let Some(network) = &self.network {
+            #[cfg(windows)]
+            if let Some(device) = network.native.clone() {
+                spawn_thread("properties-device", move || {
+                    let result = arke_platform::windows::net::open_device_properties(&device, owner)
+                        .map_err(|e| e.to_string());
+                    let _ = tx.send(Msg::Native(result));
+                });
+            }
+            return;
+        }
         spawn_thread("properties-native", move || {
             let result = match paths.as_slice() {
                 [path] if page != super::PropertyPage::General => {

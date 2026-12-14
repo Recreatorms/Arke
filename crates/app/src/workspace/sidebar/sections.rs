@@ -75,12 +75,14 @@ impl Sidebar {
         let page = match section {
             SidebarSection::Favorites => Some(PageKind::Favorites),
             SidebarSection::ThisPc => Some(PageKind::ThisPc),
+            SidebarSection::Network => Some(PageKind::Network),
             SidebarSection::Wsl => Some(PageKind::Wsl),
             _ => None,
         };
         let selected = match section {
             SidebarSection::Favorites => self.props.favorites_open,
             SidebarSection::ThisPc => self.props.computer_open,
+            SidebarSection::Network => self.props.network_open,
             SidebarSection::Wsl => self.props.wsl_open,
             _ => false,
         };
@@ -207,6 +209,14 @@ impl Sidebar {
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(|st| st.toggle_collapsed(section), cx);
         });
+        if section == SidebarSection::Network
+            && !SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .is_collapsed(section)
+        {
+            crate::home::discover_if_stale(cx);
+        }
         cx.notify();
     }
 }
@@ -277,6 +287,8 @@ pub(super) fn section_id(section: SidebarSection) -> (&'static str, SharedString
         SidebarSection::Wsl => ("wsl-header", t!("sidebar.wsl")),
         // The Shelf's row, not a heading; the name is what the menu of the empty space lists.
         SidebarSection::Shelf => ("shelf-row", t!("shelf.title")),
+        // The Recycle Bin's row, not a heading, as for the Shelf.
+        SidebarSection::RecycleBin => ("open-recycle", t!("recycle.title")),
     };
     (id, title.into_owned().into())
 }
@@ -291,6 +303,7 @@ const fn section_icon(section: SidebarSection) -> Icon {
         SidebarSection::Network => Icon::Globe,
         SidebarSection::Wsl => Icon::Terminal,
         SidebarSection::Shelf => Icon::Shelf,
+        SidebarSection::RecycleBin => Icon::Trash,
     }
 }
 
@@ -362,7 +375,27 @@ pub(in crate::workspace) fn fold_row(section: SidebarSection, collapsed: bool) -
 
 /// [`section_menu`] for any of the sidebar's sections, the tabs too.
 pub(in crate::workspace) fn item_menu(item: Item, cx: &App) -> Vec<SidebarRow> {
-    let mut items = arrange::item_rows(item, &[]);
+    let mut items = Vec::new();
+    // The Favorites heading offers the compact list that was there all along but hard to find
+    // (#924, #829, #522): every favorite a row, checked while they are.
+    if item == Item::Favorites
+        && let Some(store) = SettingsStore::try_global(cx)
+    {
+        let settings = &store.read(cx).settings;
+        items.push(row(
+            t!("sidebar.show_all_as_list"),
+            SidebarAction::FavoritesAsList(settings.favorites_in_list()),
+        ));
+        // Desktop, Downloads and the others, taken off by mistake or long ago, come back from
+        // here, where Windows has them (#1081).
+        if !crate::quick_access::default_folders_missing(settings, cx).is_empty() {
+            items.push(row(
+                t!("sidebar.add_back_defaults"),
+                SidebarAction::Layout(super::super::arrange::LayoutAction::DefaultFolders),
+            ));
+        }
+    }
+    items.extend(arrange::item_rows(item, &[]));
     items.extend(Workspace::sidebar_navigation_rows(cx));
     items
 }
@@ -382,22 +415,16 @@ impl Workspace {
         match section {
             SidebarSection::Favorites => self.open_favorites(false, window, cx),
             SidebarSection::ThisPc => self.open_browser_page(true, false, false, window, cx),
+            SidebarSection::Network => self.open_network(false, window, cx),
             SidebarSection::Wsl => self.open_wsl(false, window, cx),
             _ => self.toggle_section(section, cx),
         }
     }
 
-    /// Hides a section of the sidebar or shows it again (#323). Its room goes to the tabs below.
-    pub(super) fn show_section(section: SidebarSection, shown: bool, cx: &mut App) {
-        SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.set_hidden(section, !shown), cx);
-        });
-    }
-
     /// The menu of the sidebar's empty space (#323): "Show hidden items ›" while a section is
     /// hidden and "Reset sidebar sections" while they aren't as built (R-12), then "Expand to open
-    /// folder" (#416), then the Recycle Bin once it was removed from the favorites, which had no
-    /// way back there but its page's pin button (#308).
+    /// folder" (#416). The Recycle Bin, a section of its own since 0.13 (#1026), comes back from
+    /// "Show hidden items" like the others (#308).
     pub(super) fn sidebar_space_menu(cx: &App) -> Vec<SidebarRow> {
         let mut items = arrange::area_rows(crate::layout::Area::Sidebar, cx);
         items.extend(Self::sidebar_navigation_rows(cx));
@@ -412,12 +439,6 @@ impl Workspace {
             t!("sidebar.follow_folder"),
             SidebarAction::ToggleFollow(follow),
         ));
-        if SettingsStore::try_global(cx).is_some_and(|s| !s.read(cx).settings.recycle_pinned) {
-            items.push(row(
-                t!("sidebar.add_recycle"),
-                SidebarAction::SetRecyclePinned(true),
-            ));
-        }
         items
     }
 

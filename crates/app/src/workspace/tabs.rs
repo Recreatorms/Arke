@@ -32,6 +32,7 @@ pub(super) struct ClosedTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClosedPage {
     ThisPc,
+    Network,
     Wsl,
     Favorites,
     Home,
@@ -349,8 +350,10 @@ impl Workspace {
                 let computer =
                     action == crate::settings::LastTabAction::ThisPc || Self::home_disabled(cx);
                 let split = self.tabs[ix].is_split();
-                if split || !self.home_open()
+                if split
+                    || !self.home_open()
                     || self.favorites_open()
+                    || self.network_open()
                     || self.wsl_open()
                     || self.computer_open() != computer
                 {
@@ -392,6 +395,7 @@ impl Workspace {
         }
         let page = match self.tab_page(ix) {
             Some(crate::settings::SessionPage::ThisPc) => Some(ClosedPage::ThisPc),
+            Some(crate::settings::SessionPage::Network) => Some(ClosedPage::Network),
             Some(crate::settings::SessionPage::Wsl) => Some(ClosedPage::Wsl),
             Some(crate::settings::SessionPage::Favorites) => Some(ClosedPage::Favorites),
             Some(crate::settings::SessionPage::Settings) => Some(ClosedPage::Settings),
@@ -457,6 +461,7 @@ impl Workspace {
         self.active = at;
         match closed.page {
             Some(ClosedPage::ThisPc) => self.open_browser_page(true, false, false, window, cx),
+            Some(ClosedPage::Network) => self.open_network(false, window, cx),
             Some(ClosedPage::Wsl) => self.open_wsl(false, window, cx),
             Some(ClosedPage::Favorites) => self.open_favorites(false, window, cx),
             Some(ClosedPage::Home) => self.open_home_fresh(false, false, window, cx),
@@ -853,7 +858,9 @@ impl Workspace {
         }
         // A page over the tab gives way, even when the folder clicked is the one under it (#98);
         // the tab stays.
-        self.drop_shown_page();
+        if !self.network_open() {
+            self.drop_shown_page();
+        }
         let view = self.active_view().clone();
         view.update(cx, |e, cx| e.open_requested_folder(path, cx));
         self.focus_active(window, cx);
@@ -881,8 +888,30 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.open_favorite_file(&path, cx) {
+            return;
+        }
         let at = self.tabs.len();
         self.open_folder_tab(path, at, modifiers.control, window, cx);
+    }
+
+    /// A favorite that is a file (#348): opened with its program, as a double-click in the list
+    /// opens it, from its row, the column of icons or the keyboard. Returns whether `path` was
+    /// one.
+    pub(super) fn open_favorite_file(
+        &self,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .is_favorite_file(path)
+        {
+            return false;
+        }
+        self.open_with_shell(path.to_path_buf(), cx);
+        true
     }
 
     /// A click on a folder in the sidebar: opens it here, or with Ctrl in a new tab, in the
@@ -894,6 +923,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.open_favorite_file(&path, cx) {
+            return;
+        }
         if modifiers.control {
             let at = self.tabs.len();
             self.open_folder_tab(path, at, modifiers.shift, window, cx);

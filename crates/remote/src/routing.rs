@@ -43,6 +43,16 @@ impl Fs for RoutingFs {
         }
     }
 
+    fn read_dir_for_usage(&self, path: &Path) -> io::Result<DirIter> {
+        match RemoteUrl::from_path(path) {
+            Some(url) => {
+                let entries = self.remotes.list_for_usage(&url)?;
+                Ok(Box::new(entries.into_iter().map(Ok)))
+            }
+            None => self.local.read_dir_for_usage(path),
+        }
+    }
+
     fn stat(&self, path: &Path) -> io::Result<Entry> {
         match RemoteUrl::from_path(path) {
             Some(url) => Ok(self.remotes.stat(&url)?),
@@ -57,6 +67,12 @@ impl Fs for RoutingFs {
             return None;
         }
         self.local.listed_name(path)
+    }
+
+    /// A server may tell `Docs` from `docs` (as `arke_core::path::key` has it), so remote names
+    /// match as written.
+    fn folds_case(&self, folder: &Path) -> bool {
+        RemoteUrl::from_path(folder).is_none() && self.local.folds_case(folder)
     }
 
     fn watch(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {

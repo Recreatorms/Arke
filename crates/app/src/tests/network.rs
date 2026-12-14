@@ -209,7 +209,13 @@ fn network_drive_dialog_connects_in_the_background(cx: &mut TestAppContext) {
 fn same_folder_tells_remote_and_local_paths_apart() {
     use crate::explorer::same_folder;
     let same = |a: &str, b: &str| same_folder(Path::new(a), Path::new(b));
-    assert!(same(r"C:\Docs", r"c:\docs\"));
+    if cfg!(windows) {
+        assert!(same(r"C:\Docs", r"c:\docs\"));
+    } else {
+        // Elsewhere local names keep their case.
+        assert!(same("/home/Docs", "/home/Docs/"));
+        assert!(!same("/home/Docs", "/home/docs"));
+    }
     assert!(same("sftp://u@nas/docs", "sftp://u@nas/docs/"));
     assert!(!same("sftp://u@nas/Docs", "sftp://u@nas/docs"));
     assert!(!same(r"C:\docs", "sftp://u@nas/docs"));
@@ -237,13 +243,17 @@ fn remote_shell_passes_local_calls_through_and_keeps_servers_out() {
     let _ = shell.cloud_scan(Path::new(r"C:\docs"), &[]);
     let _ = shell.cloud_scan(Path::new("sftp://u@h/docs"), &[]);
     assert_eq!(inner.cloud_scans.lock().len(), 1);
-    assert_eq!(shell.drive_key(local), "C:");
+    assert_eq!(shell.drive_key(local), inner.drive_key(local));
+    if cfg!(windows) {
+        assert_eq!(shell.drive_key(local), "C:");
+    }
     assert_eq!(shell.drive_key(server), "sftp://u@h");
 }
 
 /// `\\server` lists its disk shares (no `$` shares while hidden items are off); Up from a share
 /// goes back to the server with the share selected.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn server_lists_its_shares_and_up_returns_to_it(cx: &mut TestAppContext) {
     use arke_core::net::{STYPE_DISKTREE, Share};
     let fs = FakeFs::new();
@@ -287,9 +297,107 @@ fn server_lists_its_shares_and_up_returns_to_it(cx: &mut TestAppContext) {
     });
 }
 
+/// An unreachable computer leaves the actual Network page on screen, not just its history
+/// marker. Exercise the card, path bar, login cancellation and the sidebar in the same tab.
+#[gpui::test]
+fn network_stays_visible_when_a_computer_cannot_be_opened(cx: &mut TestAppContext) {
+    use crate::explorer::ErrorAction;
+    use arke_core::net::{NetProbe, Reach, STYPE_DISKTREE, Share};
+    use arke_core::{Location, NavPage};
+    use std::sync::atomic::AtomicI32;
+
+    struct Server(AtomicI32);
+    impl NetProbe for Server {
+        fn unc(&self, path: &Path) -> Option<PathBuf> {
+            path.to_string_lossy()
+                .starts_with(r"\\")
+                .then(|| path.to_path_buf())
+        }
+        fn reach(&self, _: &str) -> Reach {
+            Reach::Up
+        }
+        fn shares(&self, _: &str) -> std::io::Result<Vec<Share>> {
+            match self.0.load(Ordering::Relaxed) {
+                0 => Ok(vec![Share {
+                    name: "docs".into(),
+                    kind: STYPE_DISKTREE,
+                }]),
+                code => Err(std::io::Error::from_raw_os_error(code)),
+            }
+        }
+    }
+
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\home", 1);
+    let shell = Arc::new(FakeShell::default());
+    let server = Arc::new(Server(AtomicI32::new(53))); // ERROR_BAD_NETPATH
+    *shell.net_probe.lock() = Some(server.clone());
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\home");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\home"));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    click_drawn(cx, "network-header-icon");
+    cx.update(|_, cx| crate::home::add_computer_for_test("Office NAS", r"\\nas", cx));
+    let check_page = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-card Office NAS").is_some());
+        assert!(cx.debug_bounds("network-add-ssh").is_some());
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.page(), Some(NavPage::Network));
+            assert_eq!(
+                v.history.back_target(),
+                Some(&Location::Folder(r"C:\home".into()))
+            );
+        });
+    };
+    check_page(cx);
+    click_drawn(cx, "home-card Office NAS");
+    cx.simulate_keystrokes("enter");
+    let offline = |v: &Explorer| v.error_action == Some(ErrorAction::Retry(r"\\nas".into()));
+    wait_until(cx, &view, "server unreachable", offline);
+    check_page(cx);
+
+    server.0.store(5, Ordering::Relaxed); // ERROR_ACCESS_DENIED
+    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_input(r"\\nas");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "login required", |v| {
+        v.error_action == Some(ErrorAction::Login(r"\\nas".into()))
+    });
+    check_page(cx);
+    click_drawn(cx, "toast-error-action-0");
+    assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_none());
+    check_page(cx);
+
+    server.0.store(0, Ordering::Relaxed);
+    click_drawn(cx, "sidebar Office NAS");
+    wait_until(cx, &view, "successful connection", loaded(r"\\nas"));
+    assert!(cx.debug_bounds("network-add-ssh").is_none());
+    assert_eq!(view.update(cx, |v, _| names(v)), ["docs"]);
+    cx.simulate_keystrokes("alt-left");
+    check_page(cx);
+
+    // The last listing is cached, but the server is now offline. Preserve Forward as well.
+    server.0.store(53, Ordering::Relaxed);
+    click_drawn(cx, "sidebar Office NAS");
+    wait_until(cx, &view, "cached server unreachable", offline);
+    check_page(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.history.forward_target(),
+            Some(&Location::Folder(r"\\nas".into()))
+        );
+    });
+}
+
 /// #676: a bare server typed in the address bar, a name or an IP address with no share, lists its
 /// shares here; File Explorer is not asked.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn a_server_typed_in_the_address_bar_lists_its_shares(cx: &mut TestAppContext) {
     use arke_core::net::{STYPE_DISKTREE, Share};
     let fs = FakeFs::new();
@@ -315,6 +423,7 @@ fn a_server_typed_in_the_address_bar_lists_its_shares(cx: &mut TestAppContext) {
 /// A server's shares are only listed: nothing deletes, renames or moves a share root, or creates
 /// items straight in a server. Copying a share elsewhere and working inside a share still run.
 #[test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn share_roots_are_never_changed() {
     use crate::explorer::changes_share_list;
     let p = PathBuf::from;

@@ -65,6 +65,7 @@ pub(super) enum PageKind {
     Recycle,
     Home,
     ThisPc,
+    Network,
     Wsl,
     Favorites,
     WhatsNew,
@@ -77,6 +78,7 @@ impl PageKind {
             Self::Settings => rust_i18n::t!("settings.title"),
             Self::Recycle => rust_i18n::t!("recycle.title"),
             Self::ThisPc => rust_i18n::t!("sidebar.this_pc"),
+            Self::Network => rust_i18n::t!("sidebar.network"),
             Self::Wsl => rust_i18n::t!("sidebar.wsl"),
             Self::Home => rust_i18n::t!("home.title"),
             Self::Favorites => rust_i18n::t!("sidebar.favorites"),
@@ -92,6 +94,7 @@ impl PageKind {
             Self::Recycle => Icon::Trash,
             Self::Home => Icon::KfHome,
             Self::ThisPc => Icon::Drive,
+            Self::Network => Icon::Globe,
             Self::Wsl => Icon::Terminal,
             Self::Favorites => Icon::Pin,
             Self::WhatsNew => Icon::Bolt,
@@ -113,6 +116,7 @@ impl Pages {
         if let Some(p) = self.homes.iter().find(|p| owns(&p.owner)) {
             return match p.location {
                 arke_core::NavPage::ThisPc => Some(PageKind::ThisPc),
+                arke_core::NavPage::Network => Some(PageKind::Network),
                 arke_core::NavPage::Wsl => Some(PageKind::Wsl),
                 arke_core::NavPage::Favorites => Some(PageKind::Favorites),
                 arke_core::NavPage::Home => Some(PageKind::Home),
@@ -270,6 +274,7 @@ impl Workspace {
         match page {
             arke_core::NavPage::Home
             | arke_core::NavPage::ThisPc
+            | arke_core::NavPage::Network
             | arke_core::NavPage::Wsl
             | arke_core::NavPage::Favorites => {
                 let location = if page == arke_core::NavPage::Home && Self::home_disabled(cx) {
@@ -329,6 +334,7 @@ impl Workspace {
                 None => continue,
                 Some(
                     arke_core::NavPage::ThisPc
+                    | arke_core::NavPage::Network
                     | arke_core::NavPage::Wsl
                     | arke_core::NavPage::Home
                     | arke_core::NavPage::Favorites,
@@ -369,7 +375,7 @@ impl Workspace {
     }
 
     /// Whether a page covers the active tab.
-    pub(super) fn page_shown(&self) -> bool {
+    pub(crate) fn page_shown(&self) -> bool {
         self.home_open()
             || self.settings_open()
             || self.recycle_open()
@@ -396,13 +402,21 @@ impl Workspace {
         self.pages.keep_over(view, path)
     }
 
-    /// The owner still exists and is still on the original folder.
-    pub(super) fn owner_alive(&self, owner: &Owner, cx: &App) -> bool {
+    pub(super) fn owner_view(
+        &self,
+        owner: &Owner,
+    ) -> Option<&gpui::Entity<crate::explorer::Explorer>> {
         self.tabs
             .iter()
             .flat_map(|t| t.panes.iter())
             .find(|p| p.view.entity_id() == owner.view)
-            .is_some_and(|p| p.view.read(cx).display_path() == owner.path.as_deref())
+            .map(|p| &p.view)
+    }
+
+    /// The owner still exists and is still on the original folder.
+    pub(super) fn owner_alive(&self, owner: &Owner, cx: &App) -> bool {
+        self.owner_view(owner)
+            .is_some_and(|view| view.read(cx).display_path() == owner.path.as_deref())
     }
 
     /// Focus handle of the page the active tab shows, if one covers its list.
@@ -473,6 +487,7 @@ impl Workspace {
         if activate {
             match kind {
                 PageKind::ThisPc => self.open_browser_page(true, true, true, window, cx),
+                PageKind::Network => self.open_network(true, window, cx),
                 PageKind::Wsl => self.open_wsl(true, window, cx),
                 PageKind::Home => self.open_home_fresh(true, true, window, cx),
                 PageKind::Favorites => self.open_favorites(true, window, cx),
@@ -486,6 +501,7 @@ impl Workspace {
             PageKind::Settings => self.pages.settings.as_ref().map(|p| &p.owner),
             PageKind::Recycle => self.pages.recycle.as_ref().map(|p| &p.owner),
             PageKind::ThisPc
+            | PageKind::Network
             | PageKind::Wsl
             | PageKind::Home
             | PageKind::Favorites
@@ -501,6 +517,7 @@ impl Workspace {
         };
         match kind {
             PageKind::ThisPc => self.open_browser_page(true, true, true, window, cx),
+            PageKind::Network => self.open_network(true, window, cx),
             PageKind::Wsl => self.open_wsl(true, window, cx),
             PageKind::Home => self.open_home_fresh(true, true, window, cx),
             PageKind::Favorites => self.open_favorites(true, window, cx),

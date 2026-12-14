@@ -100,7 +100,10 @@ impl Workspace {
             kind,
             NavKind::Back | NavKind::Forward | NavKind::Jump { .. }
         );
-        if stepped_by_history && self.active_view().entity_id() == source.entity_id() {
+        let left_network = self.network_open() && source.read(cx).page().is_none();
+        if (stepped_by_history || left_network)
+            && self.active_view().entity_id() == source.entity_id()
+        {
             self.recycle_follow_navigation(cx);
             self.home_follow_navigation(cx);
             if !self.page_shown() {
@@ -262,7 +265,10 @@ impl Workspace {
             ExplorerEvent::FoldersChanged { dir, gone, new } => {
                 self.tree_names_changed(dir, gone, new, cx);
             }
-            ExplorerEvent::PathsGone(paths) => self.tree_folders_changed(paths, &[], cx),
+            ExplorerEvent::PathsGone(paths) => {
+                self.tree_folders_changed(paths, &[], cx);
+                self.relist_gone_folders(paths, cx);
+            }
             ExplorerEvent::FolderRescanned(dir) => self.tree_folder_rescanned(dir, cx),
             ExplorerEvent::WindowMenu(position) => self.open_window_menu(*position, window, cx),
             ExplorerEvent::LayoutMenu {
@@ -274,6 +280,7 @@ impl Workspace {
             ExplorerEvent::HistoryMenu { back, position } => {
                 self.open_history_menu(source, *back, *position, cx);
             }
+            ExplorerEvent::SideMenu(row) => self.run_sub_menu_row(*row, window, cx),
             ExplorerEvent::ImportSettings(path) => {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }

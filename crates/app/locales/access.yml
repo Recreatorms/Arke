@@ -10,6 +10,7 @@ props.details:
   zh-CN: "详细信息"
   zh-TW: "詳細資料"
   ko: "자세히"
+  th: "รายละเอียด"
 rights.owner_label:
   en: "Owner"
   ru: "Владелец"
@@ -21,6 +22,7 @@ rights.owner_label:
   zh-CN: "所有者"
   zh-TW: "擁有者"
   ko: "소유자"
+  th: "เจ้าของ"
 rights.owner:
   en: "Take ownership"
   ru: "Смена владельца"
@@ -32,6 +34,7 @@ rights.owner:
   zh-CN: "取得所有权"
   zh-TW: "取得擁有權"
   ko: "소유권 가져오기"
+  th: "รับสิทธิ์ความเป็นเจ้าของ"
 rights.retry:
   en: "Retry"
   ru: "Повторить"
@@ -43,6 +46,7 @@ rights.retry:
   zh-CN: "重试"
   zh-TW: "重試"
   ko: "다시 시도"
+  th: "ลองอีกครั้ง"
 rights.account:
   en: "User or group (name or SID)"
   ru: "Пользователь или группа (имя или SID)"
@@ -54,6 +58,7 @@ rights.account:
   zh-CN: "用户或组（名称或 SID）"
   zh-TW: "使用者或群組（名稱或 SID）"
   ko: "사용자 또는 그룹(이름 또는 SID)"
+  th: "ผู้ใช้หรือกลุ่ม (ชื่อหรือ SID)"
 rights.share_name:
   en: "Share name"
   ru: "Имя общего ресурса"
@@ -65,6 +70,7 @@ rights.share_name:
   zh-CN: "共享名称"
   zh-TW: "共用名稱"
   ko: "공유 이름"
+  th: "ชื่อที่ใช้แชร์"
 rights.publish:
   en: "Share folder"
   ru: "Открыть общий доступ"
@@ -76,6 +82,7 @@ rights.publish:
   zh-CN: "共享文件夹"
   zh-TW: "共用資料夾"
   ko: "폴더 공유"
+  th: "แชร์โฟลเดอร์"
 rights.stop:
   en: "Stop sharing"
   ru: "Закрыть общий доступ"
@@ -87,6 +94,7 @@ rights.stop:
   zh-CN: "停止共享"
   zh-TW: "停止共用"
   ko: "공유 중지"
+  th: "หยุดแชร์"
 rights.enable_inherit:
   en: "Enable inheritance"
   ru: "Включить наследование"
@@ -98,6 +106,7 @@ rights.enable_inherit:
   zh-CN: "启用继承"
   zh-TW: "啟用繼承"
   ko: "상속 사용"
+  th: "เปิดใช้การสืบทอดสิทธิ์"
 rights.disable_inherit:
   en: "Disable inheritance"
   ru: "Отключить наследование"
@@ -109,6 +118,7 @@ rights.disable_inherit:
   zh-CN: "禁用继承"
   zh-TW: "停用繼承"
   ko: "상속 사용 안 함"
+  th: "ปิดการสืบทอดสิทธิ์"
 rights.copy_inherited:
   en: "Disable inheritance and keep inherited permissions as explicit entries"
   ru: "Отключить наследование и сохранить унаследованные разрешения как явные"
@@ -120,6 +130,7 @@ rights.copy_inherited:
   zh-CN: "禁用继承并将继承的权限保留为显式项"
   zh-TW: "停用繼承並保留繼承的權限為明確項目"
   ko: "상속을 해제하고 상속된 권한을 명시적 항목으로 유지"
+  th: "ปิดการสืบทอดสิทธิ์และเก็บสิทธิ์ที่สืบทอดไว้เป็นสิทธิ์ที่กำหนดโดยตรง"
 rights.inherited:
   en: "Inherited"
   ru: "Унаследовано"
@@ -131,6 +142,7 @@ rights.inherited:
   zh-CN: "已继承"
   zh-TW: "已繼承"
   ko: "상속됨"
+  th: "สืบทอดมา"
 rights.unrestricted:
   en: "Unrestricted access (no DACL)"
   ru: "Доступ без ограничений (DACL отсутствует)"
@@ -142,6 +154,7 @@ rights.unrestricted:
   zh-CN: "访问不受限制（无 DACL）"
   zh-TW: "存取不受限制（無 DACL）"
   ko: "무제한 액세스(DACL 없음)"
+  th: "เข้าถึงได้โดยไม่จำกัด (ไม่มี DACL)"
 rights.unknown:
   en: "Unknown account"
   ru: "Неизвестная учётная запись"
@@ -153,6 +166,7 @@ rights.unknown:
   zh-CN: "未知帐户"
   zh-TW: "未知帳戶"
   ko: "알 수 없는 계정"
+  th: "บัญชีที่ไม่รู้จัก"
 rights.data:
   en: "List folder / read data"
   ru: "Список папки / чтение данных"
@@ -164,6 +178,7 @@ rights.data:
   zh-CN: "列出文件夹 / 读取数据"
   zh-TW: "列出資料夾 / 讀取資料"
   ko: "폴더 목록 / 데이터 읽기"
+  th: "แสดงรายการในโฟลเดอร์ / อ่านข้อมูล"
 rights.write_data:
   en: "Create files / write data"
   ru: "Создание файлов / запись данных"
@@ -175,6 +190,7 @@ rights.write_data:
   zh-CN: "创建文件 / 写入数据"
   zh-TW: "建立檔案 / 寫入資料"
   ko: "파일 만들기 / 데이터 쓰기"
+  th: "สร้างไฟล์ / เขียนข้อมูล"
 rights.append:
   en: "Create folders / append data"
   ru: "Создание папок / добавление данных"
@@ -186,6 +202,7 @@ rights.append:
   zh-CN: "创建文件夹 / 追加数据"
   zh-TW: "建立資料夾 / 附加資料"
   ko: "폴더 만들기 / 데이터 추가"
+  th: "สร้างโฟลเดอร์ / เพิ่มข้อมูลต่อท้าย"
 rights.read_ea:
   en: "Read extended attributes"
   ru: "Чтение дополнительных атрибутов"
@@ -197,6 +214,7 @@ rights.read_ea:
   zh-CN: "读取扩展属性"
   zh-TW: "讀取延伸屬性"
   ko: "확장 특성 읽기"
+  th: "อ่านแอตทริบิวต์เพิ่มเติม"
 rights.write_ea:
   en: "Write extended attributes"
   ru: "Запись дополнительных атрибутов"
@@ -208,6 +226,7 @@ rights.write_ea:
   zh-CN: "写入扩展属性"
   zh-TW: "寫入延伸屬性"
   ko: "확장 특성 쓰기"
+  th: "เขียนแอตทริบิวต์เพิ่มเติม"
 rights.execute:
   en: "Traverse folder / execute file"
   ru: "Обход папки / выполнение файла"
@@ -219,6 +238,7 @@ rights.execute:
   zh-CN: "遍历文件夹 / 执行文件"
   zh-TW: "周遊資料夾 / 執行檔案"
   ko: "폴더 통과 / 파일 실행"
+  th: "ผ่านโฟลเดอร์ / เรียกใช้ไฟล์"
 rights.delete_child:
   en: "Delete subfolders and files"
   ru: "Удаление вложенных папок и файлов"
@@ -230,6 +250,7 @@ rights.delete_child:
   zh-CN: "删除子文件夹及文件"
   zh-TW: "刪除子資料夾及檔案"
   ko: "하위 폴더 및 파일 삭제"
+  th: "ลบโฟลเดอร์ย่อยและไฟล์"
 rights.read_attrs:
   en: "Read attributes"
   ru: "Чтение атрибутов"
@@ -241,6 +262,7 @@ rights.read_attrs:
   zh-CN: "读取属性"
   zh-TW: "讀取屬性"
   ko: "특성 읽기"
+  th: "อ่านแอตทริบิวต์"
 rights.write_attrs:
   en: "Write attributes"
   ru: "Запись атрибутов"
@@ -252,6 +274,7 @@ rights.write_attrs:
   zh-CN: "写入属性"
   zh-TW: "寫入屬性"
   ko: "특성 쓰기"
+  th: "เขียนแอตทริบิวต์"
 rights.read_acl:
   en: "Read permissions"
   ru: "Чтение разрешений"
@@ -263,6 +286,7 @@ rights.read_acl:
   zh-CN: "读取权限"
   zh-TW: "讀取權限"
   ko: "권한 읽기"
+  th: "อ่านสิทธิ์"
 rights.write_acl:
   en: "Change permissions"
   ru: "Изменение разрешений"
@@ -274,6 +298,7 @@ rights.write_acl:
   zh-CN: "更改权限"
   zh-TW: "變更權限"
   ko: "권한 변경"
+  th: "เปลี่ยนสิทธิ์"
 rights.sync:
   en: "Synchronize"
   ru: "Синхронизация"
@@ -285,6 +310,7 @@ rights.sync:
   zh-CN: "同步"
   zh-TW: "同步"
   ko: "동기화"
+  th: "ซิงค์"
 rights.child_files:
   en: "Inherit to files"
   ru: "Наследуют файлы"
@@ -296,6 +322,7 @@ rights.child_files:
   zh-CN: "文件继承"
   zh-TW: "檔案繼承"
   ko: "파일에 상속"
+  th: "ให้ไฟล์สืบทอดสิทธิ์"
 rights.child_dirs:
   en: "Inherit to subfolders"
   ru: "Наследуют подпапки"
@@ -307,6 +334,7 @@ rights.child_dirs:
   zh-CN: "子文件夹继承"
   zh-TW: "子資料夾繼承"
   ko: "하위 폴더에 상속"
+  th: "ให้โฟลเดอร์ย่อยสืบทอดสิทธิ์"
 rights.only_children:
   en: "Children only"
   ru: "Только вложенные объекты"
@@ -318,6 +346,7 @@ rights.only_children:
   zh-CN: "仅子对象"
   zh-TW: "僅子物件"
   ko: "하위 항목에만"
+  th: "เฉพาะรายการภายใน"
 rights.one_level:
   en: "One level only"
   ru: "Только один уровень"
@@ -329,6 +358,7 @@ rights.one_level:
   zh-CN: "仅一级"
   zh-TW: "僅一層"
   ko: "한 단계만"
+  th: "เฉพาะระดับถัดไป"
 rights.comment:
   en: "Comment"
   ru: "Комментарий"
@@ -340,6 +370,7 @@ rights.comment:
   zh-CN: "备注"
   zh-TW: "註解"
   ko: "설명"
+  th: "ข้อคิดเห็น"
 rights.limit:
   en: "Concurrent connections"
   ru: "Одновременные подключения"
@@ -351,6 +382,7 @@ rights.limit:
   zh-CN: "并发连接数"
   zh-TW: "同時連線數"
   ko: "동시 연결 수"
+  th: "จำนวนการเชื่อมต่อพร้อมกัน"
 rights.unlimited:
   en: "Unlimited"
   ru: "Без ограничений"
@@ -362,6 +394,7 @@ rights.unlimited:
   zh-CN: "无限制"
   zh-TW: "無限制"
   ko: "제한 없음"
+  th: "ไม่จำกัด"
 rights.limit_help:
   en: "Maximum concurrent connections (leave empty for unlimited)"
   ru: "Максимум одновременных подключений (пусто — без ограничений)"
@@ -373,6 +406,7 @@ rights.limit_help:
   zh-CN: "最大并发连接数（留空表示无限制）"
   zh-TW: "同時連線上限（空白表示無限制）"
   ko: "최대 동시 연결 수(비워 두면 제한 없음)"
+  th: "จำนวนการเชื่อมต่อพร้อมกันสูงสุด (เว้นว่างไว้หากไม่จำกัด)"
 rights.invalid_limit:
   en: "Enter a positive number or leave the field empty."
   ru: "Введите положительное число или оставьте поле пустым."
@@ -384,6 +418,7 @@ rights.invalid_limit:
   zh-CN: "请输入正数或留空。"
   zh-TW: "請輸入正數或留白。"
   ko: "양수를 입력하거나 비워 두세요."
+  th: "ป้อนจำนวนที่มากกว่าศูนย์หรือเว้นช่องนี้ว่างไว้"
 rights.not_shared:
   en: "This folder is not shared"
   ru: "Общий доступ закрыт"
@@ -395,6 +430,7 @@ rights.not_shared:
   zh-CN: "此文件夹未共享"
   zh-TW: "此資料夾未共用"
   ko: "공유되지 않은 폴더"
+  th: "โฟลเดอร์นี้ไม่ได้แชร์"
 rights.add_rule:
   en: "Add permission"
   ru: "Добавить разрешение"
@@ -406,6 +442,7 @@ rights.add_rule:
   zh-CN: "添加权限"
   zh-TW: "新增權限"
   ko: "권한 추가"
+  th: "เพิ่มสิทธิ์"
 rights.edit:
   en: "Edit"
   ru: "Изменить"
@@ -417,6 +454,7 @@ rights.edit:
   zh-CN: "编辑"
   zh-TW: "編輯"
   ko: "편집"
+  th: "แก้ไข"
 rights.applies:
   en: "Applies to"
   ru: "Область действия"
@@ -428,6 +466,7 @@ rights.applies:
   zh-CN: "应用于"
   zh-TW: "套用至"
   ko: "적용 대상"
+  th: "ใช้กับ"
 rights.basic:
   en: "Basic permissions"
   ru: "Основные разрешения"
@@ -439,6 +478,7 @@ rights.basic:
   zh-CN: "基本权限"
   zh-TW: "基本權限"
   ko: "기본 권한"
+  th: "สิทธิ์พื้นฐาน"
 rights.this_folder:
   en: "This folder"
   ru: "Эта папка"
@@ -450,6 +490,7 @@ rights.this_folder:
   zh-CN: "此文件夹"
   zh-TW: "此資料夾"
   ko: "이 폴더"
+  th: "โฟลเดอร์นี้"
 rights.scope_files:
   en: "This folder and files"
   ru: "Эта папка и файлы"
@@ -461,6 +502,7 @@ rights.scope_files:
   zh-CN: "此文件夹及文件"
   zh-TW: "此資料夾和檔案"
   ko: "이 폴더 및 파일"
+  th: "โฟลเดอร์นี้และไฟล์"
 rights.scope_dirs:
   en: "This folder and subfolders"
   ru: "Эта папка и подпапки"
@@ -472,6 +514,7 @@ rights.scope_dirs:
   zh-CN: "此文件夹及子文件夹"
   zh-TW: "此資料夾和子資料夾"
   ko: "이 폴더 및 하위 폴더"
+  th: "โฟลเดอร์นี้และโฟลเดอร์ย่อย"
 rights.scope_all:
   en: "This folder, subfolders and files"
   ru: "Эта папка, подпапки и файлы"
@@ -483,6 +526,7 @@ rights.scope_all:
   zh-CN: "此文件夹、子文件夹和文件"
   zh-TW: "此資料夾、子資料夾和檔案"
   ko: "이 폴더, 하위 폴더 및 파일"
+  th: "โฟลเดอร์นี้ โฟลเดอร์ย่อย และไฟล์"
 rights.children:
   en: "Subfolders and files"
   ru: "Подпапки и файлы"
@@ -494,6 +538,7 @@ rights.children:
   zh-CN: "子文件夹和文件"
   zh-TW: "子資料夾和檔案"
   ko: "하위 폴더 및 파일"
+  th: "โฟลเดอร์ย่อยและไฟล์"
 rights.execute_short:
   en: "Execute / traverse"
   ru: "Выполнение / обход"
@@ -505,6 +550,7 @@ rights.execute_short:
   zh-CN: "执行 / 遍历"
   zh-TW: "執行 / 周遊"
   ko: "실행 / 통과"
+  th: "เรียกใช้ไฟล์ / ผ่านโฟลเดอร์"
 rights.network_path:
   en: "Network path"
   ru: "Сетевой путь"
@@ -516,6 +562,7 @@ rights.network_path:
   zh-CN: "网络路径"
   zh-TW: "網路路徑"
   ko: "네트워크 경로"
+  th: "พาธเครือข่าย"
 rights.password_help:
   en: "Password-protected sharing requires an account on this computer. This setting applies to all shared folders."
   ru: "При включённой защите для подключения нужна учётная запись этого компьютера. Настройка действует для всех общих папок."
@@ -527,6 +574,7 @@ rights.password_help:
   zh-CN: "启用密码保护后，需要此计算机上的帐户才能连接。此设置适用于所有共享文件夹。"
   zh-TW: "啟用密碼保護後，需使用此電腦上的帳戶連線。此設定適用於所有共用資料夾。"
   ko: "암호 보호 공유에는 이 컴퓨터의 계정이 필요합니다. 이 설정은 모든 공유 폴더에 적용됩니다."
+  th: "เมื่อเปิดการแชร์แบบป้องกันด้วยรหัสผ่าน ผู้ที่เชื่อมต่อต้องมีบัญชีบนคอมพิวเตอร์เครื่องนี้ การตั้งค่านี้ใช้กับทุกโฟลเดอร์ที่แชร์"
 rights.sharing_settings:
   en: "Sharing settings"
   ru: "Параметры общего доступа"
@@ -538,6 +586,7 @@ rights.sharing_settings:
   zh-CN: "共享设置"
   zh-TW: "共用設定"
   ko: "공유 설정"
+  th: "การตั้งค่าการแชร์"
 rights.audit_effective:
   en: "Auditing and effective access…"
   ru: "Аудит и действующие права доступа…"
@@ -549,6 +598,7 @@ rights.audit_effective:
   zh-CN: "审核和有效访问…"
   zh-TW: "稽核與有效存取權…"
   ko: "감사 및 유효 액세스…"
+  th: "การตรวจสอบและสิทธิ์การเข้าถึงที่มีผล…"
 rights.convert_apply:
   en: "Disable inheritance and apply"
   ru: "Отключить наследование и применить"
@@ -560,6 +610,7 @@ rights.convert_apply:
   zh-CN: "禁用继承并应用"
   zh-TW: "停用繼承並套用"
   ko: "상속을 해제하고 적용"
+  th: "ปิดการสืบทอดสิทธิ์และนำไปใช้"
 rights.entries:
   en: "Permission entries"
   ru: "Записи разрешений"
@@ -571,6 +622,7 @@ rights.entries:
   zh-CN: "权限条目"
   zh-TW: "權限項目"
   ko: "권한 항목"
+  th: "รายการสิทธิ์"
 rights.explicit:
   en: "Explicit"
   ru: "Явное правило"
@@ -582,6 +634,7 @@ rights.explicit:
   zh-CN: "显式规则"
   zh-TW: "明確規則"
   ko: "명시적 규칙"
+  th: "กำหนดโดยตรง"
 rights.inherited_help:
   en: "This rule comes from a parent folder and follows its permissions while inheritance is enabled."
   ru: "Правило получено от родительской папки. Пока наследование включено, изменения в родительской папке распространяются на этот объект."
@@ -593,6 +646,7 @@ rights.inherited_help:
   zh-CN: "此规则来自上级文件夹，启用继承时会跟随其权限变化。"
   zh-TW: "此規則來自上層資料夾，啟用繼承時會隨其權限變更。"
   ko: "상위 폴더에서 상속된 규칙이며 상속이 켜져 있는 동안 상위 폴더의 권한을 따릅니다."
+  th: "กฎนี้สืบทอดมาจากโฟลเดอร์หลัก ตราบใดที่เปิดใช้การสืบทอดสิทธิ์ การเปลี่ยนสิทธิ์ในโฟลเดอร์หลักจะมีผลกับรายการนี้ด้วย"
 rights.explicit_help:
   en: "This rule is set directly on this item."
   ru: "Правило задано непосредственно для этого объекта."
@@ -604,6 +658,7 @@ rights.explicit_help:
   zh-CN: "此规则直接设置在此项目上。"
   zh-TW: "此規則直接設定於此項目。"
   ko: "이 항목에 직접 설정된 규칙입니다."
+  th: "กฎนี้กำหนดไว้โดยตรงสำหรับรายการนี้"
 rights.choice_help:
   en: "Selecting a right clears the opposite choice for that right in this entry."
   ru: "При выборе права противоположная отметка для этого права в этой записи снимается."
@@ -615,6 +670,7 @@ rights.choice_help:
   zh-CN: "选择一项权限会清除此条目中该权限的相反选项。"
   zh-TW: "選取一項權限會清除此項目中該權限的相反選項。"
   ko: "권한을 선택하면 이 항목에서 해당 권한의 반대쪽 선택이 해제됩니다."
+  th: "เมื่อเลือกอนุญาตหรือปฏิเสธสิทธิ์ ระบบจะยกเลิกเครื่องหมายในช่องตรงข้ามของสิทธิ์นั้นในรายการนี้"
 rights.conflict_help:
   en: "These rules both allow and deny some of the same rights. In edit mode, select the choice you want for each conflicting right."
   ru: "Часть прав одновременно разрешена и запрещена. При редактировании выберите нужную отметку в спорной строке."
@@ -626,3 +682,4 @@ rights.conflict_help:
   zh-CN: "部分权限同时设为允许和拒绝。编辑时请在冲突行中选择所需的设置。"
   zh-TW: "部分權限同時設為允許和拒絕。編輯時請在衝突的列中選擇所需設定。"
   ko: "일부 권한에 허용과 거부가 함께 설정되어 있습니다. 편집할 때 충돌하는 행에서 원하는 설정을 선택하세요."
+  th: "กฎเหล่านี้ทั้งอนุญาตและปฏิเสธสิทธิ์บางรายการ เมื่อแก้ไข ให้เลือกว่าจะอนุญาตหรือปฏิเสธแต่ละสิทธิ์ที่ขัดแย้งกัน"

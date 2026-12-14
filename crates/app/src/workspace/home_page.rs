@@ -36,7 +36,7 @@ fn sidebar_favorites(
     match location {
         NavPage::Favorites => super::sidebar::all_favorite_folders(places, cx),
         NavPage::Home => super::sidebar::favorite_tiles(places, cx),
-        NavPage::ThisPc | NavPage::Wsl | NavPage::RecycleBin => Vec::new(),
+        NavPage::ThisPc | NavPage::Network | NavPage::Wsl | NavPage::RecycleBin => Vec::new(),
     }
 }
 
@@ -143,6 +143,11 @@ impl Workspace {
     pub(super) fn favorites_open(&self) -> bool {
         self.home_here()
             .is_some_and(|p| p.location == NavPage::Favorites)
+    }
+
+    pub(super) fn network_open(&self) -> bool {
+        self.home_here()
+            .is_some_and(|p| p.location == NavPage::Network)
     }
 
     pub(super) fn wsl_open(&self) -> bool {
@@ -252,7 +257,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if arke_core::net::is_wsl(drive) {
+        if arke_core::net::share_server(drive).is_some() || arke_core::remote::is_remote(drive) {
+            self.open_network(false, window, cx);
+        } else if arke_core::net::is_wsl(drive) {
             self.open_wsl(false, window, cx);
         } else {
             self.open_browser_page(true, false, false, window, cx);
@@ -327,6 +334,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_browser_location(NavPage::Favorites, new_tab, new_tab, window, cx);
+    }
+
+    pub(super) fn open_network(
+        &mut self,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_browser_location(NavPage::Network, new_tab, new_tab, window, cx);
     }
 
     pub(super) fn open_wsl(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -429,6 +445,29 @@ impl Workspace {
     ) {
         // Right click on a card or a recent file: its menu, Home stays.
         match event {
+            HomeEvent::AddSsh => return self.add_ssh(None, window, cx),
+            HomeEvent::AddNetworkLocation => return self.add_network_location(window, cx),
+            HomeEvent::Device(id) => {
+                return self.run_sidebar_action(
+                    super::sidebar::SidebarAction::DeviceProperties(id.clone()),
+                    window,
+                    cx,
+                );
+            }
+            HomeEvent::PlaceProperties(path) => {
+                return self.run_sidebar_action(
+                    super::sidebar::SidebarAction::Properties(path.clone(), true),
+                    window,
+                    cx,
+                );
+            }
+            HomeEvent::NetworkMenu { device, position } => {
+                let items = super::sidebar::network_menu(device.as_deref(), cx);
+                if !items.is_empty() {
+                    self.open_sidebar_menu(*position, items, cx);
+                }
+                return;
+            }
             HomeEvent::PlaceMenu { path, position } => {
                 let items = self.tree_menu(path, 0, cx);
                 self.open_sidebar_menu(*position, items, cx);
@@ -479,9 +518,11 @@ impl Workspace {
         if self.home_opens_elsewhere(event, window, cx) {
             return;
         }
-        // Home yields and the folder opens in the same tab, even if the tab was created for Home.
-        // Back from that folder brings Home back: the history has Home as the place it came from.
-        self.take_home_here();
+        // Keep Network (including the selected computer) until the server actually answers.
+        // A failed listing or a cancelled sign-in must not reveal the folder underneath.
+        if !self.network_open() || !matches!(event, HomeEvent::OpenFolder(_)) {
+            self.take_home_here();
+        }
         self.focus_active(window, cx);
         let view = self.active_view().clone();
         match event {
@@ -490,7 +531,12 @@ impl Workspace {
                 view.update(cx, |e, cx| e.navigate(path, arke_core::NavKind::New, cx));
             }
             HomeEvent::OpenRecycle => self.open_recycle(false, window, cx),
-            HomeEvent::OpenInNewTab { .. }
+            HomeEvent::Device(_)
+            | HomeEvent::NetworkMenu { .. }
+            | HomeEvent::PlaceProperties(_)
+            | HomeEvent::AddSsh
+            | HomeEvent::AddNetworkLocation
+            | HomeEvent::OpenInNewTab { .. }
             | HomeEvent::PlaceMenu { .. }
             | HomeEvent::FavoriteMenu { .. }
             | HomeEvent::FileMenu { .. }
@@ -544,7 +590,12 @@ impl Workspace {
                 ),
                 _ => return false,
             },
-            HomeEvent::OpenRecycle
+            HomeEvent::Device(_)
+            | HomeEvent::NetworkMenu { .. }
+            | HomeEvent::PlaceProperties(_)
+            | HomeEvent::AddSsh
+            | HomeEvent::AddNetworkLocation
+            | HomeEvent::OpenRecycle
             | HomeEvent::OpenInNewTab { .. }
             | HomeEvent::PlaceMenu { .. }
             | HomeEvent::FavoriteMenu { .. }
@@ -592,7 +643,7 @@ impl Workspace {
             {
                 page.location = NavPage::ThisPc;
                 page.view.update(cx, |home, cx| {
-                    home.computer = true;
+                    home.location = NavPage::ThisPc;
                     cx.notify();
                 });
                 for pane in self
@@ -611,18 +662,18 @@ impl Workspace {
         if self.pages.homes.is_empty() {
             return;
         }
-        if self
-            .pages
-            .homes
-            .iter()
-            .any(|p| !self.owner_alive(&p.owner, cx))
-        {
-            let pages = std::mem::take(&mut self.pages.homes);
-            self.pages.homes = pages
-                .into_iter()
-                .filter(|p| self.owner_alive(&p.owner, cx))
-                .collect();
-        }
+        let mut pages = std::mem::take(&mut self.pages.homes);
+        pages.retain(|p| {
+            if p.location == NavPage::Network {
+                // display_path already points at the pending request. Only the committed
+                // location tells us when to leave, even on reopening the server under the page.
+                self.owner_view(&p.owner)
+                    .is_some_and(|view| view.read(cx).page() == Some(NavPage::Network))
+            } else {
+                self.owner_alive(&p.owner, cx)
+            }
+        });
+        self.pages.homes = pages;
         let Some(page) = self.home_here() else {
             return;
         };
@@ -641,7 +692,8 @@ impl Workspace {
             home.set_favorites(favorites);
             home.set_names(&settings.place_names, rename);
             if home.preview_open != settings.preview_pane
-                || (home.computer && home.computer_view != settings.computer_view)
+                || (home.location == NavPage::ThisPc
+                    && home.computer_view != settings.computer_view)
             {
                 home.preview_open = settings.preview_pane;
                 home.computer_view = settings.computer_view;

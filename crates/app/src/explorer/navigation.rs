@@ -285,6 +285,7 @@ impl Explorer {
         self.probe_disc(&path, cx);
         self.pending = Some(PendingNav {
             explicit_open: false,
+            from_page: self.page,
             #[cfg(windows)]
             tried_admin,
             generation,
@@ -382,6 +383,24 @@ impl Explorer {
                 self.error_action = Some(ErrorAction::Login(path.clone()));
                 cx.emit(ExplorerEvent::NetLogin(path));
             }
+            ErrorAction::Unlock(path) => {
+                // Kept, as for a login: the dialog may be closed without unlocking.
+                self.error = shown;
+                self.error_action = Some(ErrorAction::Unlock(path.clone()));
+                self.unlock_drive(path);
+            }
+            ErrorAction::GetAccess { path, asking } => {
+                // Kept, as for Unlock: the prompt may be answered no. Pressed again while it is
+                // up, nothing more is asked.
+                self.error = shown;
+                self.error_action = Some(ErrorAction::GetAccess {
+                    path: path.clone(),
+                    asking: true,
+                });
+                if !asking {
+                    self.get_access(path);
+                }
+            }
         }
         cx.notify();
     }
@@ -424,11 +443,28 @@ impl Explorer {
         );
     }
 
+    /// Shows Windows' own unlock dialog for the BitLocker drive at `root` and, once it can be
+    /// listed, opens it (#623). Shown by the system: nothing of it is drawn here.
+    fn unlock_drive(&self, root: PathBuf) {
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("unlock-drive", move || match shell.unlock_drive(&root) {
+            Ok(true) => {
+                let _ = tx.send(AppEvent::DriveUnlocked(root));
+            }
+            // Closed without unlocking, or still open: Unlock stays there to be pressed again.
+            Ok(false) => {}
+            Err(e) => {
+                let _ = tx.send(AppEvent::Notice(Err(e.to_string())));
+            }
+        });
+    }
+
     /// Opens again (refreshes if it's the same location, without adding a history entry).
     fn retry(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.error = None;
         self.error_action = None;
-        let kind = if self.current_path() == Some(path.as_path()) {
+        let kind = if self.page.is_none() && self.current_path() == Some(path.as_path()) {
             NavKind::Refresh
         } else {
             NavKind::New
@@ -510,10 +546,10 @@ impl Explorer {
     }
 
     /// Refreshes sidebar disk capacity (after delete or copy, on returning to Arke, after emptying
-    /// the
-    /// recycle bin). Only drives with capacity bars (local fixed and removable); never network
-    /// drives.
+    /// the recycle bin): the local drives with capacity bars (fixed and removable), and the
+    /// network drives on threads of their own with a time limit (`net_space.rs`).
     pub(crate) fn refresh_disk_space(&self) {
+        self.refresh_network_space();
         let roots: Vec<PathBuf> = self
             .places
             .iter()
@@ -538,6 +574,53 @@ impl Explorer {
         });
     }
 
+    /// Reads the network drives' free space for their usage bars (#939, #863), on a background
+    /// thread that waits at most [`crate::net_space::WAIT`] for them: a server that doesn't
+    /// answer leaves its drive without a bar and holds up nothing else.
+    pub(crate) fn refresh_network_space(&self) {
+        let roots = crate::net_space::network_drives(&self.places);
+        if roots.is_empty() {
+            return;
+        }
+        let shell = Arc::clone(&self.services.shell);
+        let read: crate::net_space::ReadSpace = Arc::new(move |root: &std::path::Path| {
+            shell
+                .disk_spaces(std::slice::from_ref(&root.to_path_buf()))
+                .into_iter()
+                .next()
+                .map(|(_, space)| space)
+        });
+        let tx = self.events_tx.clone();
+        spawn_thread("net-space-wait", move || {
+            let spaces = crate::net_space::read_all(&roots, &read, crate::net_space::WAIT);
+            if !spaces.is_empty() {
+                let _ = tx.send(AppEvent::DiskSpace(spaces));
+            }
+        });
+    }
+
+    /// Asks, on a thread of its own, which of the drives that gave no free space are locked
+    /// BitLocker drives, for the lock on their icons ([`crate::locked_drives`], #623). The drive
+    /// list itself never waits for it.
+    pub(crate) fn refresh_locked_drives(&self) {
+        let roots = crate::locked_drives::candidates(&self.places);
+        if roots.is_empty() {
+            return;
+        }
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("locked-drives", move || {
+            let mut changed = false;
+            for root in roots {
+                let locked = shell.is_drive_locked(&root);
+                changed |= crate::locked_drives::set(&root, locked);
+            }
+            if changed {
+                let _ = tx.send(AppEvent::LockedDrivesChanged);
+            }
+        });
+    }
+
     pub(crate) fn reload_places(&self) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
@@ -548,7 +631,11 @@ impl Explorer {
 
     /// State for the sidebar nav buttons: (can go back, can go forward, can refresh).
     pub(crate) const fn nav_state(&self) -> (bool, bool, bool) {
-        (self.can_go(true), self.can_go(false), self.model.is_some())
+        (
+            self.can_go(true),
+            self.can_go(false),
+            self.model.is_some() || matches!(self.page, Some(NavPage::Network)),
+        )
     }
 
     /// Whether this pane's own history can go back (or forward). Never in a pinned tab: its
@@ -594,6 +681,19 @@ impl Explorer {
 
     /// The drive this pane was on is gone: opens `home` with nothing of the old folder left, no
     /// way back to it in the history.
+    /// An operation took `gone` away (deleted, or moved elsewhere): if this pane shows one of them
+    /// or a folder inside one, it lists its folder again, which finds it gone and goes up to the
+    /// nearest folder still there (`Self::ask_if_gone`). Its own watcher can't say: on Windows it
+    /// stops with an error when the folder it watches is deleted.
+    pub(crate) fn relist_if_gone(&mut self, gone: &[PathBuf], cx: &mut Context<Self>) {
+        let inside = self
+            .current_path()
+            .is_some_and(|here| gone.iter().any(|g| arke_core::path::is_within(here, g)));
+        if inside && self.pending.is_none() {
+            self.reload(cx);
+        }
+    }
+
     pub(crate) fn leave_removed_drive(&mut self, home: PathBuf, cx: &mut Context<Self>) {
         self.navigate_unlocked(home, NavKind::New, cx);
         if let Some(pending) = self.pending.as_mut() {
@@ -801,7 +901,7 @@ impl Explorer {
         let Some(here) = self.display_path().map(Path::to_path_buf) else {
             return;
         };
-        if is_wsl_root(&here) {
+        if is_wsl_root(&here) || is_network_root(&here) {
             cx.emit(ExplorerEvent::UpToHome(here));
         } else if let Some(parent) = crate::archive_browser::parent(&here) {
             // From a share root (`\\server\docs`) up to the server: select the share.
@@ -818,21 +918,29 @@ impl Explorer {
     /// Whether Up can go to a parent folder or a device overview.
     pub(super) fn can_go_up(&self) -> bool {
         self.display_path().is_some_and(|p| {
-            is_wsl_root(p) || crate::archive_browser::parent(p).is_some() || is_drive_root(p)
+            is_wsl_root(p)
+                || is_network_root(p)
+                || crate::archive_browser::parent(p).is_some()
+                || is_drive_root(p)
         })
     }
 
     /// Whether Up leaves the folder shown (or opening) for a device overview.
     pub(crate) fn at_drive_root(&self) -> bool {
         self.display_path()
-            .is_some_and(|p| is_drive_root(p) || is_wsl_root(p))
+            .is_some_and(|p| is_drive_root(p) || is_wsl_root(p) || is_network_root(p))
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Some(NavPage::Network) {
+            crate::home::refresh_network(cx);
+            return;
+        }
         if self.in_archive() {
             self.archive_cache.clear();
         }
         self.folder_sizes.invalidate();
+        self.refresh_asked_sizes(cx);
         self.revisit_cloud_folder();
         self.reload(cx);
         // Once the listing lands, the list shows it was refreshed (#612).
@@ -925,6 +1033,12 @@ fn is_drive_root(path: &Path) -> bool {
     ) && path.parent().is_none()
 }
 
+fn is_network_root(path: &Path) -> bool {
+    arke_core::net::share_server(path).is_some()
+        || arke_core::remote::RemoteUrl::from_path(path)
+            .is_some_and(|url| url.scheme != arke_core::remote::Scheme::Mtp && url.is_root())
+}
+
 fn is_wsl_root(path: &Path) -> bool {
     use std::path::{Component, Prefix};
     let mut components = path.components();
@@ -976,6 +1090,7 @@ mod tab_title_tests {
     use std::path::Path;
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn tab_titles_name_the_folder_share_or_drive() {
         assert_eq!(tab_title_for(Path::new(r"C:\Users\me")), "me");
         assert_eq!(tab_title_for(Path::new(r"C:\")), r"C:\");

@@ -1,7 +1,7 @@
 //! Drawing the window: the title bar, the item at the top with its quick actions, the cards
 //! in one or two columns, and the footer.
 
-use arke_core::filetype::{FileKind, file_kind};
+use arke_core::filetype::FileKind;
 use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, ObjectFit, Render,
     Window, WindowControlArea, div, img, prelude::*, px, svg,
@@ -9,15 +9,15 @@ use gpui::{
 use rust_i18n::t;
 
 use super::cards::button;
-use super::window::window_title;
 use super::{
     CONTEXT, EST_ACTIONS, EST_FOOTER, EST_GAP, EST_LINE, EST_NAME, EST_TITLE, HERO_H, NextControl,
     PrevControl, Properties, is_drive_root, sc,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::chrome::ChromeExt as _;
 use crate::drive_badges::{DriveBadge, DriveIconLocation, with_drive_badges};
-use crate::explorer::{caption_group, kind_icon};
+use crate::explorer::{caption_group, entry_icon, kind_icon};
 use crate::theme::{self, UiFont as _};
 
 /// From this width on the cards sit in two columns, below it in one.
@@ -32,7 +32,7 @@ impl Focusable for Properties {
     }
 }
 
-fn action(
+pub(super) fn action(
     id: &'static str,
     icon: Icon,
     label: impl std::fmt::Display,
@@ -82,7 +82,7 @@ impl Properties {
                 .size(HERO_ICON)
                 .text_color(theme::text_muted())
                 .into_any_element(),
-            (None, Some(row)) => kind_icon(file_kind(&row.entry), px(60.)),
+            (None, Some(row)) => entry_icon(&row.entry, px(60.)),
             (None, None) => kind_icon(
                 if !self.rows().is_empty() && self.rows().iter().all(|r| r.entry.is_dir_like()) {
                     FileKind::Folder
@@ -311,7 +311,7 @@ impl Properties {
     }
 
     pub(super) fn title_bar(&self, window: &Window, cx: &App) -> AnyElement {
-        let title = window_title(&self.targets);
+        let title = self.title();
         div()
             .flex_none()
             .h(px(EST_TITLE))
@@ -320,7 +320,7 @@ impl Properties {
             .child(
                 div()
                     .id("props-titlebar")
-                    .window_control_area(WindowControlArea::Drag)
+                    .caption_area(WindowControlArea::Drag)
                     .flex_1()
                     .h_full()
                     .px(theme::s_16())
@@ -379,7 +379,7 @@ impl Properties {
                         div()
                             .flex()
                             .gap(theme::s_8())
-                            .when(self.page == super::PropertyPage::General, |d| {
+                            .when(cfg!(windows) && self.page == super::PropertyPage::General && self.network.as_ref().is_none_or(|d| d.has_native()), |d| {
                                 d.child(button(
                                     "props-native",
                                     t!("props.windows_properties"),
@@ -425,7 +425,7 @@ impl Render for Properties {
         crate::redraw::drawing(cx.entity_id());
         // Screen readers (and the taskbar) name the window by its title: it follows a rename, as
         // the title bar drawn below does.
-        let title = window_title(&self.targets);
+        let title = self.title();
         if title != self.shown_title {
             window.set_window_title(&title);
             self.shown_title = title;
@@ -446,7 +446,11 @@ impl Render for Properties {
             estimate += 48.;
         }
         let general = self.page == super::PropertyPage::General;
-        let body = if self.page == super::PropertyPage::Sharing && arke_core::net::is_wsl(&self.targets[0].0) {
+        let body = if let Some(device) = &self.network {
+            let (body, height) = self.network_body(device, columns, cx);
+            estimate += height;
+            body
+        } else if self.page == super::PropertyPage::Sharing && arke_core::net::is_wsl(&self.targets[0].0) {
             self.wsl_access(cx)
         } else if matches!(self.page,super::PropertyPage::Security|super::PropertyPage::Sharing) {
             self.access_page(window,cx)
@@ -543,7 +547,7 @@ impl Render for Properties {
             .id("properties")
             // The window's keys are here from the start: a screen reader is told it is in the
             // Properties of the item, not just in a window with nothing focused (#795).
-            .a11y_lazy(gpui::Role::Dialog, || window_title(&self.targets))
+            .a11y_lazy(gpui::Role::Dialog, || self.title())
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close))
@@ -553,6 +557,7 @@ impl Render for Properties {
             // this window is sized to show its content.
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PrevControl, window, cx| window.focus_prev(cx))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -580,6 +585,6 @@ impl Render for Properties {
                             .child(body),
                     ),
             )
-            .child(self.footer(cx)).into_any_element()
+            .child(self.footer(cx)).children(crate::chrome::resize_frame(window)).into_any_element()
     }
 }

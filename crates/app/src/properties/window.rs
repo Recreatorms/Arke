@@ -35,7 +35,35 @@ pub(crate) fn open(
     if targets.is_empty() {
         return None;
     }
-    let title = window_title(&targets);
+    if let [(path, true)] = targets.as_slice()
+        && let Some(device) = crate::home::network::for_path(path, cx)
+    {
+        return open_network(services, device, cx);
+    }
+    open_with(window_title(&targets), cx, move |window, cx| {
+        Properties::new(services, targets, window, cx)
+    })
+}
+
+/// A shell device has no filesystem target. Keep the selected discovery result even if the
+/// directory is refreshed, and never start the file/ACL/size loaders for it.
+pub(crate) fn open_network(
+    services: Services,
+    device: crate::home::network::Device,
+    cx: &mut App,
+) -> Option<WindowHandle<Properties>> {
+    open_with(device.title(), cx, move |window, cx| {
+        let mut properties = Properties::base(services, Vec::new(), window, cx);
+        properties.network = Some(device);
+        properties
+    })
+}
+
+fn open_with(
+    title: String,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut Context<Properties>) -> Properties + 'static,
+) -> Option<WindowHandle<Properties>> {
     // The window this one was opened from: the Properties window goes on its monitor.
     let source = cx.active_window().and_then(|handle| {
         handle
@@ -58,7 +86,9 @@ pub(crate) fn open(
                 appears_transparent: true,
                 ..Default::default()
             }),
+            window_decorations: Some(crate::chrome::DECORATIONS),
             focus: true,
+            app_id: crate::app_windows::window_app_id(),
             window_min_size: Some(size(px(sc(MIN_WIDTH)), px(sc(MIN_HEIGHT)))),
             window_background: if theme::mica() {
                 gpui::WindowBackgroundAppearance::MicaBackdrop
@@ -72,7 +102,7 @@ pub(crate) fn open(
             if let Some(hwnd) = crate::shell::window_ref(window) {
                 crate::platform::sys::label_app_window(hwnd);
             }
-            cx.new(|cx| Properties::new(services, targets, window, cx))
+            cx.new(|cx| build(window, cx))
         },
     );
     match opened {
@@ -116,7 +146,7 @@ pub(crate) fn start_bounds(source: Option<&Source>, cx: &mut App) -> Bounds<gpui
     let screen = source
         .and_then(|s| s.display)
         .and_then(|id| cx.find_display(id))
-        .or_else(|| cx.primary_display());
+        .or_else(|| crate::window_place::main_display(cx));
     let displays: Vec<_> = screen.map(|d| d.bounds()).into_iter().collect();
     let source = source.map(|s| (s.bounds, s.scale));
     let saved = saved.map(|p| Saved {
@@ -226,10 +256,12 @@ impl Properties {
     /// Sizes the window to what is drawn, unless the user sized it: as tall as the content, up
     /// to the screen it is on. A window that would grow past the bottom of the screen moves up.
     pub(super) fn fit_window(&mut self, window: &mut Window, cx: &App) {
-        if self.user_sized || self.loaded.is_none() {
+        if self.user_sized || (self.loaded.is_none() && self.network.is_none()) {
             return;
         }
-        let screen = window.display(cx).or_else(|| cx.primary_display());
+        let screen = window
+            .display(cx)
+            .or_else(|| crate::window_place::main_display(cx));
         let area = screen.as_ref().map(|d| d.visible_bounds());
         let room = area.map_or(1000., |a| f32::from(a.size.height)) - SCREEN_MARGIN;
         let want = self

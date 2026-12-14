@@ -1,0 +1,484 @@
+Arke: keep the system's window buttons in the app-drawn title bar.
+
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+index 59b038517004d9e1a22fdfc72ee49cd933b9502f..677a9db3e04c316fa8854fa894c51fe6e7bf76e1 100644
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -445,13 +445,14 @@ impl DirectXRenderer {
+         background_appearance: WindowBackgroundAppearance,
+         // zed#63821
+         top_border_height: u32,
++        caption: Option<RECT>,
+     ) -> Result<()> {
+         if self.skip_draws {
+             // skip drawing this frame, we just recovered from a device lost event
+             // and so likely do not have the textures anymore that are required for drawing
+             return Ok(());
+         }
+-        self.render(scene, background_appearance)?;
++        self.render(scene, background_appearance, caption)?;
+         // zed#63821
+         self.draw_top_border(top_border_height).log_err();
+         self.present()
+@@ -485,17 +486,6 @@ impl DirectXRenderer {
+         if height == 0 || self.direct_composition.is_none() {
+             return Ok(());
+         }
+-        let resources = self.resources.as_ref().context("resources missing")?;
+-        let render_target_view = resources
+-            .render_target_view
+-            .as_ref()
+-            .context("missing render target view")?;
+-        let device_context: ID3D11DeviceContext1 = self
+-            .devices
+-            .as_ref()
+-            .context("devices missing")?
+-            .device_context
+-            .cast()?;
+         let rect = RECT {
+             left: 0,
+             top: 0,
+@@ -505,7 +495,16 @@ impl DirectXRenderer {
+         // Cleared, never coloured: whatever occupies the row is composited
+         // underneath by DWM (the active border) or over it by the border visual
+         // (the inactive one), and both are independent of this frame.
+-        unsafe { device_context.ClearView(render_target_view, &[0.0; 4], Some(&[rect])) };
++        self.clear_frame_rect(rect)
++    }
++
++    fn clear_frame_rect(&self, rect: RECT) -> Result<()> {
++        let resources = self.resources.as_ref().context("resources missing")?;
++        let view = resources.render_target_view.as_ref().context("missing render target view")?;
++        let devices = self.devices.as_ref().context("devices missing")?;
++        if let Some(context) = &devices.device_context1 {
++            unsafe { context.ClearView(view, &[0.; 4], Some(&[rect])) };
++        }
+         Ok(())
+     }
+ 
+@@ -518,6 +517,7 @@ impl DirectXRenderer {
+         &mut self,
+         scene: &Scene,
+         background_appearance: WindowBackgroundAppearance,
++        caption: Option<RECT>,
+     ) -> Result<()> {
+         // Arke: the depth buffer only matters when the opaque pass writes it, so a frame without
+         // opaque rectangles goes without it (see `DirectXResources::depth_stencil_texture`).
+@@ -614,6 +614,11 @@ impl DirectXRenderer {
+         }
+         self.shared_textures.end_frame();
+         self.discard_depth_buffer();
++        // A layout spacer prevents controls underneath the native buttons, but the
++        // root background and wallpaper still paint here. Leave the DWM pixels clear.
++        if self.direct_composition.is_some() && let Some(rect) = caption {
++            self.clear_frame_rect(rect)?;
++        }
+         Ok(())
+     }
+ 
+@@ -627,6 +632,7 @@ impl DirectXRenderer {
+         &mut self,
+         scene: &Scene,
+         background_appearance: WindowBackgroundAppearance,
++        caption: Option<RECT>,
+     ) -> Result<image::RgbaImage> {
+         // A pending device-lost recovery (`skip_draws`) leaves the atlas holding
+         // tile references from the previous device; drawing before the forced
+@@ -637,7 +643,7 @@ impl DirectXRenderer {
+         );
+         // Arke: the target at the window's size, as a frame would have it (see `resize`).
+         self.apply_pending_resize()?;
+-        self.render(scene, background_appearance)?;
++        self.render(scene, background_appearance, caption)?;
+ 
+         let devices = self.devices.as_ref().context("devices missing")?;
+         let device = &devices.device;
+diff --git a/src/events.rs b/src/events.rs
+index f4745539871a5078fa8b52d3d058db725ba7f874..31c677470d53161cb927d6f4c17befbcf44fe3c6 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -6,7 +6,10 @@ use windows::{
+     Win32::{
+         Foundation::*,
+         // zed#63821: `DwmExtendFrameIntoClientArea` for the Windows 10 top border.
+-        Graphics::{Dwm::DwmExtendFrameIntoClientArea, Gdi::*},
++        Graphics::{
++            Dwm::{DwmDefWindowProc, DwmExtendFrameIntoClientArea},
++            Gdi::*,
++        },
+         System::SystemServices::*,
+         UI::{
+             Controls::*,
+@@ -102,6 +105,40 @@ impl WindowsWindowInner {
+         wparam: WPARAM,
+         lparam: LPARAM,
+     ) -> LRESULT {
++        if (!self.hide_title_bar && !self.popup || self.embedded_caption())
++            && matches!(
++                msg,
++                WM_NCHITTEST
++                    | WM_NCMOUSEMOVE
++                    | WM_NCMOUSELEAVE
++                    | WM_NCLBUTTONDOWN
++                    | WM_NCLBUTTONUP
++                    | WM_NCLBUTTONDBLCLK
++                    | WM_NCRBUTTONDOWN
++                    | WM_NCRBUTTONUP
++                    | WM_NCMBUTTONDOWN
++                    | WM_NCMBUTTONUP
++            )
++        {
++            let mut result = LRESULT(0);
++            // SAFETY: this is the current Win32 message and DWM writes to a local result.
++            if unsafe { DwmDefWindowProc(handle, msg, wparam, lparam, &mut result) }.as_bool()
++                && (!self.hide_title_bar || msg != WM_NCHITTEST || caption_button_hit(result.0))
++            {
++                return result;
++            }
++            if !self.hide_title_bar
++                || (msg != WM_NCHITTEST && caption_button_hit(wparam.0 as isize))
++            {
++                return unsafe { DefWindowProcW(handle, msg, wparam, lparam) };
++            }
++            if msg == WM_NCHITTEST {
++                let result = unsafe { DefWindowProcW(handle, msg, wparam, lparam) };
++                if caption_button_hit(result.0) {
++                    return result;
++                }
++            }
++        }
+         let handled = match msg {
+             // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
+             // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
+@@ -113,7 +150,7 @@ impl WindowsWindowInner {
+             WM_MOUSEACTIVATE => Some(self.handle_mouse_activate_msg(lparam)),
+             WM_ACTIVATE => {
+                 self.state.activate_on_release.set(false);
+-                self.handle_activate_msg(wparam)
++                self.handle_activate_msg(handle, wparam)
+             }
+             WM_CREATE => self.handle_create_msg(handle),
+             WM_MOVE => self.handle_move_msg(handle, lparam),
+@@ -1142,36 +1179,64 @@ impl WindowsWindowInner {
+         }
+     }
+ 
+-    /// Extend the DWM frame exactly [`TOP_BORDER_HEIGHT`] pixels into the client
+-    /// area, so that DWM draws its own border there and the renderer can leave
+-    /// that row transparent for it to show through.
+-    ///
+-    /// The margin has to be exactly the border height. Extending by the whole
+-    /// top frame instead (as an app that keeps `WS_CAPTION` would) makes DWM
+-    /// fill it with caption rather than border. Extending at all also makes DWM
+-    /// render the border of a light-themed window pure white, which is why
+-    /// these windows ask for a dark frame regardless of theme; see
+-    /// [`configure_dwm_dark_mode`].
++    pub(crate) fn embedded_caption(&self) -> bool {
++        self.native_caption.get() && !self.state.is_fullscreen()
++    }
++
++    pub(crate) fn set_caption_theme(&self, handle: HWND) {
++        let mask = WTNCA_NODRAWICON | WTNCA_NODRAWCAPTION;
++        let options = WTA_OPTIONS {
++            dwFlags: if self.native_caption.get() { mask } else { 0 },
++            dwMask: mask,
++        };
++        // SAFETY: UxTheme reads the options during the call on our own window.
++        unsafe {
++            SetWindowThemeAttribute(
++                handle,
++                WTA_NONCLIENT,
++                (&raw const options).cast(),
++                size_of::<WTA_OPTIONS>() as u32,
++            )
++            .log_err();
++        }
++    }
++
++    /// Extend the DWM caption into the existing client title row. With custom buttons,
++    /// Windows 10 only needs the thin top border extended.
+     pub(crate) fn update_frame_margins(&self, handle: HWND) {
+-        if !self.needs_win10_top_border() {
++        let top = if self.embedded_caption() {
++            // SAFETY: these are DPI and caption metrics for this window.
++            let dpi = unsafe { GetDpiForWindow(handle) };
++            (unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) }) + get_frame_thicknessy(dpi)
++        } else {
++            self.top_border_height() as i32
++        };
++        let previous = self.frame_margin.replace(top);
++        if previous == top {
+             return;
+         }
+-        // Retracts to nothing while maximized or fullscreen, where
+-        // `top_border_height` is zero because there is no visible border.
+         let margins = MARGINS {
+             cxLeftWidth: 0,
+             cxRightWidth: 0,
+-            cyTopHeight: self.top_border_height() as i32,
++            cyTopHeight: top,
+             cyBottomHeight: 0,
+         };
+-        unsafe { DwmExtendFrameIntoClientArea(handle, &margins).log_err() };
++        if unsafe { DwmExtendFrameIntoClientArea(handle, &margins) }
++            .log_err()
++            .is_none()
++        {
++            self.frame_margin.set(previous);
++        }
+     }
+ 
+-    fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
++    fn handle_activate_msg(self: &Rc<Self>, handle: HWND, wparam: WPARAM) -> Option<isize> {
+         let activated = wparam.loword() > 0;
+ 
+         // zed#63821: the inactive top border follows activation.
+         self.state.active.set(activated);
++        if self.embedded_caption() {
++            self.update_frame_margins(handle);
++        }
+         self.update_top_border();
+ 
+         // Arke: noted as told only when it was; a borrowed adapter is told on the next tree
+@@ -1240,6 +1305,9 @@ impl WindowsWindowInner {
+ 
+     fn handle_create_msg(&self, handle: HWND) -> Option<isize> {
+         if self.hide_title_bar {
++            if self.native_caption.get() {
++                self.set_caption_theme(handle);
++            }
+             // zed#63821
+             self.update_frame_margins(handle);
+             notify_frame_changed(handle);
+@@ -1683,12 +1751,13 @@ impl WindowsWindowInner {
+                 // Arke: also when only the accent color changed, which this message reports too.
+                 let mut callback = self.state.callbacks.appearance_changed.take()?;
+ 
+-                callback();
+-                self.state.callbacks.appearance_changed.set(Some(callback));
+                 if changed {
+                     // zed#63821: keeps the dark frame the Windows 10 top border needs.
+                     configure_dwm_dark_mode(handle, new_appearance, self.needs_win10_top_border());
+                 }
++                // The app may choose a different frame theme from the desktop's.
++                callback();
++                self.state.callbacks.appearance_changed.set(Some(callback));
+             }
+         }
+         Some(0)
+@@ -2375,7 +2444,11 @@ const fn button_bit(button: MouseButton) -> u8 {
+     }
+ }
+ 
+-fn notify_frame_changed(handle: HWND) {
++fn caption_button_hit(hit: isize) -> bool {
++    matches!(hit as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE)
++}
++
++pub(crate) fn notify_frame_changed(handle: HWND) {
+     unsafe {
+         SetWindowPos(
+             handle,
+diff --git a/src/window.rs b/src/window.rs
+index adc984aa71ec41ed1c5285d3211221ce560cf55c..3bd2ca6e07c02c14f1ce5291c9a7837bc15f520e 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -123,6 +123,8 @@ pub(crate) struct WindowsWindowInner {
+     system_settings: WindowsSystemSettings,
+     pub(crate) handle: AnyWindowHandle,
+     pub(crate) hide_title_bar: bool,
++    pub(crate) native_caption: Cell<bool>,
++    pub(crate) frame_margin: Cell<i32>,
+     pub(crate) is_movable: bool,
+     pub(crate) is_resizable: bool,
+     pub(crate) is_minimizable: bool,
+@@ -335,6 +337,8 @@ impl WindowsWindowInner {
+             state,
+             handle: context.handle,
+             hide_title_bar: context.hide_title_bar,
++            native_caption: Cell::new(context.native_caption),
++            frame_margin: Cell::new(0),
+             is_movable: context.is_movable,
+             is_resizable: context.is_resizable,
+             is_minimizable: context.is_minimizable,
+@@ -482,6 +486,7 @@ struct WindowCreateContext {
+     inner: Option<Result<Rc<WindowsWindowInner>>>,
+     handle: AnyWindowHandle,
+     hide_title_bar: bool,
++    native_caption: bool,
+     display: WindowsDisplay,
+     is_movable: bool,
+     is_resizable: bool,
+@@ -505,6 +510,34 @@ struct WindowCreateContext {
+ }
+ 
+ impl WindowsWindow {
++    /// Bounds of DWM's buttons in client (swap-chain) pixels. DWM reports coordinates
++    /// relative to the outer window, including the invisible resize frame when maximized.
++    fn caption_button_rect(&self) -> Option<RECT> {
++        if !self.0.embedded_caption() {
++            return None;
++        }
++        let hwnd = self.0.hwnd;
++        let (mut buttons, mut outer, mut client) = (RECT::default(), RECT::default(), RECT::default());
++        let mut origin = POINT::default();
++        // SAFETY: this window owns the HWND and all outputs live through the synchronous calls.
++        unsafe {
++            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
++                return None;
++            }
++            DwmGetWindowAttribute(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, (&raw mut buttons).cast(), size_of::<RECT>() as u32).ok()?;
++            GetWindowRect(hwnd, &mut outer).ok()?;
++            GetClientRect(hwnd, &mut client).ok()?;
++            ClientToScreen(hwnd, &mut origin).ok().ok()?;
++        }
++        let dx = outer.left - origin.x;
++        let dy = outer.top - origin.y;
++        let rect = RECT {
++            left: (buttons.left + dx).max(0), top: (buttons.top + dy).max(0),
++            right: (buttons.right + dx).min(client.right), bottom: (buttons.bottom + dy).min(client.bottom),
++        };
++        (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
++    }
++
+     /// Arke: shows the window as it was opened to be shown, if it waits for that (see
+     /// `pending_show`); once.
+     fn show_pending(&self) {
+@@ -567,6 +600,12 @@ impl WindowsWindow {
+             .as_ref()
+             .map(|titlebar| titlebar.appears_transparent)
+             .unwrap_or(true);
++        let native_caption = hide_title_bar
++            && params.kind == WindowKind::Normal
++            && params
++                .titlebar
++                .as_ref()
++                .is_some_and(|titlebar| titlebar.native_caption_buttons);
+         let window_name = HSTRING::from(
+             params
+                 .titlebar
+@@ -584,6 +623,9 @@ impl WindowsWindow {
+             (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WINDOW_STYLE(0x0))
+         } else {
+             let mut dwstyle = WS_SYSMENU;
++            if !hide_title_bar || native_caption {
++                dwstyle |= WS_CAPTION;
++            }
+ 
+             if params.is_resizable {
+                 dwstyle |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+@@ -626,6 +668,7 @@ impl WindowsWindow {
+             inner: None,
+             handle,
+             hide_title_bar,
++            native_caption,
+             display,
+             is_movable: params.is_movable && popup.is_none(),
+             is_resizable: params.is_resizable && popup.is_none(),
+@@ -813,6 +856,62 @@ impl PlatformWindow for WindowsWindow {
+         self.state.is_maximized()
+     }
+ 
++    fn has_native_caption(&self) -> bool {
++        self.0.native_caption.get()
++    }
++
++    fn native_caption_width(&self) -> Pixels {
++        if !self.0.embedded_caption() {
++            return Pixels::ZERO;
++        }
++        if let Some(rect) = self.caption_button_rect() {
++            (self.content_size().width - px(rect.left as f32 / self.0.state.scale_factor.get())).max(Pixels::ZERO)
++        } else {
++            // Before the window is visible DWM has no button rectangle to report.
++            px(138.)
++        }
++    }
++
++    fn set_native_caption(&self, native: bool) {
++        let this = self.0.clone();
++        if this.popup || !this.hide_title_bar {
++            return;
++        }
++        // Changing the frame sends window messages synchronously. Finish the app update first.
++        self.0
++            .executor
++            .spawn(async move {
++                if !unsafe { IsWindow(Some(this.hwnd)) }.as_bool()
++                    || this.native_caption.replace(native) == native
++                {
++                    return;
++                }
++                if !native && this.needs_win10_top_border() {
++                    configure_dwm_dark_mode(this.hwnd, this.state.appearance.get(), true);
++                }
++                // The client area can keep exactly the same size, so a resize isn't
++                // required to schedule a new frame for the app's buttons.
++                this.state.force_render_pending.set(true);
++                this.state.frames.wake();
++                if let Some(mut restored) = this.state.fullscreen.get() {
++                    restored.style = with_native_caption(restored.style, native);
++                    this.state.fullscreen.set(Some(restored));
++                    return;
++                }
++                // SAFETY: this is the live HWND owned by this UI thread.
++                unsafe {
++                    let style = WINDOW_STYLE(get_window_long(this.hwnd, GWL_STYLE) as u32);
++                    let style = with_native_caption(style, native);
++                    set_window_long(this.hwnd, GWL_STYLE, style.0 as isize);
++                }
++                this.set_caption_theme(this.hwnd);
++                this.update_frame_margins(this.hwnd);
++                crate::events::notify_frame_changed(this.hwnd);
++                this.state.border_offset.update(this.hwnd).log_err();
++            })
++            .detach();
++    }
++
+     fn window_bounds(&self) -> WindowBounds {
+         self.state.window_bounds()
+     }
+@@ -1279,6 +1378,7 @@ impl PlatformWindow for WindowsWindow {
+     fn draw(&self, scene: &Scene) {
+         // zed#63821: the renderer keeps the Windows 10 top border row clear.
+         let top_border_height = self.top_border_height();
++        let caption = self.caption_button_rect();
+         // Arke: the swap chain takes the window's size here, once per frame, rather than on every
+         // `WM_SIZE` (see `DirectXRenderer::resize`, #1340).
+         let resized = self.state.renderer.borrow_mut().apply_pending_resize();
+@@ -1298,6 +1398,7 @@ impl PlatformWindow for WindowsWindow {
+                 scene,
+                 self.state.background_appearance.get(),
+                 top_border_height,
++                caption,
+             )
+             .log_err();
+         // Arke: a window that presented gets one more tick, which serves anything GPUI deferred
+@@ -1307,10 +1408,11 @@ impl PlatformWindow for WindowsWindow {
+ 
+     #[cfg(feature = "test-support")]
+     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        let caption = self.caption_button_rect();
+         self.state
+             .renderer
+             .borrow_mut()
+-            .render_to_image(scene, self.state.background_appearance.get())
++            .render_to_image(scene, self.state.background_appearance.get(), caption)
+     }
+ 
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+@@ -1434,6 +1536,14 @@ impl PlatformWindow for WindowsWindow {
+     }
+ }
+ 
++fn with_native_caption(style: WINDOW_STYLE, native: bool) -> WINDOW_STYLE {
++    if native {
++        style | WS_CAPTION
++    } else {
++        style & !WS_CAPTION
++    }
++}
++
+ pub(crate) struct A11yState {
+     pub(crate) adapter: accesskit_windows::Adapter,
+     pub(crate) activation_handler: A11yActivationHandler,

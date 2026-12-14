@@ -26,6 +26,14 @@ fn folders() -> Arc<FakeFs> {
     fs
 }
 
+/// The full path of `name` in `C:\work`, as the state lists it.
+fn in_work(name: &str) -> String {
+    Path::new(r"C:\work")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn start(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     let (ws, cx) = setup_workspace(cx, folders(), r"C:\work");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -133,7 +141,7 @@ fn state_lists_tabs_and_both_sides_of_a_split(cx: &mut TestAppContext) {
     // Full paths, in list order.
     assert_eq!(
         split[0]["selection"],
-        json!([r"C:\work\a.txt", r"C:\work\c.txt"])
+        json!([in_work("a.txt"), in_work("c.txt")])
     );
     assert_eq!(
         split[1]["location"],
@@ -160,6 +168,34 @@ fn home_shows_as_its_own_kind(cx: &mut TestAppContext) {
     assert_eq!(pane["selection"], json!([]));
 }
 
+#[gpui::test]
+fn reveal_must_not_select_in_the_folder_hidden_under_home(cx: &mut TestAppContext) {
+    let services = Services {
+        fs: folders(),
+        shell: Arc::new(FakeShell::default()),
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let (ws, cx) = setup_workspace_services(cx, services.clone(), PathBuf::from(r"C:\work"));
+    let original = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &original, "load", loaded(r"C:\work"));
+    open_home(cx, false);
+    assert!(ws.update(cx, |ws, _| ws.page_shown()));
+
+    let folder = Path::new(r"C:\work");
+    for name in ["a.txt", "b.txt"] {
+        assert!(cx.cx.update(|cx| {
+            crate::open_request::select_items(cx, &services, folder, &[folder.join(name)])
+        }));
+        let visible = ws.update(cx, |ws, _| {
+            assert!(!ws.page_shown());
+            assert_eq!(ws.tab_views().count(), 2);
+            ws.active_view().clone()
+        });
+        wait_until(cx, &visible, "revealed folder", loaded(r"C:\work"));
+        assert_eq!(visible.read_with(cx, |v, _| selected_names(v)), vec![name]);
+    }
+}
+
 /// What a window publishes is what the API answers with, and it follows changes.
 #[gpui::test]
 fn the_published_state_follows_the_window(cx: &mut TestAppContext) {
@@ -179,12 +215,12 @@ fn the_published_state_follows_the_window(cx: &mut TestAppContext) {
     view.update(cx, |e, cx| {
         e.select_in_folder(Path::new(r"C:\work"), vec![Arc::from("b.txt")], cx);
     });
-    assert_eq!(selection_now(cx), json!([r"C:\work\b.txt"]));
+    assert_eq!(selection_now(cx), json!([in_work("b.txt")]));
     // Another item, as many selected as before.
     view.update(cx, |e, cx| {
         e.select_in_folder(Path::new(r"C:\work"), vec![Arc::from("c.txt")], cx);
     });
-    assert_eq!(selection_now(cx), json!([r"C:\work\c.txt"]));
+    assert_eq!(selection_now(cx), json!([in_work("c.txt")]));
     // A window that closed is gone.
     api::forget(id);
     assert_eq!(api::window_of(hwnd), None);
@@ -225,6 +261,7 @@ fn an_unchanged_window_is_not_published_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn open_with_select_selects_once_listed(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     let (reply, action) = answer(r#"{"v":1,"cmd":"open","path":"C:\\other","select":["x.txt"]}"#);

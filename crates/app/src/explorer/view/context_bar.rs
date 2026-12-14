@@ -406,8 +406,8 @@ impl Explorer {
         .id("view-tools")
     }
 
-    /// Details, Icons, Columns and the photo wall, with the view options flyout's chevron at the
-    /// end.
+    /// Details, List, Icons, Columns and the photo wall, with the view options flyout's chevron at
+    /// the end.
     fn render_view_switcher(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The shared segmented control, as the search scope strip: a recessed track with the
         // current view raised in it.
@@ -423,6 +423,15 @@ impl Explorer {
                 t!("ctx.view_details"),
                 cx.listener(|this, _: &ClickEvent, w, cx| {
                     this.view_details(&ViewDetails, w, cx);
+                }),
+            ))
+            .child(segment(
+                "view-list",
+                Icon::ViewFlow,
+                self.view_mode == ViewMode::List,
+                t!("ctx.view_list"),
+                cx.listener(|this, _: &ClickEvent, w, cx| {
+                    this.view_list(&super::super::ViewList, w, cx);
                 }),
             ))
             .child(segment(
@@ -693,16 +702,16 @@ impl Explorer {
         // The view options button: padding, the view's icon, a gap and the chevron.
         let view = theme::s_6() * 2. + theme::icon() + theme::s_2() + theme::icon_sm();
         let parts = RowParts {
-            // Padding, Details, Icons, Columns and Photos, the chevron, 2 px apart; View options
-            // alone in a split pane or with the switcher hidden.
+            // Padding, Details, List, Icons, Columns and Photos, the chevron, 2 px apart; View
+            // options alone in a split pane or with the switcher hidden.
             switcher: f32::from(
                 (if self.pane.split || !bar.shows(Item::View) {
                     view
                 } else {
                     theme::s_2() * 2.
-                        + theme::scaled_px(28.) * 4.
+                        + theme::scaled_px(28.) * 5.
                         + theme::s_20()
-                        + theme::s_2() * 4.
+                        + theme::s_2() * 5.
                 }) + fixed,
             ),
             view: f32::from(view + fixed),
@@ -881,9 +890,13 @@ impl Explorer {
         let model = self.model.as_ref()?;
         let entry = self.view()?.get(ix)?.clone();
         if entry.is_dir_like() {
-            return Some((model.path.join(&*entry.name), true));
+            return Some((
+                arke_core::remote::child_path(&model.path, &entry.name),
+                true,
+            ));
         }
-        arke_core::tree::parent(&entry.name).map(|parent| (model.path.join(parent), false))
+        arke_core::tree::parent(&entry.name)
+            .map(|parent| (arke_core::remote::child_path(&model.path, parent), false))
     }
 
     /// The program, batch script or shortcut item `ix` is, which opens files dropped on it
@@ -896,7 +909,7 @@ impl Explorer {
         let view = self.view()?;
         let entry = view.get(ix)?;
         (!entry.is_dir_like() && super::super::dnd::runs_dropped_files(&entry.name))
-            .then(|| model.path.join(&*entry.name))
+            .then(|| arke_core::remote::child_path(&model.path, &entry.name))
     }
 
     /// Total size of the selection: its files, and its folders whose size is known. Skipped

@@ -280,6 +280,213 @@ fn assert_badges_on_icon(cx: &mut VisualTestContext, surface: &str) -> Bounds<Pi
     icon
 }
 
+#[cfg(windows)]
+#[gpui::test]
+#[ignore = "queries the actual Windows Network folder without opening any device"]
+fn live_network_page_draws_shell_results(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    super::screen::connect(cx);
+    cx.update(|_, cx| cx.set_global(crate::home::LiveDiscovery));
+    let heading = bounds(cx, "network-header-icon").center();
+    let start = std::time::Instant::now();
+    click(cx, heading);
+    assert!(drawn(cx, "network-add-ssh"));
+    let mut first = None;
+    while drawn(cx, "network-discovering") {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(60),
+            "discovery timed out"
+        );
+        if first.is_none()
+            && !cx
+                .update(|_, cx| crate::home::network_computers(cx))
+                .is_empty()
+        {
+            first = Some(start.elapsed());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    refresh(cx);
+    assert!(!drawn(cx, "network-error"));
+    let computers = cx.update(|_, cx| crate::home::network_computers(cx));
+    for (_, name) in &computers {
+        assert!(
+            drawn(cx, &format!("home-card {name}")),
+            "missing computer card"
+        );
+        assert!(
+            drawn(cx, &format!("sidebar {name}")),
+            "missing computer row"
+        );
+    }
+    let tree = super::screen::Screen::read(cx);
+    let groups = tree
+        .with_role("Heading")
+        .filter(|h| h.label().ends_with(')'))
+        .count();
+    assert!(groups > 0 || drawn(cx, "network-empty"));
+    let devices = cx.update(|_, cx| crate::home::network::devices_for_test(cx));
+    let mut checked = 0;
+    for device in &devices {
+        let card = bounds(cx, &format!("home-card {}", device.name)).center();
+        if card.y > px(850.) {
+            continue;
+        }
+        right_click(cx, card);
+        let menu = labels(cx).expect("context menu of the discovered item");
+        if device.path.is_none() {
+            assert!(menu.contains(&t!("net.open_device").into_owned()));
+            assert_eq!(
+                menu.contains(&t!("net.open_webpage").into_owned()),
+                device.webpage().is_some()
+            );
+        }
+        pick(&ws, cx, &t!("menu.properties"));
+        let handle = cx
+            .windows()
+            .into_iter()
+            .find_map(|w| w.downcast::<crate::properties::Properties>())
+            .expect("Arke device properties");
+        let mut props = VisualTestContext::from_window(handle.into(), &cx.cx);
+        refresh(&mut props);
+        assert!(drawn(&mut props, "network-device-name"));
+        let details = &device.native.as_ref().unwrap().details;
+        for (selector, available) in [
+            ("network-ip", details.ip.is_some()),
+            ("network-mac", details.mac.is_some()),
+            ("network-manufacturer", details.manufacturer.is_some()),
+            ("network-model", details.model.is_some()),
+        ] {
+            assert_eq!(drawn(&mut props, selector), available, "{selector}");
+        }
+        props.simulate_keystrokes("escape");
+        props.run_until_parked();
+        refresh(cx);
+        checked += 1;
+    }
+    assert!(devices.is_empty() || checked > 0);
+    eprintln!("{checked} device menus and properties checked");
+    eprintln!(
+        "{} computers, {groups} groups, first computer {first:?}, total {:?}",
+        computers.len(),
+        start.elapsed()
+    );
+}
+
+#[gpui::test]
+fn network_device_and_background_menus_and_properties(cx: &mut TestAppContext) {
+    use crate::properties::Properties;
+    let (ws, cx) = window(cx);
+    super::screen::connect(cx);
+    let at = bounds(cx, "network-header-icon").center();
+    click(cx, at);
+    cx.update(|_, cx| {
+        crate::home::add_computer_for_test("Office NAS", r"\\nas", cx);
+        crate::home::add_computer_for_test("Station", "", cx);
+    });
+    refresh(cx);
+    let station = bounds(cx, "home-card Station").center();
+    let computer = bounds(cx, "home-card Office NAS").center();
+    let properties = |cx: &mut VisualTestContext, computer: bool| {
+        let windows = cx
+            .windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<Properties>())
+            .collect::<Vec<_>>();
+        assert_eq!(windows.len(), 1);
+        let mut props = VisualTestContext::from_window(windows[0].into(), &cx.cx);
+        refresh(&mut props);
+        assert!(drawn(&mut props, "network-device-name"));
+        assert_eq!(drawn(&mut props, "network-address"), computer);
+        props.simulate_keystrokes("escape");
+        props.run_until_parked();
+        refresh(cx);
+    };
+    right_click(cx, station);
+    let menu = labels(cx).unwrap();
+    assert!(
+        menu.contains(&t!("net.copy_details").into_owned()),
+        "{menu:?}"
+    );
+    assert!(!menu.contains(&t!("net.add_ssh").into_owned()));
+    pick(&ws, cx, &t!("menu.properties"));
+    properties(cx, false);
+    click(cx, station);
+    cx.simulate_keystrokes("shift-f10");
+    refresh(cx);
+    pick(&ws, cx, &t!("menu.properties"));
+    properties(cx, false);
+    click(cx, station);
+    cx.simulate_keystrokes("enter");
+    refresh(cx);
+    properties(cx, false);
+    right_click(cx, computer);
+    pick(&ws, cx, &t!("menu.properties"));
+    properties(cx, true);
+    click(cx, computer);
+    cx.simulate_keystrokes("alt-enter");
+    refresh(cx);
+    properties(cx, true);
+    right_click(cx, point(px(950.), px(500.)));
+    let menu = labels(cx).unwrap();
+    assert!(menu.contains(&t!("menu.refresh").into_owned()), "{menu:?}");
+    assert!(menu.contains(&t!("net.add_ssh").into_owned()));
+    assert!(!menu.contains(&t!("menu.properties").into_owned()));
+}
+
+#[gpui::test]
+fn network_shows_discovered_servers_and_opens_shares_in_arke(cx: &mut TestAppContext) {
+    use arke_core::net::{STYPE_DISKTREE, Share};
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    *shell.net_probe.lock() = Some(Arc::new(SharesProbe(vec![Share {
+        name: "team".into(),
+        kind: STYPE_DISKTREE,
+    }])));
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+    super::screen::connect(cx);
+    let heading = bounds(cx, "network-header-icon").center();
+    click(cx, heading);
+    assert_eq!(
+        view.update(cx, |v, _| v.page()),
+        Some(arke_core::NavPage::Network)
+    );
+    assert!(drawn(cx, "network-add-ssh"));
+    assert!(!drawn(cx, "home-drive-0"));
+    assert!(!drawn(cx, "home-card Office NAS"));
+    cx.update(|_, cx| crate::home::add_computer_for_test("Office NAS", r"\\nas", cx));
+    refresh(cx);
+    assert!(drawn(cx, "sidebar Office NAS"));
+    let card = bounds(cx, "home-card Office NAS").center();
+    right_click(cx, card);
+    pick(&ws, cx, &t!("net.add_ssh"));
+    assert_eq!(
+        super::network::field_text(cx, &t!("net.host")).as_deref(),
+        Some("nas")
+    );
+    cx.simulate_keystrokes("escape");
+    refresh(cx);
+    click(cx, card);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "the server's shares", loaded(r"\\nas"));
+    assert_eq!(view.update(cx, |v, _| names(v)), ["team"]);
+    cx.dispatch_action(crate::explorer::GoUp);
+    wait_until(cx, &view, "back to Network", |v| {
+        v.page() == Some(arke_core::NavPage::Network)
+    });
+    refresh(cx);
+    assert!(drawn(cx, "home-card Office NAS"));
+    cx.simulate_keystrokes("alt-left");
+    wait_until(cx, &view, "back to the server", loaded(r"\\nas"));
+}
+
 #[gpui::test]
 fn wsl_section_opens_its_own_page(cx: &mut TestAppContext) {
     use crate::shell::{Place, PlaceKind};
@@ -466,14 +673,14 @@ fn network_collapses_to_its_heading(cx: &mut TestAppContext) {
     );
     assert!(drawn(cx, &share));
 
-    let at = bounds(cx, "network-header").center();
+    let at = bounds(cx, "network-header-fold").center();
 
     click(cx, at);
     assert!(collapsed(cx, SidebarSection::Network));
     assert!(!drawn(cx, &share), "the shares are hidden");
     assert!(drawn(cx, "network-header"), "the heading stays");
 
-    let at = bounds(cx, "network-header").center();
+    let at = bounds(cx, "network-header-fold").center();
 
     click(cx, at);
     assert!(!collapsed(cx, SidebarSection::Network));
@@ -488,7 +695,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
     refresh(cx);
     let at = bounds(cx, "this-pc-header-fold").center();
     click(cx, at);
-    let at = bounds(cx, "network-header").center();
+    let at = bounds(cx, "network-header-fold").center();
     click(cx, at);
     assert_eq!(
         current(cx).collapsed_sections,
@@ -516,6 +723,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
 /// are styled in place, never wrapped in an animation that is taken away again (that mounted them
 /// anew, and the release found no press).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_click_during_the_drop_in_still_lands(cx: &mut TestAppContext) {
     crate::motion::force_for_test(true);
     let fs = FakeFs::new();
@@ -646,6 +854,7 @@ fn tabs_scroll(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (Pixels, P
 /// its track below the thumb pages down (#323). The active tab is scrolled into view each time it
 /// changes.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_tab_list_has_a_scrollbar_once_full(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     // One tab: nothing to scroll, and nothing there takes the press.
@@ -671,6 +880,89 @@ fn the_tab_list_has_a_scrollbar_once_full(cx: &mut TestAppContext) {
     // The active tab didn't change, so it isn't scrolled back to.
     refresh(cx);
     assert!(!tab_shown(cx, 0), "stays where it was paged to");
+}
+
+/// The wheel turned `notches` over the tab stack (up is positive: earlier tabs).
+fn wheel_on_stack(cx: &mut VisualTestContext, notches: f32) {
+    let at = bounds(cx, "tab-stack").center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(point(0., notches)),
+        ..gpui::ScrollEvent::default()
+    });
+    cx.run_until_parked();
+    refresh(cx);
+}
+
+/// With too little room for two tabs, the vertical tabs become a stack (#318): one card, the
+/// count by the heading, so the places above keep their room. The wheel over it turns the
+/// cards without switching; a click on the card switches to the tab it shows; leaving it shows
+/// the active tab again; its arrow lists every tab. With room again the list comes back.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_tabs_stack_when_the_sidebar_is_short(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    open_tabs(&ws, cx, 6);
+    let active = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.active);
+    assert_eq!(active(cx), 6);
+    assert!(!drawn(cx, "tab-stack"), "room for all of them");
+    assert!(!drawn(cx, "tabs-count"));
+
+    // Shorter and shorter, until the tabs have less room than two rows.
+    let mut height = 900.;
+    while !drawn(cx, "tab-stack") {
+        height -= 20.;
+        assert!(
+            height > 200.,
+            "the tabs stack before the window is this short"
+        );
+        cx.simulate_resize(gpui::size(px(1200.), px(height)));
+        refresh(cx);
+    }
+    assert!(drawn(cx, "tabs-count"), "the count is by the heading");
+    assert!(drawn(cx, "tab-6"), "the card is the active tab");
+    assert!(!drawn(cx, "tab-5"), "and the only one drawn");
+
+    // The wheel up two notches: two tabs back, without switching.
+    wheel_on_stack(cx, 1.);
+    wheel_on_stack(cx, 1.);
+    assert!(drawn(cx, "tab-4"));
+    assert_eq!(active(cx), 6, "only turned, not switched");
+    // Down past the last: it stops there.
+    for _ in 0..4 {
+        wheel_on_stack(cx, -1.);
+    }
+    assert!(drawn(cx, "tab-6"));
+
+    // Leaving puts the active tab back on top.
+    wheel_on_stack(cx, 1.);
+    assert!(drawn(cx, "tab-5"));
+    let away = bounds(cx, "sidebar-places-frame").center();
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    refresh(cx);
+    assert!(drawn(cx, "tab-6"), "the active tab again");
+
+    // A click on the card shown switches to it.
+    wheel_on_stack(cx, 1.);
+    wheel_on_stack(cx, 1.);
+    let card = bounds(cx, "tab-4");
+    click(cx, point(card.left() + px(30.), card.center().y));
+    assert_eq!(active(cx), 4, "switched to the tab the card showed");
+    assert!(drawn(cx, "tab-4"));
+
+    // The arrow lists them all.
+    let more = bounds(cx, "tab-stack-more").center();
+    click(cx, more);
+    assert_eq!(labels(cx).map(|l| l.len()), Some(7), "every tab");
+    cx.simulate_keystrokes("escape");
+    refresh(cx);
+
+    // Room again: the list is back.
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+    assert!(!drawn(cx, "tab-stack"));
+    assert!(!drawn(cx, "tabs-count"));
+    assert!(tab_shown(cx, 4));
 }
 
 fn right_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
@@ -708,7 +1000,7 @@ fn heading_menu(hide: &str) -> Vec<String> {
 }
 
 /// Brings the hidden section `name` back from the menu of `from` (a heading, or the sidebar's
-/// empty space): "Show hidden items ›", then its row in the list that opens in its place.
+/// empty space): "Show hidden items ›", then its row in the submenu.
 fn show_again(ws: &Entity<Workspace>, cx: &mut VisualTestContext, from: &str, name: &str) {
     let show = t!("layout.show_hidden").into_owned();
     refresh(cx);
@@ -717,8 +1009,7 @@ fn show_again(ws: &Entity<Workspace>, cx: &mut VisualTestContext, from: &str, na
     let rows = labels(cx).expect("a menu");
     assert!(rows.contains(&show), "{from}: {rows:?}");
     pick(ws, cx, &show);
-    let rows = labels(cx).expect("the hidden items, in the same menu");
-    assert_eq!(rows.first(), Some(&show), "a way back first: {rows:?}");
+    let rows = labels(cx).expect("the hidden items, in a submenu");
     assert!(rows.iter().any(|r| r == name), "{name} in {rows:?}");
     pick(ws, cx, name);
 }
@@ -815,13 +1106,8 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
     pick(&ws, cx, &show);
     assert_eq!(
         menu(&ws, cx),
-        Some(vec![
-            show.clone(),
-            "-".to_owned(),
-            favorites.clone(),
-            this_pc.clone()
-        ]),
-        "in the same menu, in their order, under the way back"
+        Some(vec![favorites.clone(), this_pc.clone()]),
+        "in a submenu, in their order"
     );
     pick(&ws, cx, &this_pc);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Favorites]);
@@ -834,6 +1120,58 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
         drawn(cx, "pin-list-label") && drawn(cx, "pin-row-0") && drawn(cx, "tile-slot-0"),
         "listed again, the tiles with it"
     );
+}
+
+/// "Show hidden items ›" opens its submenu beside it when the pointer rests on it, as in the file
+/// list's menu, and not before the short wait; resting on another row closes it, or cancels the
+/// wait.
+#[gpui::test]
+fn show_hidden_items_opens_on_hover(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = window(cx);
+    change(cx, |st| st.hidden_sections = vec![SidebarSection::ThisPc]);
+    refresh(cx);
+    let show = t!("layout.show_hidden").into_owned();
+    let this_pc = t!("sidebar.this_pc").into_owned();
+
+    let at = bounds(cx, "tab-list-end").center();
+    right_click(cx, at);
+    let before = menu(&ws, cx).expect("the empty space's menu is open");
+    assert_eq!(before.first(), Some(&show), "{before:?}");
+
+    // Not at once.
+    side_menus::hover_row(cx, 0, Duration::from_millis(50));
+    assert_eq!(
+        labels(cx).map(|l| l.contains(&this_pc)),
+        Some(false),
+        "not before the wait"
+    );
+    side_menus::hover_row(cx, 0, Duration::from_millis(300));
+    assert_eq!(labels(cx), Some(vec![this_pc.clone()]), "its submenu");
+    let first = side_menus::first_level_labels(cx).expect("the menu stays open");
+    assert!(first.contains(&show), "{first:?}");
+
+    // Resting on another row closes the submenu; the menu stays.
+    side_menus::hover_row(cx, 1, Duration::from_millis(300));
+    cx.executor().advance_clock(Duration::from_millis(500));
+    assert_eq!(labels(cx), Some(first.clone()), "only the menu");
+
+    // Esc in the submenu goes back to the menu, then closes it.
+    side_menus::hover_row(cx, 0, Duration::from_millis(300));
+    assert_eq!(labels(cx), Some(vec![this_pc.clone()]));
+    cx.simulate_keystrokes("escape");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    assert_eq!(labels(cx), Some(first), "back to the menu");
+    // Another row before the wait is over: nothing opens.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(menu(&ws, cx).is_none(), "the menu closed");
+    let at = bounds(cx, "tab-list-end").center();
+    right_click(cx, at);
+    side_menus::hover_row(cx, 0, Duration::from_millis(50));
+    side_menus::hover_row(cx, 1, Duration::from_millis(300));
+    let kept = labels(cx).expect("the menu is open");
+    assert!(!kept.contains(&this_pc), "{kept:?}");
 }
 
 /// Home hides from its row's menu, and only its row: the tiles and the list under Favorites stay
@@ -903,35 +1241,29 @@ fn favorites_hides_the_tiles_and_the_list_together(cx: &mut TestAppContext) {
     );
 }
 
-/// The Recycle Bin, once removed from the favorites, comes back from the menu of the sidebar's
-/// empty space, the favorites with it when they were hidden (#308).
+/// The Recycle Bin is a section of its own (#1026): hidden from its row's menu, it comes back
+/// from the menu of the sidebar's empty space like the others (#308), whether the favorites are
+/// shown or not, and it stays when the favorites are hidden.
 #[gpui::test]
 fn the_recycle_bin_comes_back_from_the_sidebars_menu(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    let add = t!("sidebar.add_recycle").into_owned();
-    let at = bounds(cx, "tab-list-end").center();
-    right_click(cx, at);
-    let rows = menu(&ws, cx).expect("a menu");
-    assert!(!rows.contains(&add), "it is there already: {rows:?}");
-
-    side_menus::right_click(cx, "recycle-drop");
-    pick(&ws, cx, &t!("sidebar.remove_favorite"));
+    let recycle = t!("recycle.title").into_owned();
     change(cx, |st| st.set_hidden(SidebarSection::Favorites, true));
     refresh(cx);
-    let at = bounds(cx, "tab-list-end").center();
-    right_click(cx, at);
-    let rows = menu(&ws, cx).expect("a menu");
-    // Before "Edit layout…", which is last, in a group of its own.
-    assert_eq!(rows[rows.len() - 3], add);
-    assert_eq!(rows[rows.len() - 4], "-", "apart from the sections");
-    assert_eq!(rows.last(), Some(&t!("layout.edit_menu").into_owned()));
-    pick(&ws, cx, &add);
+    assert!(drawn(cx, "recycle-drop"), "it stays without the favorites");
+
+    side_menus::right_click(cx, "recycle-drop");
+    pick(&ws, cx, &hide_label("recycle.title"));
+    assert!(!current(cx).recycle_pinned);
+    assert!(!drawn(cx, "recycle-drop"));
+    show_again(&ws, cx, "tab-list-end", &recycle);
     let settings = current(cx);
     assert!(settings.recycle_pinned);
     assert!(
-        !settings.is_hidden(SidebarSection::Favorites),
-        "the favorites show, with it"
+        settings.is_hidden(SidebarSection::Favorites),
+        "the favorites stay as they were"
     );
+    assert!(drawn(cx, "recycle-drop"));
 }
 
 /// Network hides from its heading's menu and comes back from the sidebar's empty space (#387).
@@ -1225,11 +1557,15 @@ fn the_shelf_hides_and_comes_back(cx: &mut TestAppContext) {
     right_click(cx, at);
     let rows = labels(cx).expect("the Shelf row has a menu");
     assert!(rows.contains(&hide), "{rows:?}");
-    // It moves with the favorites (R-7): no moves of its own.
-    assert!(
-        !rows.contains(&t!("layout.move_up").into_owned()),
-        "{rows:?}"
-    );
+    // The Shelf moves via the layout editor or keyboard, like the other sections.
+    for key in [
+        "layout.move_up",
+        "layout.move_down",
+        "layout.reset_sidebar",
+        "layout.show_hidden",
+    ] {
+        assert!(!rows.contains(&t!(key).into_owned()), "{rows:?}");
+    }
     pick(&ws, cx, &hide);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Shelf]);
     assert!(!drawn(cx, "shelf-row"), "gone");

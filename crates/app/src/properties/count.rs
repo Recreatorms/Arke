@@ -325,6 +325,41 @@ pub(super) fn count_space(
             base.on_disk = before + on_disk_of(&row.entry, details, cluster);
         }
     }
+    // One shared queue for a multi-folder SFTP selection. Otherwise each root has
+    // to wait for all the preceding roots, even if they contain just a handful of files.
+    if !single && rows.iter().all(|row| arke_core::remote::is_sftp(&row.path)) {
+        let folders: Vec<_> = rows.iter().filter(|row| row.entry.is_dir_like()).collect();
+        if folders.len() > 1 {
+            let roots = folders
+                .iter()
+                .enumerate()
+                .map(|(i, row)| (row.path.clone(), i))
+                .collect();
+            let report = |groups: &[Usage], state| {
+                let mut usage = base;
+                let children = folders
+                    .iter()
+                    .zip(groups)
+                    .map(|(row, group)| {
+                        usage += *group;
+                        (row.path.clone(), group.bytes)
+                    })
+                    .collect();
+                let _ = tx.send(Msg::Space(Space { usage, children }, state));
+            };
+            if let Some(groups) = dirsize::usage_of_many(
+                &*services.fs,
+                roots,
+                folders.len(),
+                cluster,
+                cancel,
+                &mut |groups| report(groups, Counting::Running),
+            ) {
+                report(&groups, Counting::Done);
+            }
+            return;
+        }
+    }
     let mut done = Space {
         usage: base,
         children: Vec::new(),
@@ -548,6 +583,7 @@ mod count_folder_tests {
 
     /// A drive is counted from its file table, and how long that took is remembered.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn a_drive_comes_from_the_file_table() {
         let (fs, journal) = setup();
         let (bytes, learned) = count(&fs, &*journal, &BTreeMap::new(), ssd, r"C:\");
@@ -570,6 +606,7 @@ mod count_folder_tests {
     /// once (the table stops instead of being waited for), and the table is known to take at
     /// least that long.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn the_walk_does_not_wait_for_the_table_it_beat() {
         let (fs, journal) = setup();
         let slow = Slow {
@@ -594,6 +631,7 @@ mod count_folder_tests {
     /// before the walk's whole time, not just the part the table ran: the next count of the same
     /// folder doesn't start it again.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn a_stopped_read_learns_the_whole_walk() {
         let (fs, journal) = setup();
         fs.set_delay(r"C:\w", Duration::from_millis(60));
@@ -614,6 +652,7 @@ mod count_folder_tests {
     /// What one folder teaches is used by the next in the same window: the times the window
     /// counts with have the drive's time as soon as it is read.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn folders_in_one_window_share_what_they_learn() {
         let (fs, journal) = setup();
         let times = parking_lot::Mutex::new(BTreeMap::new());
@@ -628,6 +667,7 @@ mod count_folder_tests {
     /// On a spinning disk the table goes first and hasn't the folder: it is walked, each folder
     /// listed once, and the read still tells how long the table takes.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn a_walk_handed_over_for_nothing_goes_on() {
         let (fs, journal) = setup();
         let (bytes, learned) = count(&fs, &*journal, &known(0, true), hdd, r"C:\x");
@@ -688,6 +728,7 @@ mod count_folder_tests {
     /// On a spinning disk the table counts alone from the start, whatever is known about its
     /// time: nothing is walked (a walk there seeks for every folder).
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn a_spinning_disk_counts_from_the_table() {
         for times in [known(0, true), known(60_000, false), BTreeMap::new()] {
             let (fs, journal) = setup();
@@ -709,6 +750,7 @@ mod count_folder_tests {
 
     /// A drive whose table fails is walked, from the first moment (not after a time-out).
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn a_drive_whose_table_fails_is_walked() {
         let (fs, _) = setup();
         let started = Instant::now();

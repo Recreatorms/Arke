@@ -109,7 +109,9 @@ impl Workspace {
         };
         result.extend(match place {
             Some((inset, width)) => vec![
-                lead.flex_none().w(inset).into_any_element(),
+                // The first page frame can still have the folder's absolute search inset.
+                // Let that space give way before it pushes the caption buttons offscreen.
+                lead.flex_shrink(1.).min_w_0().w(inset).into_any_element(),
                 div()
                     .flex_shrink(1.)
                     .w(width)
@@ -316,7 +318,7 @@ impl Workspace {
     }
 
     /// "All tabs": lists every tab to switch to, with what the row had no room for (`fold`).
-    fn all_tabs_list(fold: tabstrip::TitleFold, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn all_tabs_list(fold: tabstrip::TitleFold, cx: &mut Context<Self>) -> AnyElement {
         crate::components::IconButton::new("all-tabs", Icon::ChevronRight, t!("tabs.all"))
             .turn(std::f32::consts::FRAC_PI_2)
             .into_div()
@@ -345,7 +347,7 @@ impl Workspace {
         items
     }
 
-    fn all_tabs_menu(
+    pub(super) fn all_tabs_menu(
         &self,
         fold: tabstrip::TitleFold,
         cx: &App,
