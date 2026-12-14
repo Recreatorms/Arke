@@ -1,6 +1,6 @@
 # Форк Arke
 
-Форк файлового менеджера для Windows [Koimsurai/Arke](https://github.com/Koimsurai/Arke) на базе версии 0.13.0-rc.2. [English](README.md)
+Форк файлового менеджера для Windows [Koimsurai/Arke](https://github.com/Koimsurai/Arke) на базе версии 0.13.0. [English](README.md)
 
 ## Что изменилось
 

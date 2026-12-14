@@ -1,6 +1,6 @@
 # Arke fork
 
-A fork of [Koimsurai/Arke](https://github.com/Koimsurai/Arke), a Windows file manager. Based on Arke 0.13.0-rc.2. [Русский](README.ru.md)
+A fork of [Koimsurai/Arke](https://github.com/Koimsurai/Arke), a Windows file manager. Based on Arke 0.13.0. [Русский](README.ru.md)
 
 ## What's different
 
