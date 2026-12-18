@@ -31,10 +31,11 @@ pub(crate) use crate::platform::types::AssocApp;
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
-    Access, ClipboardData, ClipboardFiles, CloudScan, DragImage, DragImageRequest, DragOffers,
-    FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect, OpOutcome,
-    OpProgress, OsError, PdfRender, PickRequest, Placed, PutBack, RecycleIds, RecycledItem, Seen,
-    SettledOp, ShellMenu, ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef, tidy_separators,
+    Access, BinAnswer, BinQuestion, ClipboardData, ClipboardFiles, CloudScan, CloudThumb,
+    DragImage, DragImageRequest, DragOffers, FileDetails, FileOp, FolderVisit, Found, ItemFailure,
+    Landing, NetConnect, OpOutcome, OpProgress, OsError, PdfRender, PickRequest, Placed, PutBack,
+    RecycleIds, RecycledItem, Seen, SettledOp, ShellMenu, ShellMenuEntry, TypeApp, Undo,
+    VolumeInfo, WindowRef, tidy_separators,
 };
 
 /// The system window GPUI draws `window` in, where the platform has one.
@@ -388,6 +389,12 @@ pub(crate) enum ShellError {
         /// The item's name (or recorded location).
         name: String,
     },
+    /// What an extraction made, to be undone, has changed since: none of it is removed.
+    #[error("{}", t!("undo.extract_changed", name = .name))]
+    ChangedSince {
+        /// The folder it made.
+        name: String,
+    },
     /// Another program holds the clipboard.
     #[error("{}", t!("clip.busy"))]
     ClipboardBusy,
@@ -440,6 +447,12 @@ pub(crate) enum ShellError {
     /// A Windows-only feature asked for on a remote location.
     #[error("{}", t!("error.not_on_remote"))]
     NotOnRemote,
+    /// Something asked for on an item in an archive that can't be done there, or not yet.
+    #[error("{}", arke_core::archive_fs::not_available())]
+    NotInArchive,
+    /// Something didn't come out of an archive.
+    #[error(transparent)]
+    Taken(#[from] arke_core::archive_service::TakeError),
     /// Ejecting a drive failed.
     #[error("{}", eject_error_text(.0))]
     Eject(#[from] EjectError),
@@ -449,6 +462,23 @@ pub(crate) enum ShellError {
         /// Relative paths and what is wrong with each, in order.
         failed: Vec<String>,
     },
+}
+
+impl ShellError {
+    /// Windows has no PDF component (a slimmed-down one answers "Class not registered" when
+    /// asked for it): no PDF can be drawn, whatever the file (#1729).
+    pub(crate) fn pdf_component_missing(&self) -> bool {
+        matches!(self, Self::Os(e) if e.is_class_not_registered())
+    }
+
+    /// The user stopped it, or said no to a question it takes an answer to: nothing to report.
+    pub(crate) const fn is_cancelled(&self) -> bool {
+        matches!(
+            self,
+            Self::Remote(arke_remote::RemoteError::Cancelled)
+                | Self::Taken(arke_core::archive_service::TakeError::Cancelled)
+        )
+    }
 }
 
 /// What went wrong with one item: "“a.txt” is in use by Microsoft Word (PID 1234)".
@@ -526,7 +556,11 @@ pub(crate) fn items_failed_in(failed: &[ItemFailure], roots: &[PathBuf]) -> Stri
         FailReason::BadName,
         FailReason::BadNameInside,
     ]) {
-        Some(t!("fail.hint_permanent"))
+        // Names the command, not its key: the key can be changed, and there is no settings here.
+        Some(t!(
+            "fail.hint_permanent",
+            action = t!("cmd.delete_permanently")
+        ))
     } else {
         None
     };
@@ -782,7 +816,7 @@ pub(crate) struct Place {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    not(windows),
+    not(any(windows, test)),
     expect(dead_code, reason = "WSL and cloud sync roots are Windows'")
 )]
 pub(crate) enum PlaceKind {
@@ -922,6 +956,19 @@ pub(crate) enum BroughtOver {
     Cancelled,
 }
 
+/// Why a drive that isn't locked can't be read (#1516).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only Windows tells why a drive can't be read")
+)]
+pub(crate) enum DriveFault {
+    /// No file system Windows knows (a new stick, or one whose file system is lost).
+    Unformatted,
+    /// Windows' own words for the error: damaged, or not answering.
+    Unreadable(String),
+}
+
 /// How a folder on this computer that couldn't be listed stands (#1069, #1085).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
@@ -936,8 +983,8 @@ pub(crate) enum FolderAccess {
     /// Its permissions refuse the user, and an administrator can add the user to them for good,
     /// as File Explorer's Continue does.
     Grantable,
-    /// Its permissions refuse the user, and it is one of Windows' own folders: File Explorer
-    /// can't open it either.
+    /// Its permissions refuse the user, and it is one of Windows' own folders, whose permissions
+    /// not even an administrator may change (or File Explorer offers nothing for it).
     Protected,
 }
 
@@ -1044,6 +1091,10 @@ pub(crate) const COMPUTER_ITEM: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}
 
 pub(crate) type DefaultAppDialog = Box<dyn FnOnce() -> Result<(), ShellError> + Send>;
 
+/// The verb of "Share" in the Windows menu. It only works in the process whose window the menu is
+/// in, so it isn't run in the menu host ([`Shell::share`]).
+pub(crate) const SHARE_VERB: &str = "Windows.ModernShare";
+
 pub(crate) trait Shell: Send + Sync + 'static {
     /// Last access time and space on disk of an item. Reads attributes only: a cloud file that is
     /// not on this device is never downloaded. Background thread.
@@ -1124,6 +1175,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
     }
     /// Known folders and drive letters. Background thread; must not probe network drives.
     fn load_places(&self) -> Vec<Place>;
+    /// The drives there are now, each with its kind as the system numbers it, to see whether one
+    /// came or went (`drive_check.rs`): what the system has noted about them, no drive is read.
+    /// `None` when that isn't known, or where the system always says when one does (Linux).
+    /// Background thread.
+    fn drives_now(&self) -> Option<Vec<(PathBuf, u32)>> {
+        None
+    }
     /// Requeries (free, total) bytes for these drives (sidebar usage bars). Only asks for volume info, reads no files;
     /// drives that fail are omitted. Background thread.
     fn disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
@@ -1152,6 +1210,14 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// Arke's own exe (#913). Handing such a file to [`Self::open`] only starts Arke with it again,
     /// so it is never handed over. Background thread.
     fn opens_with_arke(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
+    /// Whether the system shows `path`, an archive, as a folder in its file manager, or has no
+    /// program for its type: then Arke goes into it instead of handing it over. Asked each time one
+    /// is opened (a couple of registry reads), so a program chosen meanwhile counts at once.
+    /// Background thread.
+    fn opens_as_folder(&self, path: &Path) -> bool {
         let _ = path;
         false
     }
@@ -1203,6 +1269,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
         owner: Option<WindowRef>,
         progress: &std::sync::Arc<OpProgress>,
     ) -> (Result<OpOutcome, ShellError>, Option<Undo>);
+    /// Why `op` can't be done at all where its items are, said before anything is asked or done:
+    /// a phone or other device that doesn't allow it (#737). `None` when nothing stands in the
+    /// way. Background thread.
+    fn refuses(&self, op: &FileOp) -> Option<ShellError> {
+        let _ = op;
+        None
+    }
     /// Whether an operation on `paths` that was refused for lack of permission could go through
     /// as administrator (#586): Arke doesn't run as administrator already, and they are all on
     /// this computer (a network share or server has permissions of its own, and programs run as
@@ -1243,27 +1316,6 @@ pub(crate) trait Shell: Send + Sync + 'static {
     ) -> Result<DragOutEnd, ShellError> {
         let _ = (paths, offers, image, after_lost_press);
         Ok(DragOutEnd::Finished)
-    }
-    /// Presents extracted paths as a copy-only drag without exposing the archive's virtual paths.
-    fn drag_out_archive(
-        &self,
-        archive: &Arc<crate::archive_browser::ArchiveDrag>,
-        image: Option<&DragImage>,
-        after_lost_press: bool,
-    ) -> Result<DragOutEnd, ShellError> {
-        let paths = archive
-            .paths()
-            .map_err(|e| ShellError::Io(std::io::Error::other(e)))?;
-        self.drag_out(
-            paths,
-            DragOffers {
-                copy: true,
-                moves: false,
-                links: false,
-            },
-            image,
-            after_lost_press,
-        )
     }
     /// Starts [`Self::drag_out`] on systems where the drag runs in `window`'s own event loop
     /// (Linux: Wayland's and X11's drag and drop), so the call can't wait for the drop: how it
@@ -1420,6 +1472,46 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = items;
         Err(ShellError::Unsupported)
     }
+    /// `paths` as virtual files for another program, when some of them are in an archive and none
+    /// is on the disk. Lists nothing.
+    fn archive_items(&self, paths: &[PathBuf]) -> Option<Arc<crate::remote_shell::RemoteItems>> {
+        let _ = paths;
+        None
+    }
+    /// The files `paths` as files on the disk, for what reads only those: the ones in archives are
+    /// unpacked to the download cache, all in one pass, and the others are returned as they are.
+    /// `ask`: the user may be asked for an archive's password. Background thread.
+    fn local_copies(
+        &self,
+        paths: &[PathBuf],
+        ask: bool,
+        progress: &OpProgress,
+    ) -> Result<Vec<PathBuf>, ShellError> {
+        let _ = (ask, progress);
+        Ok(paths.to_vec())
+    }
+    /// The same for folders too, with copies that go when the result is dropped. Background
+    /// thread.
+    fn staged_copies(
+        &self,
+        paths: &[PathBuf],
+        progress: &OpProgress,
+    ) -> Result<crate::remote_shell::Staged, ShellError> {
+        let _ = progress;
+        Ok(crate::remote_shell::Staged::none_needed(paths.to_vec()))
+    }
+    /// Whether the file at `path` is in an archive and takes a password nobody has given yet. Asks
+    /// nobody. Background thread.
+    fn needs_password(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
+    /// Has the user asked for the password the archive item `path` takes, if any. Background
+    /// thread.
+    fn unlock_archive(&self, path: &Path) -> Result<(), ShellError> {
+        let _ = path;
+        Ok(())
+    }
     /// Whether the remote items [`Shell::set_clipboard_remote`] put there with sequence number
     /// `seq` are still on the clipboard (programs reading a format can move the number on).
     /// Does not open the clipboard or block; UI thread safe.
@@ -1505,14 +1597,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
 
     /// The thumbnail of an online-only cloud file (#1317), fitted within `max_side`, without
     /// downloading it: what the system's thumbnail cache holds, or what a sync client known to
-    /// make thumbnails from its server (OneDrive) gives. Background thread. `Ok(None)`: none.
-    fn cloud_thumbnail(
-        &self,
-        path: &Path,
-        max_side: u32,
-    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+    /// make thumbnails from its server (OneDrive) gives, which may say it is still getting one.
+    /// Background thread. `Err`: none could be asked for, as for [`Self::video_thumbnail`].
+    fn cloud_thumbnail(&self, path: &Path, max_side: u32) -> Result<CloudThumb, ShellError> {
         let _ = (path, max_side);
-        Ok(None)
+        Ok(CloudThumb::default())
     }
 
     /// The small picture a phone has of one of its photos or videos (#1009), undecoded. Background
@@ -1589,6 +1678,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
         client_point: (i32, i32),
         owner: Option<WindowRef>,
     ) -> Result<(), ShellError>;
+    /// Opens the system's share panel over `owner` for `files`, called `title` there, as
+    /// [`SHARE_VERB`] in the Windows menu does for a window of File Explorer's. Returns at once.
+    /// UI thread.
+    fn share(
+        &self,
+        files: Vec<PathBuf>,
+        title: &str,
+        owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        let _ = (files, title, owner);
+        Err(ShellError::Unsupported)
+    }
     /// Releases the menu object when the menu closes without a choice. Fire and forget; UI thread safe.
     fn release_shell_menu(&self, session: u64);
     /// Fills and reads a submenu of menu `session` that was empty when the menu was read
@@ -1713,6 +1814,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = path;
         None
     }
+    /// [`Self::shortcut_target`], with `None` where the shortcut didn't record whether its target is a folder.
+    /// Background thread.
+    fn shortcut_record(&self, path: &Path) -> Option<(PathBuf, Option<bool>)> {
+        self.shortcut_target(path)
+            .map(|(target, folder)| (target, Some(folder)))
+    }
     /// Cloud files "Always keep on this device" / "Free up space", recursive for folders. The sync client does the
     /// actual download or eviction. Background thread.
     fn set_cloud_pin(&self, paths: &[PathBuf], pin: CloudPin) -> Result<(), ShellError> {
@@ -1787,6 +1894,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn is_drive_locked(&self, root: &Path) -> bool {
         let _ = root;
         false
+    }
+    /// Why the drive at `root`, which couldn't be listed and isn't locked, can't be read (#1516):
+    /// `None` when it can't be told. May take many seconds on a failing drive; background thread.
+    fn drive_fault(&self, root: &Path) -> Option<DriveFault> {
+        let _ = root;
+        None
     }
     /// Windows' own unlock dialog for the locked drive at `root` (the shell's `unlock-bde` verb).
     /// Returns once the drive can be listed (`true`) or Arke gave up waiting for it (`false`: the
@@ -1912,13 +2025,21 @@ pub(crate) trait Shell: Send + Sync + 'static {
     }
     /// Connects to a share (log in, or map a drive letter). On failure returns a user-facing reason. Background thread.
     /// The password is only used for this call and never persisted to the registry ("Reconnect at sign-in" is not set).
-    fn net_connect(&self, request: &NetConnect) -> Result<(), ShellError> {
+    /// `Ok(Some(code))`: connected, but the credentials could not be remembered (Windows' error).
+    fn net_connect(&self, request: &NetConnect) -> Result<Option<u32>, ShellError> {
         let _ = request;
         Err(ShellError::Unsupported)
     }
     /// Disconnects a network drive (`Z:\`). Background thread.
     fn net_disconnect(&self, drive: &Path) -> Result<(), ShellError> {
         let _ = drive;
+        Err(ShellError::Unsupported)
+    }
+    /// Adds the share `\\server\share` to the user's network locations, as File Explorer's "Add a
+    /// network location" does, so it is listed under Network under its own name without taking a
+    /// drive letter (#1291). Background thread.
+    fn add_network_location(&self, share: &Path) -> Result<(), ShellError> {
+        let _ = share;
         Err(ShellError::Unsupported)
     }
     /// Start at Windows sign-in by adding or removing a shortcut in the user's Startup folder, no registry.
@@ -2007,11 +2128,15 @@ pub(crate) trait Shell: Send + Sync + 'static {
         (plain, Vec::new())
     }
     /// Of `items` in `dir` (inside a sync root; the flag is whether the item is a folder), the
-    /// ones the shell shows with sync arrows because they are uploading or hold something
-    /// uploading: a folder's own Cloud Files state says in sync meanwhile, and a file the sync
-    /// client hasn't taken over has none (#619). One property read per item; one that can't be
-    /// read is left out. Background thread.
-    fn cloud_pending_items(&self, dir: &Path, items: &[(Arc<str>, bool)]) -> Vec<Arc<str>> {
+    /// ones whose state their attributes don't tell: uploading or holding something uploading (a
+    /// folder's own Cloud Files state says in sync meanwhile, and a file the sync client hasn't
+    /// taken over has none, #619), and folders holding something online-only. One property read
+    /// per item; one that can't be read is left out. Background thread.
+    fn cloud_item_states(
+        &self,
+        dir: &Path,
+        items: &[(Arc<str>, bool)],
+    ) -> Vec<(Arc<str>, arke_core::entry::CloudSync)> {
         let _ = (dir, items);
         Vec::new()
     }
@@ -2031,6 +2156,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn folder_revisit(&self, slot: u64) {
         let _ = slot;
     }
+    /// The system's default sound, for a key that did nothing: typing in the file list when no
+    /// name matches (#1693). Nothing where the system has none. Returns at once, so it may be
+    /// called on the UI thread.
+    fn beep(&self) {}
 }
 
 /// Shortcut file name such as `notes.txt - Shortcut.lnk` (localized; drive roots use the letter).

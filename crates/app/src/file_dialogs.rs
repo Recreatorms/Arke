@@ -408,7 +408,7 @@ impl Form {
 fn local_path(path: &Path) -> bool {
     path.is_absolute()
         && !arke_core::remote::is_remote(path)
-        && crate::archive_browser::Location::parse(path).is_none()
+        && !arke_core::archive_path::in_archive(path)
 }
 
 /// Handles Open in a picker. The regular file manager keeps its usual Open actions.

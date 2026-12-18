@@ -223,13 +223,20 @@ fn a_second_extraction_waits_in_the_line_and_can_be_cancelled(cx: &mut TestAppCo
         view.update(cx, |v, _| v.ops_list.is_open()),
         "the list is open"
     );
-    let details: Vec<String> =
-        cx.update(|_, cx| OpCenter::jobs(cx).iter().map(Job::detail).collect());
-    // Each with its place in line (#741).
-    let mut details = details;
-    details.sort();
+    // Each with its place in line (#741), which it has once its own thread stands in it.
     let place = |n: usize| t!("ops.state_queued_at", place = n, total = 2).to_string();
-    assert_eq!(details, [place(1), place(2)], "{details:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut details: Vec<String> =
+            cx.update(|_, cx| OpCenter::jobs(cx).iter().map(Job::detail).collect());
+        details.sort();
+        if details == [place(1), place(2)] {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{details:?}");
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
     let cancel = cx
         .debug_bounds("op-center-action-0")
         .expect("the newest row has Cancel");
@@ -300,19 +307,19 @@ fn a_finished_extraction_counts_every_file(cx: &mut TestAppContext) {
 )]
 #[gpui::test]
 fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
+    let world = super::archive_out::World::new();
+    let dir = &world.dir;
     make_zip(&dir.path().join("sample.ZIP"), "src/example.txt", "hello");
-    let fs = FakeFs::new();
-    fs.insert_dir(dir.path(), vec![file("sample.ZIP", 100)]);
-    let shell = Arc::new(FakeShell::default());
-    let start = dir.path().to_string_lossy();
-    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &start);
-    wait_until(cx, &view, "load", loaded(&start));
+    let shell = &world.shell;
+    shell.folder_types.lock().extend(["ZIP", "zip"]);
+    let (_ws, view, cx) = world.window(cx, dir.path());
     let before = cx.update(|_, app| app.windows().len());
     menu_on(&view, cx, &["sample.ZIP"]);
     run_command(&view, cx, MenuCommand::Open);
     wait_until(cx, &view, "archive listed", |v| {
-        v.in_archive() && view_names(v) == ["src"]
+        v.display_path()
+            .is_some_and(arke_core::archive_path::in_archive)
+            && view_names(v) == ["src"]
     });
     assert_eq!(cx.update(|_, app| app.windows().len()), before);
     assert_eq!(
@@ -327,11 +334,11 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("down ctrl-c");
     wait_until(cx, &view, "clipboard has extracted file", |_| {
-        shell.clipboard.lock().is_some()
+        shell.remote_clipboard.lock().is_some()
     });
-    let clipboard_file = shell.clipboard.lock().as_ref().unwrap().0.paths[0].clone();
-    assert_eq!(clipboard_file.file_name().unwrap(), "example.txt");
-    assert_eq!(std::fs::read(&clipboard_file).unwrap(), b"hello");
+    let copied = shell.remote_clipboard.lock().as_ref().unwrap().0.clone();
+    let listing = copied.listing().unwrap();
+    assert_eq!(listing.items[0].rel, "example.txt");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "shell opened member", |_| {
         !shell.opened.lock().is_empty()
@@ -342,9 +349,19 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
         view_names(v) == ["src"]
     });
     cx.simulate_keystrokes("backspace");
-    wait_until(cx, &view, "back to real folder", |v| !v.in_archive());
-    assert_eq!(std::fs::read(clipboard_file).unwrap(), b"hello");
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    wait_until(cx, &view, "back to real folder", |v| {
+        !v.display_path()
+            .is_some_and(arke_core::archive_path::in_archive)
+    });
+    let mut bytes = Vec::new();
+    std::thread::scope(|s| {
+        s.spawn(|| copied.send(&listing, 0, &mut bytes, &arke_remote::NoProgress))
+            .join()
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(bytes, b"hello");
+    assert!(!dir.path().join("src").exists());
 }
 
 #[expect(
@@ -353,7 +370,8 @@ fn TestOpenArchiveInCurrentTab(cx: &mut TestAppContext) {
 )]
 #[gpui::test]
 fn TestArchiveFolderCopyAndDrag(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
+    let world = super::archive_out::World::new();
+    let dir = &world.dir;
     let path = dir.path().join("package.zip");
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
     for name in [
@@ -371,16 +389,16 @@ fn TestArchiveFolderCopyAndDrag(cx: &mut TestAppContext) {
     )
     .unwrap();
     zip.finish().unwrap();
-    let fs = FakeFs::new();
-    fs.insert_dir(dir.path(), vec![file("package.zip", 100)]);
-    let shell = Arc::new(FakeShell::default());
-    let start = dir.path().to_string_lossy();
-    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &start);
-    wait_until(cx, &view, "folder listed", loaded(&start));
+    let shell = &world.shell;
+    shell.folder_types.lock().extend(["ZIP", "zip"]);
+    let (_ws, view, cx) = world.window(cx, dir.path());
+    let before = cx.update(|_, app| app.windows().len());
     menu_on(&view, cx, &["package.zip"]);
     run_command(&view, cx, MenuCommand::Open);
     wait_until(cx, &view, "archive listed", |v| {
-        v.in_archive() && view_names(v).len() == 2
+        v.display_path()
+            .is_some_and(arke_core::archive_path::in_archive)
+            && view_names(v).len() == 2
     });
     let at = view.update(cx, |v, _| {
         v.selection.select_names([Arc::<str>::from("project")]);
@@ -391,43 +409,69 @@ fn TestArchiveFolderCopyAndDrag(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("ctrl-c");
     wait_until(cx, &view, "selection copied", |_| {
-        shell.clipboard.lock().is_some()
+        shell.remote_clipboard.lock().is_some()
     });
-    let copied = shell.clipboard.lock().as_ref().unwrap().0.paths.clone();
-    let (paths, archive) = cx.update(|_, app| {
-        let drag = crate::explorer::DraggedFiles::from_list(view.downgrade(), at);
-        let _ = crate::explorer::DragPreview::start(&drag, gpui::Point::default(), app);
+    let copied = shell.remote_clipboard.lock().as_ref().unwrap().0.clone();
+    use gpui::{Modifiers, MouseButton, point, px};
+    let (bounds, height) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let start = point(
+        bounds.left() + px(60.),
+        bounds.top() + height * (at as f32 + 0.5),
+    );
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        start + point(px(30.), px(4.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !cx.update(|_, app| app.has_global::<crate::explorer::PendingDragOut>()) {
+        assert!(Instant::now() < deadline, "archive drag was never prepared");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let archive = cx.update(|_, app| {
         let pending = app.remove_global::<crate::explorer::PendingDragOut>();
-        (pending.paths, pending.archive.unwrap())
+        assert!(
+            pending
+                .paths
+                .iter()
+                .all(|p| arke_core::archive_path::in_archive(p))
+        );
+        pending
+            .remote
+            .expect("external drops use a virtual file provider")
     });
-    assert!(
-        paths.is_empty(),
-        "virtual paths never go to an external drop target"
-    );
-    shell.drag_out_archive(&archive, None, false).unwrap();
-    assert_eq!(
-        shell.dragged_out_offers.lock().as_slice(),
-        &[crate::shell::DragOffers {
-            copy: true,
-            moves: false,
-            links: false
-        }]
-    );
-    let dragged = shell.dragged_out.lock()[0].clone();
-    drop(archive);
-    for paths in [copied, dragged] {
-        assert_eq!(paths.len(), 1);
-        let root = &paths[0];
-        assert_eq!(root.file_name().unwrap(), "project");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(cx.update(|_, app| app.windows().len()), before);
+    for items in [copied, archive] {
+        let listing = items.listing().unwrap();
+        let mut names = Vec::new();
+        for (ix, item) in listing.items.iter().enumerate() {
+            let name = item.rel.replace('\\', "/");
+            if item.url.is_some() {
+                let mut bytes = Vec::new();
+                std::thread::scope(|s| {
+                    s.spawn(|| items.send(&listing, ix, &mut bytes, &arke_remote::NoProgress))
+                        .join()
+                        .unwrap()
+                        .unwrap()
+                });
+                assert_eq!(bytes, name.as_bytes());
+            }
+            names.push(name);
+        }
+        names.sort();
         assert_eq!(
-            std::fs::read(root.join("one.txt")).unwrap(),
-            b"project/one.txt"
+            names,
+            [
+                "project",
+                "project/one.txt",
+                "project/src",
+                "project/src/empty",
+                "project/src/nested",
+                "project/src/nested/two.txt"
+            ]
         );
-        assert_eq!(
-            std::fs::read(root.join("src/nested/two.txt")).unwrap(),
-            b"project/src/nested/two.txt"
-        );
-        assert!(root.join("src/empty").is_dir());
-        assert!(!root.with_file_name("ignored.txt").exists());
     }
 }

@@ -10,10 +10,10 @@ use std::borrow::Cow;
 use gpui::{AnyElement, App, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, choice, needs, set, switch};
+use super::rows::{card, choice, needs, set, sub_row, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::settings::{LastTabAction, NewTabAction, SIDEBAR_PEEK_MAX_MS, TabLayout};
+use crate::settings::{HomePart, SidebarSection, LastTabAction, NewTabAction, SIDEBAR_PEEK_MAX_MS, TabLayout};
 use crate::theme;
 
 /// Side or top.
@@ -35,6 +35,21 @@ pub(super) fn tab_layout(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
             p.s.tab_layout,
             |st, v| st.tab_layout = v,
             p.ui,
+        ),
+    )
+}
+
+/// Under the Tabs card: a double click on a tab closes it, but for a pinned one (#471). Off at
+/// first, so a double click only shows the tab, as before.
+pub(super) fn tab_double_click(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row(
+        t!("settings.double_click_closes_tab"),
+        switch(
+            "double-click-closes-tab",
+            p.s.double_click_closes_tab,
+            |st| {
+                st.double_click_closes_tab = !st.double_click_closes_tab;
+            },
         ),
     )
 }
@@ -147,21 +162,6 @@ pub(super) fn sidebar_drive_badges(p: &Page<'_>, _: &mut Context<SettingsPanel>)
     )
 }
 
-pub(super) fn show_home(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    use crate::settings::SidebarSection;
-    card(
-        Icon::KfHome,
-        t!("settings.show_home_page"),
-        None,
-        switch(
-            "show-home-page",
-            !p.s.is_hidden(SidebarSection::Home),
-            |st| {
-                st.set_hidden(SidebarSection::Home, !st.is_hidden(SidebarSection::Home));
-            },
-        ),
-    )
-}
 
 pub(super) fn sidebar_peek(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
@@ -283,17 +283,60 @@ pub(super) fn sidebar_follow(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
     )
 }
 
-/// The files recently used, on Home (#710 #1021); Windows' own "show recently used files" still
-/// turns the list off for every program.
-pub(super) fn home_recent_files(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+/// Home itself, on or off: the same as hiding it from the sidebar's menu. Under it on the card, a
+/// switch for each part it shows (#1551). The recent files (#710 #1021) are one of them; Windows'
+/// own "show recently used files" still turns that list off for every program.
+pub(super) fn home_shown(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
-        Icon::History,
-        t!("settings.home_recent_files"),
+        Icon::KfHome,
+        t!("home.title"),
         None,
-        switch("home-recent-files", p.s.home_recent_files, |st| {
-            st.home_recent_files = !st.home_recent_files;
+        switch("home-shown", p.s.home_on(), |st| {
+            let on = st.home_on();
+            st.set_hidden(SidebarSection::Home, on);
         }),
     )
+}
+
+/// One part's switch under [`home_shown`]: dimmed while Home is off, which switching the last part
+/// off does too. Switching on a part the sidebar hides shows it there again
+/// (`Settings::set_home_shows`).
+fn home_part(
+    part: HomePart,
+    id: &'static str,
+    title: Cow<'static, str>,
+    p: &Page<'_>,
+) -> AnyElement {
+    let row = sub_row(
+        title,
+        switch(id, p.s.home_shows(part), move |st| {
+            let shown = st.home_shows(part);
+            st.set_home_shows(part, !shown);
+        }),
+    );
+    needs(p.s.home_on(), row)
+}
+
+pub(super) fn home_favorites(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    home_part(
+        HomePart::Favorites,
+        "home-favorites",
+        t!("sidebar.favorites"),
+        p,
+    )
+}
+
+pub(super) fn home_drives(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    home_part(HomePart::Drives, "home-drives", t!("home.drives"), p)
+}
+
+pub(super) fn home_network(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    home_part(HomePart::Network, "home-network", t!("home.network"), p)
+}
+
+/// The id is the one the row had as a card of its own: it is the same stored setting.
+pub(super) fn home_recent_files(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    home_part(HomePart::Recent, "home-recent-files", t!("home.recent"), p)
 }
 
 /// The Recycle Bin at the end of the favorites; its page's pin button and the sidebar's menus

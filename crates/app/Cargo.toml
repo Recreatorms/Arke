@@ -21,6 +21,7 @@ path = "src/main.rs"
 [dependencies]
 tempfile.workspace = true
 arke-core.workspace = true
+arke-lang.workspace = true
 arke-notes.workspace = true
 arke-platform.workspace = true
 arke-remote.workspace = true
@@ -111,6 +112,10 @@ features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+[features]
+# A made-up phone for screenshots and recordings (`demo_phone.rs`); never in a release build.
+demo-devices = ["arke-remote/test-support"]
 
 [build-dependencies]
 embed-resource = "3"

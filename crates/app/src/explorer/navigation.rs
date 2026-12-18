@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arke_core::{History, ListOptions, Location, NavKind, NavPage, Selection};
-use gpui::{Context, ScrollStrategy, SharedString, Window};
+use gpui::{App, Context, ScrollStrategy, SharedString, Window};
 
 use super::{
     AppEvent, ErrorAction, Explorer, ExplorerEvent, GoBack, GoForward, GoUp, HISTORY_MENU_MAX,
@@ -43,10 +43,21 @@ impl Explorer {
         }
     }
 
-    /// The folder shown is on an SFTP or WebDAV server.
-    pub(crate) fn on_remote(&self) -> bool {
-        self.display_path()
-            .is_some_and(arke_core::remote::is_remote)
+    /// The folder shown isn't one on this PC's file system: it is on a server or a phone, or in
+    /// an archive.
+    pub(crate) fn off_disk(&self) -> bool {
+        self.display_path().is_some_and(arke_core::site::off_disk)
+    }
+
+    /// Whether `path` is in an archive that can't be changed: says why on the pane then. For what
+    /// would otherwise ask or start something first.
+    pub(super) fn refused_in_archive(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let Some(reason) = self.fixed_archive(path) else {
+            return false;
+        };
+        self.error = Some(reason.to_string());
+        cx.notify();
+        true
     }
 
     /// Tab title: the folder's ([`Self::folder_title`]), or "Search results in …" while search
@@ -63,9 +74,9 @@ impl Explorer {
     pub(crate) fn folder_title(&self) -> SharedString {
         if let Some(location) = self
             .display_path()
-            .and_then(crate::archive_browser::Location::parse)
+            .and_then(arke_core::archive_path::ArchivePath::from_path)
         {
-            return location.title().into();
+            return location.name().into();
         }
         match self.display_path() {
             Some(p) => crate::place_names::shown_name(&self.display.place_names, p)
@@ -108,9 +119,9 @@ impl Explorer {
         select: Vec<Arc<str>>,
         cx: &mut Context<Self>,
     ) {
-        // Remote URLs in one spelling (`Path::join` adds backslashes), so history and the
-        // sidebar compare them right.
-        let path = crate::archive_browser::canonical(path);
+        // Remote URLs and places in archives in one spelling (`Path::join` adds backslashes), so
+        // history and the sidebar compare them right.
+        let path = arke_core::site::canonical(path);
         // A pinned tab keeps its folder (QTTabBar's locked tabs): somewhere else opens beside it.
         if kind != NavKind::Refresh && self.locked_elsewhere(&path) {
             cx.emit(ExplorerEvent::LockedNav { path, select });
@@ -143,25 +154,33 @@ impl Explorer {
         select: Vec<Arc<str>>,
         cx: &mut Context<Self>,
     ) {
-        let path = crate::archive_browser::canonical(path);
-        if arke_core::remote::is_remote(&path) || path.file_name().is_none() {
+        let path = arke_core::site::canonical(path);
+        if arke_core::site::off_disk(&path) || path.file_name().is_none() {
             cx.emit(ExplorerEvent::LockedNav { path, select });
             return;
         }
         let fs = Arc::clone(&self.services.fs);
+        let shell = Arc::clone(&self.services.shell);
         let probe = path.clone();
         let (tx, rx) = flume::bounded(1);
         spawn_thread("locked-nav-probe", move || {
             let (stat_tx, stat_rx) = flume::bounded(1);
             spawn_thread("locked-nav-stat", move || {
-                let _ = stat_tx.send(fs.stat(&probe).is_ok_and(|e| !e.is_dir_like()));
+                // Written with a separator at its end, an archive is a folder to the new tab.
+                let is_file = !arke_core::path::ends_with_separator(&probe)
+                    && fs.stat(&probe).is_ok_and(|e| !e.is_dir_like());
+                // An archive Arke goes into is a folder to open a tab on.
+                let folder = super::enter::as_folder(&probe)
+                    .filter(|_| is_file && super::enter::opens_here(&*shell, &probe));
+                let _ = stat_tx.send((is_file, folder));
             });
-            let _ = tx.send(stat_rx.recv_timeout(LOCKED_PROBE_WAIT).unwrap_or(false));
+            let _ = tx.send(stat_rx.recv_timeout(LOCKED_PROBE_WAIT).unwrap_or_default());
         });
         cx.spawn(async move |this, cx| {
-            let is_file = rx.recv_async().await.unwrap_or(false);
-            let _ = this.update(cx, |this, cx| {
-                this.finish_locked_nav(path, select, is_file, cx);
+            let (is_file, folder) = rx.recv_async().await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| match folder {
+                Some(path) => cx.emit(ExplorerEvent::LockedNav { path, select }),
+                None => this.finish_locked_nav(path, select, is_file, cx),
             });
         })
         .detach();
@@ -204,11 +223,11 @@ impl Explorer {
         kind: NavKind,
         cx: &mut Context<Self>,
     ) {
-        let path = crate::archive_browser::canonical(path);
+        let path = arke_core::site::canonical(path);
         self.go_to(path, kind, Vec::new(), cx);
     }
 
-    fn go_to(
+    pub(super) fn go_to(
         &mut self,
         path: PathBuf,
         kind: NavKind,
@@ -226,7 +245,7 @@ impl Explorer {
         listing: Option<arke_core::service::VirtualListing>,
         cx: &mut Context<Self>,
     ) {
-        let archive = crate::archive_browser::Location::parse(&path);
+        let archive = arke_core::archive_path::ArchivePath::from_path(&path);
         // A network location was opened, so the NAS is awake and global search can refresh its
         // index.
         if archive.is_none() {
@@ -251,14 +270,6 @@ impl Explorer {
         let generation = if let Some(listing) = listing {
             self.dir_service
                 .navigate_virtual(path.clone(), opts, listing)
-        } else if let Some(archive) = archive {
-            let cache = self.archive_cache.clone();
-            let services = self.services.clone();
-            self.dir_service.navigate_virtual(
-                path.clone(),
-                opts,
-                Box::new(move |cancel| cache.list(archive, &services, cancel)),
-            )
         } else {
             self.dir_service.navigate(path.clone(), opts)
         };
@@ -317,7 +328,7 @@ impl Explorer {
     /// soon as the answer is in (#470). Other folders cost nothing, and other drives a thread
     /// that returns after one drive-type query; the listing itself never waits for it.
     fn probe_disc(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if path.parent().is_some() || arke_core::remote::is_remote(path) {
+        if path.parent().is_some() || arke_core::site::off_disk(path) {
             return;
         }
         let shell = Arc::clone(&self.services.shell);
@@ -365,9 +376,10 @@ impl Explorer {
         };
         let shown = self.error.take();
         match action {
-            ErrorAction::Retry(path) => self.retry(path, cx),
+            ErrorAction::Retry(path) | ErrorAction::BrokenDrive(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
-            ErrorAction::OpenDefault(path) => self.open_file_with_system(path),
+            ErrorAction::OpenDefault(path) => self.open_file(path, cx),
+            ErrorAction::ArchivePassword(path) => self.give_password(path),
             ErrorAction::OpenAdmin(path) => {
                 self.error = shown;
                 self.launch_admin_folder(path, cx);
@@ -477,8 +489,9 @@ impl Explorer {
     /// 10 min). Reopens automatically if the server is back and the user hasn't navigated away.
     /// Only probes; doesn't relist or repeat the error.
     pub(super) fn schedule_auto_retry(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        // SFTP and WebDAV servers aren't probed; Retry is one click.
-        if arke_core::remote::is_remote(&path) {
+        // SFTP and WebDAV servers aren't probed, nor the server an archive is on; Retry is one
+        // click.
+        if arke_core::site::off_disk(&path) {
             return;
         }
         let Some(probe) = self.services.shell.net_probe() else {
@@ -655,15 +668,16 @@ impl Explorer {
         }
     }
 
-    /// The folder `from` was renamed to `to` (here, or in another program): a pane showing it, or
-    /// something under it, follows to the new path, and so do its Back and Forward entries.
+    /// Folders were renamed (here, or in another program): a pane showing one, or something under
+    /// it, follows to the new path, and so do its Back and Forward entries.
     /// A folder that was deleted sends no such notice and keeps today's error page.
-    pub(crate) fn follow_rename(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        self.history.rebase(|folder| rebased_path(folder, from, to));
-        let Some(new) = self
-            .display_path()
-            .and_then(|shown| rebased_path(shown, from, to))
-        else {
+    pub(crate) fn follow_renames(
+        &mut self,
+        renames: &crate::workspace::Renames,
+        cx: &mut Context<Self>,
+    ) {
+        self.history.rebase(|folder| renames.rebased(folder));
+        let Some(new) = self.display_path().and_then(|shown| renames.rebased(shown)) else {
             return;
         };
         // A listing under way goes on to the new path as it was asked for; a folder shown (or
@@ -676,7 +690,7 @@ impl Explorer {
             });
         // The "path not found" of the old name no longer applies.
         self.error = None;
-        self.go_to(arke_core::remote::canonical(new), kind, select, cx);
+        self.go_to(arke_core::site::canonical(new), kind, select, cx);
     }
 
     /// The drive this pane was on is gone: opens `home` with nothing of the old folder left, no
@@ -829,6 +843,16 @@ impl Explorer {
         self.page = page;
     }
 
+    /// `page` can't be shown any more: a pane on it is on the folder under it, and no step of the
+    /// history leads to it.
+    pub(crate) fn forget_page(&mut self, page: NavPage) {
+        if self.page == Some(page) {
+            self.page = None;
+        }
+        let here = self.current_path().map(Path::to_path_buf);
+        self.history.forget(page, here.as_deref());
+    }
+
     /// The page the pane is on, as far as the history goes.
     pub(crate) const fn page(&self) -> Option<NavPage> {
         self.page
@@ -903,10 +927,10 @@ impl Explorer {
         };
         if is_wsl_root(&here) || is_network_root(&here) {
             cx.emit(ExplorerEvent::UpToHome(here));
-        } else if let Some(parent) = crate::archive_browser::parent(&here) {
+        } else if let Some(parent) = arke_core::path::parent(&here) {
             // From a share root (`\\server\docs`) up to the server: select the share.
-            let came_from = crate::archive_browser::Location::parse(&here)
-                .map(|location| Arc::from(location.title()))
+            let came_from = arke_core::archive_path::ArchivePath::from_path(&here)
+                .map(|location| Arc::from(location.name()))
                 .or_else(|| arke_core::path::leaf_name(&here).map(Arc::from));
             self.navigate_selecting(parent, NavKind::New, came_from, cx);
         } else if is_drive_root(&here) {
@@ -916,11 +940,11 @@ impl Explorer {
     }
 
     /// Whether Up can go to a parent folder or a device overview.
-    pub(super) fn can_go_up(&self) -> bool {
+    pub(super) fn can_go_up(&self, _cx: &App) -> bool {
         self.display_path().is_some_and(|p| {
             is_wsl_root(p)
                 || is_network_root(p)
-                || crate::archive_browser::parent(p).is_some()
+                || arke_core::path::parent(p).is_some()
                 || is_drive_root(p)
         })
     }
@@ -936,16 +960,13 @@ impl Explorer {
             crate::home::refresh_network(cx);
             return;
         }
-        if self.in_archive() {
-            self.archive_cache.clear();
-        }
         self.folder_sizes.invalidate();
         self.refresh_asked_sizes(cx);
         self.revisit_cloud_folder();
         self.reload(cx);
         // Once the listing lands, the list shows it was refreshed (#612).
         self.await_refresh_flash();
-        self.parent_relist();
+        self.levels_relist();
         if self.search.mode {
             // Refresh also rewalks subfolders.
             self.search.root = None;
@@ -1051,29 +1072,12 @@ fn is_wsl_root(path: &Path) -> bool {
         && components.all(|component| component == Component::RootDir)
 }
 
-/// `path` after the folder `from` became `to`: `Some` when `path` is `from` or under it. Local
-/// paths only (a server's folders are renamed through the server).
-pub(crate) fn rebased_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
-    if arke_core::remote::is_remote(path) || arke_core::remote::is_remote(from) {
-        return None;
-    }
-    let ancestor = path.ancestors().find(|a| same_folder(a, from))?;
-    let rest: PathBuf = path
-        .components()
-        .skip(ancestor.components().count())
-        .collect();
-    Some(if rest.as_os_str().is_empty() {
-        to.to_path_buf()
-    } else {
-        to.join(rest)
-    })
-}
-
 /// Tab title for a path: its last component, the share name of a UNC root
-/// (`\\wsl.localhost\Ubuntu` -> `Ubuntu`), or the whole path for drive roots.
+/// (`\\wsl.localhost\Ubuntu` -> `Ubuntu`), or the whole path for drive roots. An archive's is the
+/// name of its file.
 fn tab_title_for(path: &Path) -> String {
-    if let Some(name) = path.file_name() {
-        return name.to_string_lossy().into_owned();
+    if let Some(name) = arke_core::path::leaf_name(path) {
+        return name;
     }
     if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
         && let std::path::Prefix::UNC(_, share) | std::path::Prefix::VerbatimUNC(_, share) =
@@ -1100,5 +1104,8 @@ mod tab_title_tests {
         );
         assert_eq!(tab_title_for(Path::new(r"\\nas\docs\")), "docs");
         assert_eq!(tab_title_for(Path::new(r"\\nas\docs\2026")), "2026");
+        let archive = Path::new("archive://C:/docs/new!!/pack.zip!");
+        assert_eq!(tab_title_for(archive), "pack.zip");
+        assert_eq!(tab_title_for(&archive.join("photos")), "photos");
     }
 }

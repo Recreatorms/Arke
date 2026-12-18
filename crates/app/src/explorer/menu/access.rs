@@ -7,11 +7,10 @@ use rust_i18n::t;
 use super::{MenuCommand, MenuEntry};
 use crate::shell::Access;
 
-/// Whether `locale` writes the key after the text, as `(C)`, not under a letter of it.
+/// Whether `locale` writes the key after the text, as `(C)`, not under a letter of it: the
+/// `keys` of its entry in `arke_lang` (`zh-HK` is Chinese, as the setting's `ARKE_LANG` may say).
 pub(super) fn writes_key_after(locale: &str) -> bool {
-    ["zh", "ja", "ko", "th"]
-        .iter()
-        .any(|prefix| locale.starts_with(prefix))
+    arke_lang::for_locale(locale).is_some_and(arke_lang::Lang::keys_after_text)
 }
 
 /// The access key for `letter` in `label`: its first occurrence there, compared without case and
@@ -239,10 +238,6 @@ mod access_tests {
     use super::super::{MenuItem, action, decorate, item};
     use super::*;
 
-    const LOCALES: [&str; 11] = [
-        "en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja", "ru", "fr", "ko", "th",
-    ];
-
     /// No key for these: every letter of their words was taken by something they share a menu
     /// with.
     const NO_KEY: [(&str, &str); 7] = [
@@ -367,7 +362,21 @@ mod access_tests {
             "open_tab fav_remove move_list move_tiles rename terminal open_explorer copy_item \
          copy_path props",
         ),
-        ("side_file", "open file_location copy_path props"),
+        // A folder of the tree, with the list's icon buttons.
+        (
+            "side_tree",
+            "open_tab new_window open_split fav_add terminal open_explorer copy_path props more \
+         cut copy rename delete",
+        ),
+        // A recent file on Home, and a favorite that is a file.
+        (
+            "side_file",
+            "open file_location fav_file_add copy_item copy_path props more",
+        ),
+        (
+            "side_file_rm",
+            "open file_location fav_file_remove rename copy_item copy_path props more",
+        ),
         (
             "side_tab",
             "pin_tab rename_tab dup_tab fav_add close_tab close_others close_right close_dups \
@@ -482,7 +491,7 @@ mod access_tests {
             .map(|(menu, names)| ((*menu).to_owned(), (*names).to_owned()))
             .chain(more_menus())
             .collect();
-        for locale in LOCALES {
+        for locale in arke_lang::codes() {
             for (menu, names) in &menus {
                 let mut seen: Vec<(char, &str)> = Vec::new();
                 for name in names.split_whitespace() {
@@ -520,13 +529,17 @@ mod access_tests {
         ("en", "fav_file_remove"),
     ];
 
-    /// Western access keys are underlined in the text, except for the retained Explorer
-    /// shortcuts whose labels have changed. Those must be shown as an explicit suffix.
+    /// A letter that is not in its label would fall back to `(K)` after the text, which is right
+    /// but not what our own languages are meant to do: every language whose keys are `InWord`
+    /// (the Western ones, and Russian: Cyrillic letters of its words, not Latin ones after the
+    /// text) has its letter in its word. Chinese, Japanese, Korean and Thai write it after.
     #[test]
-    fn every_letter_of_a_western_language_is_in_its_label() {
-        // Russian is one too: its keys are Cyrillic letters of its words, not Latin ones after
-        // the text. Korean and Thai are written after the text, as Japanese is.
-        for locale in ["en", "de", "es", "pt-BR", "ru", "fr"] {
+    fn every_letter_of_a_language_with_keys_in_its_words_is_in_its_label() {
+        for lang in arke_lang::LANGS
+            .iter()
+            .filter(|lang| !lang.keys_after_text())
+        {
+            let locale = lang.code;
             for pair in LABELS.split_whitespace() {
                 let (name, label_key) = pair.split_once('=').expect("name=key");
                 let Some(letter) = letter(locale, name) else {
@@ -538,11 +551,13 @@ mod access_tests {
                 // Arke reveals the selection in its own folder. The shorter label no
                 // longer names Explorer, but keeps its access key as a visible suffix.
                 let reveal_suffix = name == "reveal"
-                    && (matches!(locale, "en" | "de" | "fr")
+                    && (matches!(locale, "en" | "de" | "fr" | "it" | "vi")
                         || (!cfg!(target_os = "linux") && matches!(locale, "es" | "pt-BR")));
                 if reveal_suffix || AFTER_THE_TEXT.contains(&(locale, name)) {
                     let expected = match (name, locale) {
-                        ("reveal", "es" | "pt-BR") => 'W',
+                        ("reveal", "it") if cfg!(windows) => 'W',
+                        ("reveal", "vi") if cfg!(target_os = "linux") => 'Q',
+                        ("reveal", "es" | "pt-BR" | "vi") => 'W',
                         ("reveal", _) => 'X',
                         _ => 'Q',
                     };
@@ -582,6 +597,8 @@ mod access_tests {
             ("new_shortcut", 'S'),
             ("more", 'I'),
         ];
+        // Not every language: these are the ones compared with File Explorer's menu; the letters
+        // of the others were chosen by hand to fit their words.
         for locale in ["en", "zh-TW", "zh-CN"] {
             for (name, letter_wanted) in want {
                 // On Linux the row naming the desktop's file manager takes a letter of that
@@ -599,8 +616,12 @@ mod access_tests {
     }
 
     #[test]
-    fn chinese_japanese_korean_and_thai_write_the_key_after_the_text() {
-        for locale in ["zh-TW", "zh-CN", "ja", "ko", "th"] {
+    fn a_language_with_keys_after_its_text_writes_every_key_there() {
+        for lang in arke_lang::LANGS
+            .iter()
+            .filter(|lang| lang.keys_after_text())
+        {
+            let locale = lang.code;
             for pair in LABELS.split_whitespace() {
                 let (name, label_key) = pair.split_once('=').expect("name=key");
                 let label_key = label_of(name, label_key);

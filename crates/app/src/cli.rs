@@ -178,13 +178,14 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
 
 /// A folder argument as the shell passes it. The registered command is `"arke.exe" "%1"`, and for a
 /// drive root `%1` ends in a backslash (`"C:\"`), which the command line rules read as an escaped
-/// quote: the argument arrives as `C:"`. The quote is the leftover of that, so it goes and the
-/// backslash comes back.
+/// quote: the argument arrives as `C:"`, with whatever came after it on the line (PowerShell's
+/// `Start-Process` leaves a space there). No path has a quote in it, so it goes with the rest, and
+/// the backslash comes back.
 #[cfg(windows)]
-fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
+pub(crate) fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
     let mut units: Vec<u16> = platform::sys::os_str_to_wide(arg);
-    if units.last() == Some(&u16::from(b'"')) {
-        units.pop();
+    if let Some(quote) = units.iter().position(|&u| u == u16::from(b'"')) {
+        units.truncate(quote);
         if units.last() != Some(&u16::from(b'\\')) {
             units.push(u16::from(b'\\'));
         }
@@ -216,7 +217,7 @@ impl Args {
         if !self.admin_folder && self.bench.is_none() {
             // `--open-archive` already contains an internal archive location. The shell's
             // folder rules reject paths through a ZIP, so keep this out of its routing.
-            if crate::archive_browser::Location::parse(path).is_some() {
+            if arke_core::archive_path::in_archive(path) {
                 return None;
             }
             if let Some(archive) = crate::archive_browser::shell_target(path) {
@@ -303,13 +304,12 @@ mod arg_tests {
         assert_eq!(args.shell_fallback(|| false), None);
         assert_eq!(args.path, Some(crate::archive_browser::root(&file)));
 
-        // An Explorer namespace path inside a ZIP still uses the shell's ordinary routing.
+        // In 0.14 a path inside the ZIP is handled by Arke as well.
         let child = file.join("folder");
         let mut args = parse_args_from([child.clone().into_os_string()].into_iter());
-        #[cfg(windows)]
-        assert_eq!(args.shell_fallback(|| false).as_deref(), child.to_str());
-        #[cfg(not(windows))]
         assert_eq!(args.shell_fallback(|| false), None);
+        let place = arke_core::archive_path::ArchivePath::new(&file, "folder").unwrap();
+        assert_eq!(crate::open_request::into_archive(args.path.unwrap()),place.to_path());
     }
 
     /// A folder whose name has a lone surrogate (valid on NTFS, not valid Unicode) no longer
@@ -333,6 +333,8 @@ mod arg_tests {
     fn the_shells_drive_root_argument_gets_its_backslash_back() {
         // `"arke.exe" "C:\"` arrives as `C:"`.
         assert_eq!(parse(&["C:\""]).path, Some(PathBuf::from(r"C:\")));
+        // From PowerShell's `Start-Process`, which ends the line with a space.
+        assert_eq!(parse(&["C:\" "]).path, Some(PathBuf::from(r"C:\")));
         assert_eq!(
             parse(&[r#"D:\my docs""#]).path,
             Some(PathBuf::from(r"D:\my docs\"))

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, App, Context, MouseButton, Window, prelude::*, px};
 
-use super::{Workspace, menuprefs, pindrop};
+use super::{Workspace, pindrop};
 use crate::explorer::Explorer;
 
 impl Workspace {
@@ -155,10 +155,10 @@ impl Workspace {
                 .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
             self.tab_drag.tab = None;
             self.tab_drag.tabs_origin = None;
-            menuprefs::forget_reorder();
             self.close_tab_ghost(cx);
             self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
             pindrop::clear(cx);
+            crate::explorer::forget_shortcuts(cx);
         }
     }
 
@@ -168,7 +168,6 @@ impl Workspace {
     pub(super) fn cancel_reorders(&mut self, cx: &mut Context<Self>) {
         self.restore_tabs_origin(cx);
         self.cancel_home_card_drags(cx);
-        menuprefs::cancel_reorder(cx);
         self.cancel_layout_drag(cx);
     }
 }
@@ -204,6 +203,16 @@ fn hand_drag_to_windows(
         return;
     }
     let pending = cx.remove_global::<PendingDragOut>();
+    // Items of an archive whose password isn't known: said once, and the drag stays in Arke.
+    if let Some(path) = pending.locked.clone() {
+        window.defer(cx, move |window, cx| {
+            if let Some(Some(workspace)) = window.root::<Workspace>() {
+                let pane = workspace.read(cx).active_view().clone();
+                pane.update(cx, |pane, cx| pane.want_password(path, cx));
+            }
+        });
+        return;
+    }
     // The page lists the bin again once the drag is over: what was let go on a folder is gone.
     let bin_page = pending.recycled.as_ref().map(|r| r.page.clone());
     // What the program it ends in may do with the files: the drop policy's answer for a drag
@@ -225,12 +234,12 @@ fn hand_drag_to_windows(
     // Enter the Windows drag loop only after this mouse event is handled, outside GPUI's event
     // dispatch.
     cx.spawn(async move |cx| {
-        let end = match (&pending.recycled, &pending.remote, &pending.archive) {
-            (Some(recycled), _, _) => match &recycled.ids {
+        let end = match (&pending.recycled, &pending.remote) {
+            (Some(recycled), _) => match &recycled.ids {
                 Some(ids) => shell.drag_out_recycled(ids, pending.image.as_ref(), after_lost_press),
                 None => Ok(crate::shell::DragOutEnd::Finished),
             },
-            (None, Some(items), _) => {
+            (None, Some(items)) => {
                 let (copies, told) = flume::unbounded();
                 let subject = items
                     .sources
@@ -245,10 +254,7 @@ fn hand_drag_to_windows(
                 });
                 shell.drag_out_remote(items, pending.image.as_ref(), after_lost_press, &copies)
             }
-            (None, None, Some(archive)) => {
-                shell.drag_out_archive(archive, pending.image.as_ref(), after_lost_press)
-            }
-            (None, None, None) => {
+            (None, None) => {
                 // Where the system's drag runs in the window's own event loop (Linux), it is
                 // started here and ends later; elsewhere `drag_out` runs it to its end.
                 let started = cx
@@ -286,14 +292,6 @@ fn hand_drag_to_windows(
                 // again.
                 cx.set_global(pending);
             } else {
-                if let Some(error) = pending.archive.as_ref().and_then(|archive| archive.error())
-                    && let Some(workspace) = window.root::<Workspace>().flatten()
-                {
-                    let view = workspace.read(cx).active_view().clone();
-                    view.update(cx, |this, cx| {
-                        this.archive_drag_failed(error.to_owned(), cx);
-                    });
-                }
                 crate::explorer::stop_drag(window, cx);
             }
             window.refresh();

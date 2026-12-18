@@ -22,6 +22,7 @@ use std::time::Instant;
 use arke_core::Entry;
 use arke_core::dirsize::{Category, Space};
 use arke_core::exif::PhotoInfo;
+use arke_core::path::shown_name as leaf;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, RenderImage, Subscription, Window,
     actions, prelude::*,
@@ -34,6 +35,7 @@ use crate::shell::{FileDetails, FileOp, Place};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
+mod archived;
 mod cards;
 #[cfg(windows)]
 mod advanced_attributes;
@@ -54,6 +56,7 @@ mod count;
 mod facts;
 mod hash;
 mod read;
+mod rename;
 mod view;
 mod network;
 mod window;
@@ -126,6 +129,7 @@ struct PhotoMeta {
 }
 
 /// What the first read of the items brings.
+#[derive(Default)]
 struct Loaded {
     rows: Vec<Row>,
     unreadable: usize,
@@ -145,6 +149,8 @@ struct Loaded {
     #[cfg(windows)]
     advanced_supported: u32,
     places: Vec<Place>,
+    /// They are in an archive, which says this of them.
+    archived: Option<archived::Archived>,
 }
 
 /// Where counting a folder stands.
@@ -184,8 +190,8 @@ enum Msg {
     },
     Renamed {
         op: FileOp,
-        to: PathBuf,
-        result: Result<Option<crate::shell::Undo>, String>,
+        end: crate::explorer::ops::RenameEnd,
+        as_admin: bool,
     },
     App(Result<Option<String>, String>),
     #[cfg(windows)]
@@ -239,6 +245,8 @@ pub(crate) struct Properties {
     name_input: Entity<TextInput>,
     /// The name as it is on disk (what the box goes back to on Esc).
     name: String,
+    /// A rename under way, and what is asked about it.
+    rename: rename::Rename,
     space: Option<Space>,
     counting: Counting,
     cancel: Arc<AtomicBool>,
@@ -282,13 +290,6 @@ impl Drop for Properties {
         self.cancel.store(true, Ordering::Relaxed);
         self.hash_cancel.store(true, Ordering::Relaxed);
     }
-}
-
-fn leaf(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
 }
 
 /// `C:\` for `C:\a\b`; `None` for paths without a drive (servers, relative paths).
@@ -356,8 +357,8 @@ impl Properties {
             cx.subscribe_in(
                 &name_input,
                 window,
-                |this, _, event: &InputEvent, _window, cx| match event {
-                    InputEvent::Confirm => this.commit_name(cx),
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Confirm => this.commit_name(window, cx),
                     InputEvent::Cancel => this.revert_name(cx),
                     InputEvent::Changed => {
                         if this.name_error.take().is_some() {
@@ -367,7 +368,9 @@ impl Properties {
                 },
             ),
             // Clicking elsewhere applies the name, like pressing Enter.
-            cx.on_blur(&input_focus, window, |this, _, cx| this.commit_name(cx)),
+            cx.on_blur(&input_focus, window, |this, window, cx| {
+                this.commit_name(window, cx);
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::workspace::apply_theme(window, cx);
                 window.refresh();
@@ -421,6 +424,7 @@ impl Properties {
             sheet_errors: Default::default(),
             name_input,
             name,
+            rename: rename::Rename::default(),
             space: None,
             counting: Counting::Running,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -476,6 +480,18 @@ impl Properties {
         let targets = self.targets.clone();
         let tx = self.tx.clone();
         let cancel = Arc::clone(&self.cancel);
+        if targets
+            .iter()
+            .any(|(path, _)| arke_core::archive_path::in_archive(path))
+        {
+            spawn_thread("properties-load", move || {
+                let (loaded, space) = archived::read_archived(&services, &targets);
+                // First, so the sizes are there when the window has something to show.
+                let _ = tx.send(Msg::Space(space, Counting::Done));
+                let _ = tx.send(Msg::Loaded(Box::new(loaded)));
+            });
+            return;
+        }
         // The count needs the rows, the details and the cluster size, nothing else: it starts the
         // moment `read_items` has them, on its own thread, not after the picture, the program and
         // the places (shell calls that can take seconds on a slow drive or a busy virus scanner).
@@ -557,28 +573,8 @@ impl Properties {
                     self.attr_error = Some(t!("props.attr_failed", error = error).into_owned());
                 }
             },
-            Msg::Renamed { op, to, result } => match result {
-                Ok(undo) => {
-                    self.name_error = None;
-                    if let FileOp::Rename { path, new_name } = &op {
-                        // Tabs showing the folder (or one under it) follow it (#690).
-                        crate::workspace::follow_rename_everywhere(path, &to, cx);
-                        self.renamed(to, new_name);
-                        self.reset_sheet();
-                    }
-                    if let Some(undo) = undo {
-                        let redo = crate::shell::redo_of(&op, &undo);
-                        crate::explorer::UndoHistory::push(cx, op.verb(), undo, redo, true);
-                    }
-                }
-                Err(error) => {
-                    self.name_error = Some(t!("props.rename_failed", error = error).into_owned());
-                }
-            },
-            Msg::DefaultApp(result) => {
-                self.choosing_default = false;
-                self.handle(Msg::App(result), cx);
-            }
+            Msg::Renamed { op, end, as_admin } => self.rename_ended(op, end, as_admin, cx),
+            Msg::DefaultApp(result) => { self.choosing_default = false; self.handle(Msg::App(result),cx); }
             Msg::App(result) => match result {
                 Ok(app) => {
                     self.app_error = None;

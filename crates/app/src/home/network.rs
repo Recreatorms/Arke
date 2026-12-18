@@ -58,7 +58,7 @@ pub(crate) fn for_path(path: &Path, cx: &mut App) -> Option<Device> {
             return None;
         }
         let kind = match url.scheme {
-            Scheme::Sftp => "SSH / SFTP",
+            Scheme::Sftp => "SSH / SFTP", Scheme::Ftp => "FTP",
             Scheme::Dav => "WebDAV",
             Scheme::Davs => "WebDAV (HTTPS)",
             Scheme::Mtp => return None,
@@ -279,9 +279,9 @@ impl HomePage {
         let (label, menu) = match &item.open {
             HomeEvent::OpenFolder(path) => (
                 self.card_name(path, item.name),
-                Some(MenuOf::Place(path.clone())),
+                Some(SpotMenu::Place(path.clone())),
             ),
-            HomeEvent::Device(id) => (CardName::Text(item.name), Some(MenuOf::Device(id.clone()))),
+            HomeEvent::Device(id) => (CardName::Text(item.name), Some(SpotMenu::Device(id.clone()))),
             _ => (CardName::Text(item.name), None),
         };
         let card = self.place_card(
@@ -399,11 +399,13 @@ impl HomePage {
 
         let mut ssh = Vec::new();
         let mut dav = Vec::new();
+        let mut ftp = Vec::new();
         for saved in &SettingsStore::global(cx).read(cx).settings.remote_places {
             let Some(url) = RemoteUrl::from_path(&saved.url) else {
                 continue;
             };
             let (group, icon) = match url.scheme {
+                Scheme::Ftp => (&mut ftp, Icon::Globe),
                 Scheme::Sftp => (&mut ssh, Icon::Terminal),
                 Scheme::Dav | Scheme::Davs => (&mut dav, Icon::Globe),
                 Scheme::Mtp => continue,
@@ -451,6 +453,7 @@ impl HomePage {
                 (t!("net.shares").into_owned(), shares),
                 ("SSH".to_string(), ssh),
                 ("WebDAV".to_string(), dav),
+                ("FTP".to_string(), ftp),
             ]);
         for (index, (heading, mut cards)) in groups.enumerate() {
             if cards.is_empty() {
@@ -462,7 +465,7 @@ impl HomePage {
                 .into_iter()
                 .map(|card| self.network_card(card, Section::Network(index), cx));
             body = body
-                .child(Self::section(title))
+                .child(Self::page_heading(title))
                 .child(div().flex().flex_wrap().gap(theme::s_12()).children(items));
         }
         body

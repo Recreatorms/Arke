@@ -11,7 +11,7 @@ use rust_i18n::t;
 use super::cards::button;
 use super::{
     CONTEXT, EST_ACTIONS, EST_FOOTER, EST_GAP, EST_LINE, EST_NAME, EST_TITLE, HERO_H, NextControl,
-    PrevControl, Properties, is_drive_root, sc,
+    PrevControl, Properties, Row, is_drive_root, sc,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -123,7 +123,7 @@ impl Properties {
                     .group_hover("folder-icon",gpui::Styled::visible)
                     .child(t!("props.choose_icon").into_owned()))
         } else { thumb };
-        let editable = !self.sheet_dirty && single.is_some_and(|r| !is_drive_root(&r.path));
+        let editable = !self.is_archived() && !self.sheet_dirty && single.is_some_and(|r| !is_drive_root(&r.path));
         let title: AnyElement = if editable {
             div()
                 .id("props-name")
@@ -228,7 +228,9 @@ impl Properties {
         self.loaded.as_ref()?;
         let single = self.single();
         let mut row = div().flex().flex_wrap().gap(theme::s_8());
-        if let Some(item) = single {
+        // A file in an archive is opened from the list, which unpacks it first.
+        let packed = |item: &&Row| !item.entry.is_dir_like() && self.is_archived();
+        if let Some(item) = single.filter(|item| !packed(item)) {
             row = row.child(action(
                 "props-act-open",
                 Icon::Open,
@@ -379,7 +381,7 @@ impl Properties {
                         div()
                             .flex()
                             .gap(theme::s_8())
-                            .when(cfg!(windows) && self.page == super::PropertyPage::General && self.network.as_ref().is_none_or(|d| d.has_native()), |d| {
+                            .when(cfg!(windows) && !self.is_archived() && self.page == super::PropertyPage::General && self.network.as_ref().is_none_or(|d| d.has_native()), |d| {
                                 d.child(button(
                                     "props-native",
                                     t!("props.windows_properties"),
@@ -423,6 +425,7 @@ impl Render for Properties {
         // not that of the window drawn before it.
         crate::a11y::sync(window);
         crate::redraw::drawing(cx.entity_id());
+        self.sync_rename_keys(window, cx);
         // Screen readers (and the taskbar) name the window by its title: it follows a rename, as
         // the title bar drawn below does.
         let title = self.title();
@@ -461,8 +464,9 @@ impl Render for Properties {
             estimate += hero_h + EST_GAP;
             let general = self.general_card(cx);
             let time = self.time_card();
-            // A drive has no attributes to set here.
-            let security = (!self.is_drive()).then(|| self.security_card(cx));
+            // A drive has no attributes to set here, nor has anything in an archive.
+            let settable = !self.is_drive() && !self.is_archived();
+            let security = settable.then(|| self.security_card(cx));
             let space = self.space_card();
             let mut left = vec![general];
             #[cfg(windows)]
@@ -585,6 +589,9 @@ impl Render for Properties {
                             .child(body),
                     ),
             )
-            .child(self.footer(cx)).children(crate::chrome::resize_frame(window)).into_any_element()
+            .child(self.footer(cx))
+            .children(self.rename_question(window, cx))
+            // Over everything: the edges that resize the window where the system doesn't.
+            .children(crate::chrome::resize_frame(window)).into_any_element()
     }
 }

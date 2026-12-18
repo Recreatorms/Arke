@@ -20,6 +20,17 @@ fn services(fs: &Arc<FakeFs>) -> Services {
     }
 }
 
+/// A window whose size changes as it is shown is laid out for the size it has then (#1756): one
+/// that came back behind another had its contents too small until it was clicked.
+#[gpui::test]
+fn a_window_fills_the_size_it_is_shown_with(cx: &mut TestAppContext) {
+    let shown = gpui::size(gpui::px(900.), gpui::px(700.));
+    cx.resize_next_window_when_shown(shown);
+    let (_ws, cx) = setup_workspace(cx, fake_fs(), r"C:\a");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|window, _| window.viewport_size()), shown);
+}
+
 fn fake_fs() -> Arc<FakeFs> {
     let fs = FakeFs::new();
     for dir in [r"C:\a", r"C:\b", r"C:\c", r"C:\d"] {
@@ -522,7 +533,14 @@ fn an_archive_at_startup_loads_in_place(cx: &mut TestAppContext) {
     let path = dir.path().join("archive with spaces.ZIP");
     super::extract_queue::make_zip(&path, "inside.txt", "hello");
     let root = crate::archive_browser::root(&path);
-    let services = services(&FakeFs::new());
+    let world = super::archive_out::World::new();
+    let remotes = Arc::clone(&world.remotes);
+    let fs = arke_remote::RoutingFs::new(Arc::new(arke_core::RealFs), Arc::clone(&remotes));
+    let services = Services {
+        fs: Arc::new(fs.with_archives(world.archives())),
+        shell: Arc::new(world.system()),
+        remotes,
+    };
     no_window_yet(cx);
 
     let window = cx.update(|cx| {
@@ -604,6 +622,7 @@ fn saved_window(paths: &[&str], place: Option<WindowPlace>) -> SessionWindow {
             other: serde_json::Map::new(),
         },
         place,
+        taskbar: None,
     }
 }
 
@@ -1154,6 +1173,59 @@ fn a_window_opened_before_the_settings_goes_where_the_last_one_was(cx: &mut Test
     assert_eq!(goes(cx, in_time, true, home), (None, None));
 }
 
+/// #1185: each window opened after the first is a step to the lower right of the one in use, in the
+/// remembered size, not in the middle of the main screen.
+#[gpui::test]
+fn each_later_window_opens_a_step_beside_the_one_in_use(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    no_window_yet(cx);
+    settings(cx, |s| {
+        s.window = Some(WindowPlace {
+            x: 40.,
+            y: 50.,
+            width: 900.,
+            height: 700.,
+            maximized: false,
+            other: serde_json::Map::new(),
+        });
+    });
+    let services = services(&fs);
+    let mut places = Vec::new();
+    for _ in 0..3 {
+        let before = workspaces(cx);
+        assert!(cx.update(|cx| crate::app_windows::open_explorer(
+            cx,
+            &services,
+            Some(p(r"C:\a")),
+            None,
+            Instant::now()
+        )));
+        settle(cx);
+        let opened = workspaces(cx)
+            .into_iter()
+            .find(|w| !before.contains(w))
+            .unwrap();
+        let bounds = opened
+            .update(cx, |_, window, _| window.bounds())
+            .unwrap()
+            .map(f32::from);
+        places.push((
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+        ));
+    }
+    assert_eq!(
+        places,
+        [
+            (40., 50., 900., 700.),
+            (72., 82., 900., 700.),
+            (104., 114., 900., 700.)
+        ]
+    );
+}
+
 /// "Show in folder" or "Open folder with Arke" while Arke isn't running: the first window opens
 /// on a folder, and the last session comes back all the same, the folder a tab of the window used
 /// last. It used to open alone and save itself over the session.
@@ -1310,6 +1382,43 @@ fn the_front_window_stays_in_front_when_windows_behind_activate(cx: &mut TestApp
     let front = window_on(cx, r"C:\a");
     assert_eq!(last_active(cx), Some(front.into()));
     assert_eq!(saved_firsts(cx), [p(r"C:\a"), p(r"C:\b"), p(r"C:\c")]);
+}
+
+/// The last session's windows open in the order they had in the taskbar, the one used last ends up
+/// in front, and both orders are saved again as they were, so the next start is the same (#1730).
+/// They used to open by last use, which turned the taskbar around at every restart.
+#[gpui::test]
+fn restored_windows_keep_their_order_in_the_taskbar(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    no_window_yet(cx);
+    let at = |taskbar: u32, path: &str| SessionWindow {
+        taskbar: Some(taskbar),
+        ..saved_window(&[path], None)
+    };
+    settings(cx, |s| {
+        s.start_location = StartLocation::LastSession;
+        // Used last first: c, a, b. In the taskbar: a, b, c.
+        s.session_windows = vec![at(2, r"C:\c"), at(0, r"C:\a"), at(1, r"C:\b")];
+    });
+    let services = services(&fs);
+    cx.update(|cx| crate::app_windows::open_explorer(cx, &services, None, None, Instant::now()));
+    settle(cx);
+    let opened: Vec<Vec<Option<PathBuf>>> =
+        workspaces(cx).into_iter().map(|w| tabs_of(w, cx)).collect();
+    assert_eq!(
+        opened,
+        [
+            vec![Some(p(r"C:\a"))],
+            vec![Some(p(r"C:\b"))],
+            vec![Some(p(r"C:\c"))],
+        ],
+        "opened in the taskbar's order"
+    );
+    let front = window_on(cx, r"C:\c");
+    assert_eq!(last_active(cx), Some(front.into()), "the one used last");
+    assert_eq!(saved_firsts(cx), [p(r"C:\c"), p(r"C:\a"), p(r"C:\b")]);
+    let taskbar: Vec<Option<u32>> = saved_windows(cx).iter().map(|w| w.taskbar).collect();
+    assert_eq!(taskbar, [Some(2), Some(0), Some(1)]);
 }
 
 /// A second `arke.exe` waits for its answer for 2 s, then opens a window of its own: the request
@@ -1487,6 +1596,7 @@ fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
             other: serde_json::Map::new(),
         },
         place: None,
+        taskbar: None,
     }
 }
 

@@ -411,7 +411,7 @@ impl Properties {
     }
 
     fn opens_with_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
-        let file=self.single().filter(|r| !r.entry.is_dir_like())?;
+        let file=self.single().filter(|r| !self.is_archived() && !r.entry.is_dir_like())?;
         let has_extension=file.path.extension().is_some_and(|ext|!ext.is_empty());
         let app = self
             .loaded

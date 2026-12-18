@@ -254,7 +254,7 @@ impl Properties {
         let [(path, directory)] = self.targets.as_slice() else {
             return vec![];
         };
-        if self.loaded.is_none() || arke_core::remote::is_remote(path) {
+        if self.loaded.is_none() || arke_core::site::off_disk(path) {
             return vec![];
         }
         if arke_core::net::is_wsl(path) {
